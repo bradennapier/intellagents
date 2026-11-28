@@ -15,7 +15,7 @@ import { scopedTransition } from '../../shell/motion'
 import { CsvButton, listCellProps, ResultMeta, ResultTable, type TableResult } from '../../shell/table/ResultTable'
 import { IgnoresNote, Spinner, ViewHeader } from '../../shell/View'
 import { useShownValue } from '../trends/useShownValue'
-import { type QueryDetail, useQueryDetails } from './details'
+import { indexOrder, type QueryDetail, useQueryDetails } from './details'
 import {
   IDENTIFIER_TEXT,
   InputType,
@@ -91,13 +91,13 @@ function IndexRow({
 }
 
 /**
- * The Queries index (P8): every saved query that is not hidden, and the SQL page, as a table of name and one-line summary. The old `/query` opened the first query instead.
+ * The Queries index (P8): every saved query that is not hidden (most useful first), and the SQL page, as a table of name and one-line summary. The old `/query` opened the first query instead.
  * - On a phone the table is in the list form of table.css: the name, then the summary on 2 lines.
  */
 export function QueriesPage() {
   const details = useQueryDetails()
   const captionId = useId()
-  const visible = details.data?.filter((query) => !query.hidden) ?? []
+  const visible = indexOrder(details.data ?? [])
   return (
     <div className="view queries">
       <ViewHeader title="Queries" intro="Each saved query uses the filters and its own parameters." />
@@ -171,7 +171,7 @@ export function QueryPage() {
   const { name } = queryRoute.useParams()
   const details = useQueryDetails()
   const query = details.data?.find((entry) => entry.name === name)
-  const visible = details.data?.filter((entry) => !entry.hidden) ?? []
+  const visible = indexOrder(details.data ?? [])
 
   let main
   if (!details.data) {
