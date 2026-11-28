@@ -21,7 +21,7 @@
     "@assistant-ui/react-streamdown": "0.3.23",
     "@better-auth/passkey": "1.7.28",
     "@modelcontextprotocol/client": "2.4.0",
-    "@simplewebauthn/server": "14.1.0",
+    "@simplewebauthn/server": "13.3.3",
     "@streamdown/cjk": "1.0.5",
     "@streamdown/code": "2.0.1",
     "@streamdown/math": "1.0.4",

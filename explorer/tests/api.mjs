@@ -217,7 +217,7 @@ describe('ClickHouse requests and answers', () => {
       'relative, so they load under /classic/',
     )
     for (const asset of assets) assert.equal((await call(app.base, `/classic/${asset}`)).status, 200, asset)
-    assert.match((await call(app.base, '/classic/vendor/chart.umd.min.js')).text, /Chart\.js v4\.6\.1/)
+    assert.match((await call(app.base, '/classic/vendor/chart.umd.min.js')).text, /Chart\.js v4\.6\.2/)
     for (const p of [
       '/../lib/app.mjs',
       '/%2e%2e/lib/app.mjs',

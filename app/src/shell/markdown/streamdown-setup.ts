@@ -54,7 +54,7 @@ const diagramColors = {
 
 /**
  * Config keys that a diagram's `%%{init: …}%%` directive or front matter cannot change.
- * - The first 6 keys are Mermaid 11.17.2's default `secure` list (`defaultConfig.secure`). Setting `secure` replaces that list, so it is copied here.
+ * - The first 6 keys are Mermaid 12.4.0's default `secure` list (`defaultConfig.secure`). Setting `secure` replaces that list, so it is copied here.
  * - `htmlLabels`, `themeCSS` and `flowchart` are added: without them, a diagram in a transcript can turn on HTML labels or inject its own CSS (for example `position: fixed`).
  * - `theme` and `themeVariables` are added so a diagram cannot replace the explorer's colors (agent prompt: "Do not set a Mermaid theme or an init line").
  * <agent>`streamdown-setup.test.ts` fails when a Mermaid upgrade adds a default key that this list lacks.</agent>
