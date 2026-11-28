@@ -1,6 +1,5 @@
 > [!NOTE]
-> **Early Release:** This has gone through a ton of sessions to build but it was originally built as a personal tool.  Things like multi-machine ingest over tailscale are present but inactive in this version for now.
-
+> **Preview.** intellagents started as a personal tool, built over many agent sessions. Expect rough edges and changes between versions. Multi-computer import over Tailscale is in the code, but it is not on in this version.
 
 <div align="center">
 
