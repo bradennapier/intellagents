@@ -48,12 +48,12 @@ SELECT c.ts AS ts, c.host AS host, c.harness AS harness, c.client AS client, c.p
   arrayMap(h -> splitByChar(' ', h)[1], heads) AS programs,
   idb_shell_primary(heads) AS head,
   splitByChar(' ', head)[1] AS program,
-  multiIf(c.harness = 'claude-code', if(ifNull(r.err, 0) = 1, toInt32OrNull(extract(ifNull(r.out, ''), '^Exit code (-?[0-9]+)')), toNullable(toInt32(0))),
-          toInt32OrNull(arrayElement(extractAll(ifNull(r.out, ''), '"exit_code":(-?[0-9]+)'), idx))) AS exit_code,
+  multiIf(c.harness = 'claude-code', if(ifNull(r.err, 0) = 1, toInt32OrNull(ifNull(r.exit_text, '')), toNullable(toInt32(0))),
+          toInt32OrNull(arrayElement(r.exit_codes, idx))) AS exit_code,
   toUInt8(ifNull(r.err, 0) = 1 OR ifNull(exit_code, 0) != 0) AS failed,
   multiIf(c.harness = 'claude-code', d.duration_ms,
-          length(c.cmds) = 1, toFloat64OrNull(extract(ifNull(r.out, ''), 'Wall time ([0-9.]+) seconds')) * 1000, NULL) AS duration_ms,
-  length(ifNull(r.out, '')) AS output_bytes
+          length(c.cmds) = 1, toFloat64OrNull(ifNull(r.wall_text, '')) * 1000, NULL) AS duration_ms,
+  ifNull(r.output_bytes, 0) AS output_bytes
 FROM (
   SELECT *,
     multiIf(tool_name IN ('Bash', 'Monitor'), [JSONExtractString(tool_input, 'command')],
@@ -70,7 +70,14 @@ FROM (
 ) AS c
 ARRAY JOIN c.cmds AS command, arrayEnumerate(c.cmds) AS idx
 LEFT JOIN (
-  SELECT session_id, tool_call_id, any(text) AS out, max(is_error) AS err
+  -- One row for each tool result in the database: the view filters by date and project only after this join.
+  -- So keep only the small values that the columns need, never the output text. The text of all results
+  -- (1.3 GiB for 450,000 results) did not fit the memory limit of a small install.
+  -- `any` of one tuple takes all 4 values from the same row.
+  SELECT session_id, tool_call_id, max(is_error) AS err,
+    any((extract(text, '^Exit code (-?[0-9]+)'), extractAll(text, '"exit_code":(-?[0-9]+)'),
+         extract(text, 'Wall time ([0-9.]+) seconds'), length(text))) AS result,
+    result.1 AS exit_text, result.2 AS exit_codes, result.3 AS wall_text, result.4 AS output_bytes
   FROM idb.parts FINAL WHERE part_type = 'tool_result' AND tool_call_id != '' GROUP BY session_id, tool_call_id
 ) AS r ON r.session_id = c.session_id AND r.tool_call_id = c.tool_call_id
 LEFT JOIN (
