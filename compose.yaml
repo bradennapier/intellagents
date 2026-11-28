@@ -1,0 +1,94 @@
+# intelligents: ClickHouse, the OpenTelemetry collector and the app on one computer.
+# Use `./intelligents up`. It writes .env (free ports, random passwords, your time zone) before it starts this file.
+# Every port listens on 127.0.0.1 only. Other computers cannot connect.
+name: ${COMPOSE_PROJECT_NAME:-intelligents}
+
+services:
+  db:
+    image: clickhouse/clickhouse-server:26.3.64.3@sha256:deadd72fe8b8b8608f8b7d6a988fcb5a8aee21dfaadc0f106c75f21bb9536395
+    environment:
+      TZ: ${TZ:-UTC}
+      IDB_INGEST_PASSWORD: ${IDB_INGEST_PASSWORD:?Run ./intelligents up}
+      IDB_OTEL_PASSWORD: ${IDB_OTEL_PASSWORD:?Run ./intelligents up}
+      IDB_READER_PASSWORD: ${IDB_READER_PASSWORD:?Run ./intelligents up}
+      IDB_AGENT_PASSWORD: ${IDB_AGENT_PASSWORD:?Run ./intelligents up}
+    volumes:
+      - db-data:/var/lib/clickhouse
+      # Single files, not folders: a read-only users.d folder makes the image entrypoint exit.
+      - ./stack/clickhouse/config.d/idb.xml:/etc/clickhouse-server/config.d/idb.xml:ro
+      - ./stack/clickhouse/users.d/idb.xml:/etc/clickhouse-server/users.d/idb.xml:ro
+    ports:
+      # The collector (bin/idb) on this computer sends transcript lines here as user "ingest".
+      - 127.0.0.1:${IDB_DB_PORT:-18123}:8123
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: [CMD, clickhouse-client, -q, SELECT 1]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+
+  ingest:
+    image: otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
+    command: [--config=/etc/otelcol/collector.yaml]
+    environment:
+      IDB_OTEL_PASSWORD: ${IDB_OTEL_PASSWORD:?Run ./intelligents up}
+      # Claude Code and Codex send this as a bearer token. It is the same value as the ingest password.
+      IDB_OTLP_TOKEN: ${IDB_INGEST_PASSWORD:?Run ./intelligents up}
+    volumes:
+      - ./stack/otel/collector.yaml:/etc/otelcol/collector.yaml:ro
+    ports:
+      - 127.0.0.1:${IDB_OTLP_PORT:-14318}:4318
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+
+  app:
+    build: .
+    image: intelligents-app:local
+    environment:
+      TZ: ${TZ:-UTC}
+      CLICKHOUSE_URL: http://db:8123
+      IDB_QUERIES_DIR: /queries
+      IDB_READER_PASSWORD: ${IDB_READER_PASSWORD:?Run ./intelligents up}
+      IDB_AGENT_PASSWORD: ${IDB_AGENT_PASSWORD:?Run ./intelligents up}
+      EXPLORER_PASSWORD: ${EXPLORER_PASSWORD:?Run ./intelligents up}
+      # The browser addresses of this install. Local sign-in accepts only these.
+      # IDB_DEV_ORIGINS adds the Vite dev server for contributors (see CONTRIBUTING.md).
+      EXPLORER_ORIGINS: http://localhost:${IDB_PORT:-7317},http://127.0.0.1:${IDB_PORT:-7317}${IDB_DEV_ORIGINS:+,${IDB_DEV_ORIGINS}}
+      ASK_PUBLIC_ORIGIN: http://localhost:${IDB_PORT:-7317}
+      EXPLORER_PUBLIC_ORIGIN: http://localhost:${IDB_PORT:-7317}
+      ASK_CONNECTOR_DIR: /var/lib/intelligents
+      ASK_STREAM_LOCK_DIR: /var/lib/intelligents/ask-stream-locks
+      # Ask is optional. `./intelligents ask` sets the address and writes the key file.
+      ASK_BASE_URL: ${ASK_BASE_URL:-}
+      ASK_API_KEY_FILE: /run/secrets/ask-api-key
+      ASK_SLACK_CLIENT_ID: ${ASK_SLACK_CLIENT_ID:-}
+      ASK_SLACK_CLIENT_SECRET: ${ASK_SLACK_CLIENT_SECRET:-}
+      ASK_GITHUB_CLIENT_ID: ${ASK_GITHUB_CLIENT_ID:-}
+      ASK_GITHUB_CLIENT_SECRET: ${ASK_GITHUB_CLIENT_SECRET:-}
+    volumes:
+      - app-state:/var/lib/intelligents
+      - ./.secrets/ask-api-key:/run/secrets/ask-api-key:ro
+      # Saved queries: an edit goes live on the next request.
+      - ./queries:/queries:ro
+    # Lets Ask reach a model proxy on this computer at http://host.docker.internal:PORT (Docker Desktop has it already).
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    ports:
+      - 127.0.0.1:${IDB_PORT:-7317}:8080
+    depends_on:
+      db: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+    restart: unless-stopped
+
+volumes:
+  db-data:
+  app-state:

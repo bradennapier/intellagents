@@ -1,0 +1,624 @@
+/*
+ * The session page on a phone (mobile/MOBILE.md "Session page", lane m-reader): the header, the summary, the reader bar, the transcript, the anatomy chart and the timeline sheet.
+ * - Loads after `session.css` (SessionPage imports it first), so equal selectors here win.
+ * - Every layout rule sits under `(width < 720px)`, every touch size under `(pointer: coarse)`. From 720 px the desktop rules of `session.css` apply unchanged.
+ * - The only rules outside a condition hide the parts that only a phone shows: the find button and the short page range.
+ * - The tree button's rules belong to the session tree lane (`session.css`). Here only its place in the reader bar.
+ */
+
+/* ---------- Parts that exist only on a phone ---------- */
+
+.find-toggle,
+.bar-range-short,
+.title-toggle {
+  display: none;
+}
+
+@media (width < 720px) {
+  /* ---------- Page gutter: parts use the full width with a 12 px gutter ---------- */
+
+  .session-view {
+    --page-gutter: 12px;
+  }
+
+  /* ---------- Header ---------- */
+
+  /*
+   * The title stops at 3 lines. "Show the title" (SessionPage.tsx useTitleClamp) opens the rest.
+   * - The inner text is always full height, so measuring it never changes the button during a transition.
+   */
+  .session-title {
+    overflow: clip;
+  }
+
+  .session-title:not([data-open], [data-expandable]) {
+    max-block-size: 3lh;
+  }
+
+  .session-title[data-expandable]:not([data-open]) {
+    block-size: 3lh;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .session-title[data-expandable] {
+      interpolate-size: allow-keywords;
+      transition: block-size var(--duration-layout) var(--ease-layout);
+    }
+  }
+
+  .title-toggle {
+    display: inline-flex;
+    align-self: flex-start;
+    min-block-size: var(--control-h);
+    font-size: var(--text-sm);
+  }
+
+  .view-header.session-title-row {
+    gap: var(--space-1);
+  }
+
+  /* "Ask about this session" becomes its icon: the title keeps the width. The model name moves to "Session details". */
+  .session-title-row .ask-button {
+    inline-size: var(--control-h);
+    min-block-size: var(--control-h);
+    justify-content: center;
+    padding: 0;
+  }
+
+  .session-title-row .ask-button > span,
+  .session-facts .session-model {
+    display: none;
+  }
+
+  .more-chips summary {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--control-h);
+    padding-inline: var(--space-2);
+  }
+
+  /*
+   * The facts wrap. Each fact carries its dot, and the list starts one dot width to the left with its overflow clipped, so a wrapped line never starts with a dot.
+   */
+  .session-facts {
+    --dot-room: calc(3px + var(--space-2) * 2);
+    margin-inline-start: calc(var(--dot-room) * -1);
+    clip-path: inset(0 0 0 var(--dot-room));
+  }
+
+  .session-facts li::before {
+    content: '';
+    display: inline-block;
+    inline-size: 3px;
+    block-size: 3px;
+    margin-inline: var(--space-2);
+    border-radius: 50%;
+    background: currentColor;
+    vertical-align: middle;
+  }
+
+  /*
+   * The workflow run's header line wraps on a phone (the desktop keeps it on one row): the main session link takes row 1, cut with an ellipsis, and the counts follow on row 2.
+   * - It keeps the clipped dot of the facts line above, so no row starts with a dot.
+   */
+  .session-head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workflow-facts {
+    flex-wrap: wrap;
+  }
+
+  .workflow-facts li:first-child {
+    flex: 1 0 100%;
+    max-inline-size: 100%;
+    white-space: nowrap;
+  }
+
+  /* The token row: the label, the bar at full width, then the 4 values in a 2 by 2 grid. */
+  .token-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+
+  .token-row .token-row-bar {
+    inline-size: 100%;
+  }
+
+  .token-row-values {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1) var(--space-3);
+  }
+
+  /* Each value in 2 lines: the swatch and the name, then the value and the share under the name. */
+  .token-row-values li {
+    flex-wrap: wrap;
+    column-gap: var(--space-1);
+    row-gap: 0;
+    min-inline-size: 0;
+  }
+
+  .token-row-name {
+    flex: 1 1 calc(100% - 10px - var(--space-1));
+    min-inline-size: 0;
+  }
+
+  .token-row-value {
+    margin-inline-start: calc(10px + var(--space-1));
+  }
+
+  /* 44 px rows with the disclosure triangle kept: block padding, not a flex box. */
+  .session-details > summary,
+  .anatomy-card > summary,
+  .anatomy-lists .t-fold > summary {
+    padding-block: max(var(--space-2), calc((44px - 1lh) / 2));
+  }
+
+  /* ---------- Anatomy ---------- */
+
+  /* No clamp on a phone: the readout shows all its text (review m4). It keeps 3 lines of room, so a short readout does not move the lists below. */
+  .anatomy-readout {
+    display: block;
+    block-size: auto;
+    min-block-size: calc(3lh);
+    overflow: visible;
+    -webkit-line-clamp: none;
+  }
+
+  .anatomy-hint {
+    display: block;
+    margin-inline-start: 0;
+  }
+
+  .anatomy-list {
+    padding-inline-start: var(--space-4);
+  }
+
+  .anatomy-list .link-button {
+    min-block-size: var(--control-h);
+  }
+
+  /* ---------- Reader bar: one sticky row under the top bar, at the full screen width ---------- */
+
+  .reader-bar-wrap {
+    margin-inline: calc(var(--page-gutter) * -1);
+  }
+
+  .reader-bar {
+    flex-wrap: wrap;
+    gap: 0 var(--space-0_5);
+    padding: 0 var(--space-1);
+    border-inline: 0;
+    border-radius: 0;
+  }
+
+  .reader-bar .bar-title {
+    flex: 1 1 0;
+    min-inline-size: 2rem;
+    font-size: var(--text-md);
+  }
+
+  /* The workflow run title wraps on the desktop. On a phone it is one line with an ellipsis, so the sticky bar stays one row (review M5). The `title` attribute holds the full text. */
+  .workflow-view .reader-bar .bar-title {
+    overflow: hidden;
+    overflow-wrap: normal;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .reader-bar > .bar-title:first-child {
+    padding-inline-start: var(--space-2);
+  }
+
+  /* The tree button: icon and total number. Its text and count text are for screen readers. */
+  .reader-bar .tree-button {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    max-inline-size: 6rem;
+    padding-inline: var(--space-1);
+    border-color: transparent;
+    background: none;
+  }
+
+  .reader-bar .tree-button svg {
+    flex: none;
+  }
+
+  /* The count text is for screen readers on a phone. The bar shows the total number (review m4). */
+  .reader-bar .tree-button-count {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .reader-bar .tree-button-total {
+    display: inline;
+  }
+
+  .find-toggle {
+    display: inline-grid;
+  }
+
+  /* The find row: closed until the find button opens it, then a second row at the full bar width. */
+  .reader-bar .find {
+    display: none;
+    flex: 1 0 100%;
+    order: 10;
+    padding-block-end: var(--space-1);
+  }
+
+  .reader-bar .find[data-open] {
+    display: flex;
+  }
+
+  .reader-bar .find {
+    --find-count-w: 4.5rem;
+  }
+
+  /* The pager: "‹ 1/8 ›". The first and last page buttons stay in the pager at the foot of the transcript. */
+  .bar-pager {
+    gap: 0;
+    margin-inline-start: 0;
+    padding-inline-end: var(--space-1);
+  }
+
+  .reader-bar .pager-edge {
+    display: none;
+  }
+
+  .reader-bar .bar-range {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .bar-range-short {
+    display: block;
+    min-inline-size: 2.5ch;
+    color: var(--fg-muted);
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  /* ---------- Transcript ---------- */
+
+  /* The turn line stays at the left edge, thinner, and the parts take the rest of the width. */
+  .turn {
+    margin-inline-start: 5px;
+    padding: 0 0 var(--space-5) var(--space-3);
+    border-inline-start-width: 1px;
+  }
+
+  .turn-dot {
+    inset-inline-start: -6px;
+    inline-size: 11px;
+    block-size: 11px;
+  }
+
+  .nested .turn {
+    margin-inline-start: 0;
+  }
+
+  /* A subagent read in place: no extra indent, a dashed rule above it in place of the side line. */
+  .nested {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+    border-block-start: 1px dashed color-mix(in oklab, var(--tool-agent) 50%, transparent);
+  }
+
+  /* A tool card header: the name and the preview on line 1 (the time stays at its end, as on the desktop), the chips wrap to line 2. */
+  .tcard-head {
+    padding-inline-end: 5.5rem;
+  }
+
+  .tcard-preview {
+    flex: 1 1 0;
+  }
+
+  .tcard-badges {
+    flex: 1 1 100%;
+    order: 2;
+  }
+
+  .tcard-time {
+    inset-inline-end: var(--space-2);
+  }
+
+  /*
+   * A card head keeps the name, the preview and the signals (owner, REQUEST.md follow-up 20). The open card still shows the full call.
+   * - Hidden: the "Use tool:" verb, the time a call took (`chip-duration`) and a successful "exit 0".
+   * - A failed exit code stays: the red card tells that the call failed, the code tells how.
+   */
+  .session-view
+    :is(.tcard-head, .thinking-head, .injected-head)
+    :is(.tcard-verb, .chip-duration, .chip-exit[data-tone='good']) {
+    display: none;
+  }
+
+  /* A T3 Code event: the T3 mark already names the source, so the "T3 Code" label goes, and the step name ("Orchestration, part 1 of 3") cuts with an ellipsis instead of squeezing the head. */
+  .session-view .injected[data-kind='t3'] .injected-label {
+    display: none;
+  }
+
+  .session-view .injected[data-kind='t3'] .injected-detail {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .tcard-body {
+    gap: var(--space-3);
+  }
+
+  /* Code Mode: the nested tool cards of a code card take its full width. */
+  .code-calls .tcard-body {
+    padding-inline: var(--space-2);
+  }
+
+  /* The body paddings come from the narrow values of the event metrics (`shell/events/events.css`). */
+
+  /* A narrow screen keeps less room for the time. */
+  .session-view {
+    --time-w: 5.5rem;
+  }
+
+  /* The hint of the "Tokens per request" card wraps under its title. */
+  .anatomy-card > summary {
+    flex-wrap: wrap;
+  }
+
+  .anatomy-hint {
+    flex: 1 1 100%;
+    margin-inline-start: calc(6px + var(--space-2) + 6px);
+  }
+
+  .session-head {
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .session-title-row > .ask-button {
+    margin-inline-start: 0;
+  }
+}
+
+/* ---------- Touch sizes: 44 px targets ---------- */
+
+@media (pointer: coarse) {
+  .session-view
+    :is(
+      .clamp-toggle,
+      .fold-toggle,
+      .copy-button,
+      .t-markdown [data-streamdown='code-block-copy-button'],
+      .t-markdown [data-streamdown='table-wrapper'] > div:first-child button
+    ) {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+
+  .session-view .fold-toggle {
+    padding-inline: var(--space-2);
+  }
+
+  .session-view .full-text .link-button {
+    min-block-size: 44px;
+  }
+
+  /*
+   * Small links whose box must not grow: the part time (the link to a part) and a pull request chip.
+   * - A transparent layer reaches 44 px in height, so the visible layout stays as it is.
+   */
+  /* Not the times that session.css already positions (absolute): this rule must not move them. */
+  .session-view .part-time:not(.tcard-time, .injected-time, .thinking-time),
+  .session-view .session-chips a.chip {
+    position: relative;
+  }
+
+  .session-view :is(.part-time, .session-chips a.chip)::after {
+    content: '';
+    position: absolute;
+    inset: calc((44px - 100%) / -2) 0;
+  }
+
+  .session-view :is(.thinking-head, .injected-head) {
+    min-block-size: 44px;
+  }
+
+  /*
+   * A card header and the part time beside it each keep their own tap area (review m1).
+   * - The header ends where the time column starts (a margin, not a padding), so the 44 px time layer never covers the header.
+   * - The time is centered on a 44 px header row, so its layer stays inside the card.
+   */
+  .session-view :is(.tcard-head, .thinking-head, .injected-head) {
+    margin-inline-end: 5.5rem;
+    padding-inline-end: var(--space-2);
+  }
+
+  .session-view :is(.injected-time, .thinking-time) {
+    inset-block-start: 22px;
+  }
+
+  .session-view .t-fold > summary {
+    padding-block: max(var(--space-1), calc((44px - 1lh) / 2));
+  }
+
+  /* The anatomy chart: a sideways drag moves the readout (Anatomy.tsx), a vertical drag still scrolls the page. */
+  .anatomy-canvas {
+    touch-action: pan-y;
+  }
+}
+
+/* ---------- Timeline sheet (TimelineSheet.tsx) ---------- */
+
+.tls-top {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-block-end: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.tls-scope {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.tls-scope button {
+  min-block-size: var(--control-h);
+  border: 0;
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.tls-scope button + button {
+  border-inline-start: 1px solid var(--border-control);
+}
+
+.tls-scope button[aria-pressed='true'] {
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+
+.tls-scope button:disabled {
+  color: var(--fg-subtle);
+}
+
+.tls-note {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.tls-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.tls-legend li,
+.tls-counts > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.tls-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tls-row,
+.tls-divider {
+  display: flex;
+  align-items: stretch;
+  border-block-end: 1px solid var(--border);
+}
+
+.tls-row[aria-current] {
+  background: var(--accent-wash);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.tls-jump {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: var(--space-2) var(--space-1) var(--space-2) var(--space-4);
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.tls-row > .icon-button,
+.tls-divider > .icon-button {
+  align-self: center;
+  margin-inline-end: var(--space-1);
+}
+
+.tls-num {
+  flex: none;
+  min-inline-size: 3ch;
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.tls-main {
+  display: grid;
+  gap: var(--space-0_5);
+  min-inline-size: 0;
+}
+
+.tls-time {
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+}
+
+.tls-prompt {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--text-md);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.tls-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-0_5) var(--space-3);
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.tls-counts > [data-kind='error'] {
+  color: var(--error);
+}
+
+.tls-divider .tls-jump {
+  align-items: center;
+  color: var(--mark-compact);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.tls-detail {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+.tls-go {
+  justify-self: start;
+}

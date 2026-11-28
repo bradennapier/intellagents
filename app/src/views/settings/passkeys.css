@@ -1,0 +1,86 @@
+/* Passkeys (AccountPasskeys.tsx): one row for each passkey, with its actions in a toolbar, and the rename or remove step that opens under its row. */
+.account-passkeys ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-passkeys li {
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--border);
+}
+
+.passkey-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.account-passkeys strong {
+  display: block;
+  min-inline-size: 0;
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+.account-passkeys small {
+  display: block;
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.account-passkeys form {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+  padding: var(--space-3) var(--space-0_5) var(--space-0_5);
+}
+
+.account-passkeys label {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.account-passkeys input {
+  inline-size: 100%;
+  max-inline-size: 24rem;
+}
+
+/* The rename or remove step slides open under its row. */
+.passkey-editor {
+  display: grid;
+  grid-template-rows: 1fr;
+}
+
+.passkey-editor[inert] {
+  grid-template-rows: 0fr;
+}
+
+.passkey-editor > div {
+  min-block-size: 0;
+  overflow: clip;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .passkey-editor {
+    transition: grid-template-rows var(--duration-layout) var(--ease-layout);
+  }
+}
+
+.account-passkeys [role='alert'] a {
+  color: var(--accent);
+}
+
+.passkey-status {
+  view-transition-scope: all;
+}
+
+/* Keep key names and the name field out of route transition snapshots. */
+:root:active-view-transition .account-passkeys ul {
+  visibility: hidden;
+}

@@ -1,0 +1,198 @@
+/*
+ * The one bottom sheet (Sheet.tsx). A modal dialog at the bottom edge, full width up to 40rem, with the safe areas inside it.
+ * The panel is a flex column: the title row stays, the body scrolls.
+ */
+
+dialog.sheet {
+  --overlay-shadow: var(--glass-shine), var(--shadow-overlay);
+  box-sizing: border-box;
+  inline-size: min(100%, 40rem);
+  max-inline-size: 100%;
+  max-block-size: 85dvh;
+  margin: auto auto 0;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  border-block-end: 0;
+  border-start-start-radius: var(--radius-lg);
+  border-start-end-radius: var(--radius-lg);
+  color: var(--fg);
+}
+
+dialog.sheet[data-size='full'] {
+  inline-size: 100%;
+  block-size: 100dvh;
+  max-block-size: 100dvh;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+dialog.sheet[open] {
+  display: flex;
+}
+
+.sheet-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-inline-size: 0;
+  max-block-size: inherit;
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+}
+
+dialog.sheet[data-size='full'] .sheet-panel {
+  padding-block-start: env(safe-area-inset-top, 0px);
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  min-block-size: var(--control-h);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+  border-block-end: 1px solid var(--border);
+}
+
+/* With a back button first, the button takes the start padding. */
+.sheet-head > .icon-button:first-child {
+  margin-inline-start: calc(var(--space-3) * -1);
+}
+
+.sheet-title {
+  flex: 1;
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-body {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-block-end: env(safe-area-inset-bottom, 0px);
+}
+
+/* ---------- Rows: the list form that sheet content uses (More, filters, card lists). ---------- */
+
+/* A list of full-width rows with a hairline between them. */
+.sheet-list {
+  margin: 0;
+  padding: var(--space-1) 0;
+  list-style: none;
+}
+
+/* One tap row: 44 px or more, icon, label, optional detail at the end. Use it on an `<a>` or a `<button>`. */
+.sheet-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-md);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.sheet-row > svg {
+  flex: none;
+  inline-size: var(--icon);
+  block-size: var(--icon);
+  color: var(--fg-muted);
+}
+
+.sheet-row[aria-current='page'] {
+  font-weight: var(--weight-semibold);
+  background: var(--surface-2);
+}
+
+/* The current page is not marked by color alone: a flat accent bar and the bold label. */
+.sheet-row[aria-current='page']::before {
+  content: '';
+  align-self: stretch;
+  inline-size: 3px;
+  margin-inline: calc(var(--space-4) * -1) calc(var(--space-3) - 3px);
+  border-radius: var(--radius-sm);
+  background: var(--accent-line);
+}
+
+.sheet-row:active {
+  background: var(--surface-2);
+}
+
+/* Padding for free content (text, a form) in the body. */
+.sheet-pad {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+/* ---------- Scrim and motion: 180 ms, none under reduced motion. ---------- */
+
+dialog.sheet::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: transparent;
+  transition-property: background-color, display, overlay;
+  transition-duration: var(--duration-base);
+  transition-behavior: allow-discrete;
+}
+
+dialog.sheet[open]::backdrop {
+  /* The fallback covers an engine where `::backdrop` does not inherit custom properties from its dialog. */
+  background: var(--scrim, rgb(0 0 0 / 0.4));
+
+  @starting-style {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.sheet {
+    translate: 0 100%;
+    transition-property: translate, display, overlay;
+    transition-duration: var(--duration-base);
+    transition-timing-function: var(--ease-out);
+    transition-behavior: allow-discrete;
+  }
+
+  .sheet-level[data-direction] {
+    animation: sheet-level-in var(--duration-base) var(--ease-layout);
+  }
+
+  .sheet-level[data-direction='backward'] {
+    --sheet-level-offset: -0.5rem;
+  }
+
+  @keyframes sheet-level-in {
+    from {
+      opacity: 0;
+      translate: var(--sheet-level-offset, 0.5rem) 0;
+    }
+  }
+
+  dialog.sheet[open] {
+    translate: 0 0;
+
+    @starting-style {
+      translate: 0 100%;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.sheet::backdrop {
+    transition: none;
+  }
+}

@@ -1,0 +1,68 @@
+/* Card, StatTile (Card.tsx) and the filter sentence under a page title (View.tsx). */
+
+.filter-summary {
+  margin: 0;
+  color: var(--fg-subtle);
+  font-size: var(--text-md);
+}
+
+.data-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+}
+
+/* The actions of a card head: a toolbar (`.toolbar` in shell.css) that moves under the title as a whole when the head is narrow. */
+.data-card-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  max-inline-size: 100%;
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.stat-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0_5);
+  min-inline-size: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--panel-radius);
+  background: var(--glass-panel);
+  box-shadow: var(--glass-shine), var(--shadow-raised);
+}
+
+.stat-tile p {
+  margin: 0;
+}
+
+.stat-tile-label {
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+}
+
+.stat-tile-value {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+}
+
+.stat-tile-sub {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+/* Data titles share a baseline with the actions in their header. */
+.data-card > .data-card-head h2 {
+  font-size: var(--text-xl);
+  letter-spacing: -0.025em;
+  font-weight: var(--weight-semibold);
+}

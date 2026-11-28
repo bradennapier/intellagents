@@ -1,0 +1,1248 @@
+"""Behavior tests for bin/idb (spec M2-1). Run: python3 -m unittest discover -s tests -v"""
+import argparse
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import os
+import platform
+import sys
+import time
+import unittest
+from unittest.mock import patch
+import urllib.error
+
+try:
+    import tomllib  # Python 3.11 or later
+except ImportError:
+    tomllib = None
+
+ROOT = Path(__file__).resolve().parents[1]
+_loader = importlib.machinery.SourceFileLoader('idb', str(ROOT / 'bin/idb'))
+_spec = importlib.util.spec_from_loader('idb', _loader)
+assert _spec is not None
+idb = importlib.util.module_from_spec(_spec)
+_loader.exec_module(idb)
+
+DB = 'http://127.0.0.1:8123'
+OTLP = 'http://127.0.0.1:4318'
+REMOTE_DB = 'http://db.example.ts.net.:8123'
+
+
+class FakePost:
+    """Stands in for the ClickHouse insert. fail=True raises like an unreachable or failing hub."""
+
+    def __init__(self, fail=False):
+        self.fail, self.calls = fail, []
+
+    def __call__(self, payload, password):
+        if self.fail:
+            raise urllib.error.URLError('hub down')
+        self.calls.append([json.loads(line) for line in payload.decode().splitlines()])
+
+    @property
+    def rows(self):
+        return [row for call in self.calls for row in call]
+
+
+def line(obj):
+    return (json.dumps(obj) + '\n').encode()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.state = idb.State(self.tmp / 'state.sqlite3')
+        idb._repo_cache.clear()
+
+    def ship(self, path, harness='claude-code', profile='.claude', post=None, file_key=None):
+        post = post or FakePost()
+        key = file_key or (str(path)[:-4] if path.name.endswith('.zst') else str(path))
+        try:
+            result = idb.ship_file(harness, profile, path, key, self.state, 'testhost', 'pw', post=post)
+        except urllib.error.URLError:
+            result = None
+        return post, result
+
+
+class Offsets(Base):
+    def test_offset_advances_only_after_success(self):
+        path = self.tmp / 's.jsonl'
+        path.write_bytes(line({'type': 'user', 'sessionId': 's1', 'timestamp': '2026-11-16T06:00:00.000Z'}))
+        self.ship(path, post=FakePost(fail=True))
+        self.assertEqual(self.state.get(str(path))[0], 0)
+        post, _ = self.ship(path)
+        self.assertEqual(len(post.rows), 1)
+        self.assertEqual(self.state.get(str(path))[0], path.stat().st_size)
+        post, _ = self.ship(path)
+        self.assertEqual(post.rows, [])
+
+    def test_only_whole_lines_ship(self):
+        path = self.tmp / 's.jsonl'
+        whole = line({'type': 'user', 'sessionId': 's1'})
+        path.write_bytes(whole + b'{"type": "assist')
+        post, _ = self.ship(path)
+        self.assertEqual(len(post.rows), 1)
+        self.assertEqual(self.state.get(str(path))[0], len(whole))
+
+    def test_long_line_cut_and_requests_split(self):
+        path = self.tmp / 's.jsonl'
+        big = {'type': 'user', 'sessionId': 's1', 'pad': 'x' * (5 * 1024 * 1024)}
+        path.write_bytes(line(big) + line(big) + line({'type': 'user', 'sessionId': 's1'}))
+        post, _ = self.ship(path)
+        self.assertEqual([r['truncated'] for r in post.rows], [1, 1, 0])
+        self.assertEqual(len(post.rows[0]['line'].encode()), idb.MAX_LINE)
+        self.assertGreater(len(post.calls), 1)
+        self.assertTrue(all(sum(len(json.dumps(r).encode()) + 1 for r in call) <= idb.MAX_REQUEST for call in post.calls))
+
+    @unittest.skipUnless(idb.ZSTD, 'compression.zstd needs Python 3.14 or later')
+    def test_rename_to_zst_keeps_offset(self):
+        import compression.zstd
+        path = self.tmp / 'rollout.jsonl'
+        first = line({'type': 'session_meta', 'ordinal': 0, 'payload': {'id': 'c1', 'cwd': '/x'}})
+        path.write_bytes(first)
+        self.ship(path, harness='codex', profile='.codex')
+        second = line({'type': 'response_item', 'ordinal': 1, 'payload': {'type': 'message', 'role': 'user', 'content': []}})
+        zst = self.tmp / 'rollout.jsonl.zst'
+        zst.write_bytes(compression.zstd.compress(first + second))
+        path.unlink()
+        post, _ = self.ship(zst, harness='codex', profile='.codex')
+        self.assertEqual([r['offset'] for r in post.rows], [len(first)])
+        self.assertEqual(post.rows[0]['session_id'], 'c1')
+
+    def test_shorter_file_resets_to_zero(self):
+        path = self.tmp / 's.jsonl'
+        path.write_bytes(line({'type': 'user', 'sessionId': 's1'}) * 3)
+        self.ship(path)
+        path.write_bytes(line({'type': 'user', 'sessionId': 's2'}))
+        post, _ = self.ship(path)
+        self.assertEqual([(r['offset'], r['session_id']) for r in post.rows], [(0, 's2')])
+
+    def test_ts_fallback(self):
+        path = self.tmp / 's.jsonl'
+        path.write_bytes(line({'type': 'mode'}) + line({'type': 'user', 'timestamp': '2026-11-16T06:00:01.500Z'}) + line({'type': 'last-prompt'}))
+        post, _ = self.ship(path)
+        ts = [r['ts'] for r in post.rows]
+        self.assertEqual(ts[0], idb.mtime_time(path))
+        self.assertEqual(ts[1:], ['2026-11-16 06:00:01.500', '2026-11-16 06:00:01.500'])
+
+
+class Context(Base):
+    def test_claude_main_context_carries_forward(self):
+        path = self.tmp / 'main.jsonl'
+        path.write_bytes(line({'type': 'mode'}) + line({'type': 'user', 'sessionId': 's1', 'cwd': '/nope', 'entrypoint': 't3-code', 'version': '2.1.325'})
+                         + line({'type': 'assistant', 'sessionId': 's1', 'message': {'model': 'claude-opus-5-5'}}))
+        post, _ = self.ship(path, profile='.claude-openrouter')
+        last = post.rows[-1]
+        self.assertEqual((last['session_id'], last['cwd'], last['client'], last['model'], last['provider']), ('s1', '/nope', 't3-code', 'claude-opus-5-5', 'openrouter'))
+        self.assertEqual(post.rows[0]['cwd'], '')
+
+    def test_claude_subagent_context_from_meta(self):
+        folder = self.tmp / 'parent-session' / 'subagents'
+        folder.mkdir(parents=True)
+        path = folder / 'agent-abc123.jsonl'
+        path.write_bytes(line({'type': 'user', 'sessionId': 'parent-session', 'agentId': 'abc123', 'cwd': '/w'}))
+        (folder / 'agent-abc123.meta.json').write_text(json.dumps({'agentType': 'Explore', 'description': 'Find x', 'toolUseId': 'toolu_1', 'parentAgentId': 'p9'}))
+        post, _ = self.ship(path)
+        row = post.rows[0]
+        self.assertEqual((row['session_id'], row['parent_session_id'], row['spawn_tool_call_id'], row['agent_type'], row['parent_agent_id']),
+                         ('abc123', 'parent-session', 'toolu_1', 'Explore', 'p9'))
+
+    def workflow_folder(self):
+        folder = self.tmp / 'proj' / 'main-session' / 'subagents' / 'workflows' / 'wf_1860a68e-513'
+        folder.mkdir(parents=True)
+        return folder
+
+    def test_claude_workflow_agent_is_its_own_node(self):
+        folder = self.workflow_folder()
+        path = folder / 'agent-a14b9.jsonl'
+        path.write_bytes(line({'type': 'user', 'sessionId': 'main-session', 'agentId': 'a14b9', 'cwd': '/w', 'isSidechain': True})
+                         + line({'type': 'assistant', 'sessionId': 'main-session', 'agentId': 'a14b9', 'message': {'model': 'claude-opus-5-5'}}))
+        (folder / 'agent-a14b9.meta.json').write_text(json.dumps({'agentType': 'workflow-subagent', 'description': 'fix M2 findings', 'workflowPhase': 'Fix', 'spawnDepth': 1}))
+        post, _ = self.ship(path)
+        self.assertEqual({(r['session_id'], r['parent_session_id'], r['parent_agent_id'], r['spawn_tool_call_id'], r['agent_type'], r['agent_description']) for r in post.rows},
+                         {('a14b9', 'main-session', 'wf_1860a68e-513', '', 'workflow-subagent', 'fix M2 findings')})
+
+    def test_claude_workflow_agent_without_meta_or_ids(self):
+        path = self.workflow_folder() / 'agent-a77.jsonl'
+        path.write_bytes(line({'type': 'user', 'cwd': '/w'}))
+        post, _ = self.ship(path)
+        row = post.rows[0]
+        self.assertEqual((row['session_id'], row['parent_session_id'], row['parent_agent_id'], row['agent_type']), ('a77', 'main-session', 'wf_1860a68e-513', ''))
+
+    def test_claude_workflow_journal_belongs_to_its_workflow(self):
+        path = self.workflow_folder() / 'journal.jsonl'
+        path.write_bytes(line({'type': 'launched'}) + line({'type': 'started', 'key': 'v2:k', 'agentId': 'a14b9', 'label': 'fix', 'phase': 'Fix'})
+                         + line({'type': 'result', 'key': 'v2:k', 'agentId': 'a14b9', 'result': 'done'}))
+        post, _ = self.ship(path)
+        self.assertEqual({(r['session_id'], r['parent_session_id'], r['parent_agent_id']) for r in post.rows}, {('wf_1860a68e-513', 'main-session', '')})
+
+    def test_claude_file_kinds(self):
+        base = self.tmp / 'proj'
+        cases = {
+            base / 's1.jsonl': (idb.ClaudeFile.MAIN, '', ''),
+            base / 's1' / 'subagents' / 'agent-a.jsonl': (idb.ClaudeFile.SUBAGENT, 's1', ''),
+            base / 's1' / 'subagents' / 'later-layout' / 'agent-b.jsonl': (idb.ClaudeFile.SUBAGENT, 's1', ''),
+            base / 's1' / 'subagents' / 'workflows' / 'wf_x' / 'agent-c.jsonl': (idb.ClaudeFile.WORKFLOW_AGENT, 's1', 'wf_x'),
+            base / 's1' / 'subagents' / 'workflows' / 'wf_x' / 'journal.jsonl': (idb.ClaudeFile.JOURNAL, 's1', 'wf_x'),
+        }
+        self.assertEqual({path: idb.claude_file(path) for path in cases}, cases)
+
+    def codex_file(self, items, name='rollout.jsonl'):
+        path = self.tmp / name
+        path.write_bytes(b''.join(line(o) for o in items))
+        return path
+
+    def test_codex_session_model_and_parent(self):
+        path = self.codex_file([
+            {'type': 'session_meta', 'ordinal': 0, 'payload': {'id': 'child', 'parent_thread_id': 'parent', 'originator': 'T3 Code', 'cli_version': '0.169.0', 'model_provider': 'cliproxy', 'cwd': '/w', 'thread_source': 'guardian_review'}},
+            {'type': 'session_meta', 'ordinal': 1, 'payload': {'id': 'parent', 'originator': 'other'}},
+            {'type': 'turn_context', 'ordinal': 2, 'payload': {'model': 'gpt-5.6'}},
+            {'type': 'response_item', 'ordinal': 3, 'payload': {'type': 'message'}},
+        ])
+        post, _ = self.ship(path, harness='codex', profile='.codex')
+        last = post.rows[-1]
+        self.assertEqual((last['session_id'], last['parent_session_id'], last['client'], last['provider'], last['model'], last['agent_type']),
+                         ('child', 'parent', 'T3 Code', 'cliproxy', 'gpt-5.6', 'guardian_review'))
+        self.assertEqual(last['parent_agent_id'], '')
+
+    def test_codex_depth_two_keeps_root_and_direct_parent(self):
+        spawn = {'parent_thread_id': 'depth1', 'depth': 2, 'agent_path': '/root/review_auth/check_retry', 'agent_nickname': 'Linnaeus'}
+        path = self.codex_file([
+            {'type': 'session_meta', 'ordinal': 0, 'payload': {'id': 'depth2', 'session_id': 'root', 'parent_thread_id': 'depth1', 'thread_source': 'subagent',
+                                                                'source': {'subagent': {'thread_spawn': spawn}}, 'cwd': '/w'}},
+            {'type': 'session_meta', 'ordinal': 1, 'payload': {'id': 'depth1', 'session_id': 'root', 'parent_thread_id': 'root'}},
+        ])
+        post, _ = self.ship(path, harness='codex', profile='.codex')
+        self.assertEqual({(r['session_id'], r['parent_session_id'], r['parent_agent_id'], r['agent_type'], r['agent_description']) for r in post.rows},
+                         {('depth2', 'root', 'depth1', 'subagent', 'check_retry')})
+
+    def test_codex_depth_one_parent_is_the_root(self):
+        path = self.codex_file([{'type': 'session_meta', 'ordinal': 0, 'payload': {'id': 'kid', 'session_id': 'root', 'parent_thread_id': 'root', 'cwd': '/w'}}])
+        post, _ = self.ship(path, harness='codex', profile='.codex')
+        self.assertEqual((post.rows[0]['parent_session_id'], post.rows[0]['parent_agent_id']), ('root', ''))
+
+    def test_codex_copied_only_when_boundary_reached(self):
+        items = [{'type': 'session_meta', 'ordinal': 0, 'payload': {'id': 'c', 'subagent_history_start_ordinal': 2}},
+                 {'type': 'response_item', 'ordinal': 1, 'payload': {'type': 'message'}},
+                 {'type': 'response_item', 'ordinal': 2, 'payload': {'type': 'message'}}]
+        post, _ = self.ship(self.codex_file(items), harness='codex', profile='.codex')
+        self.assertEqual([r['copied'] for r in post.rows], [0, 1, 0])  # ordinal 0 is the thread's own session_meta
+        migrated = [{'type': 'session_meta', 'ordinal': 0, 'payload': {'id': 'm', 'subagent_history_start_ordinal': 9}},
+                    {'type': 'response_item', 'ordinal': 1, 'payload': {'type': 'message'}}]
+        post, _ = self.ship(self.codex_file(migrated, 'migrated.jsonl'), harness='codex', profile='.codex')
+        self.assertEqual([r['copied'] for r in post.rows], [0, 0])
+
+    def test_codex_usage_line(self):
+        tc = lambda n, total: {'type': 'event_msg', 'ordinal': n, 'payload': {'type': 'token_count', 'info': {'total_token_usage': {'output_tokens': total}}}}
+        with_tur = [{'type': 'session_meta', 'ordinal': 0, 'payload': {'id': 'a'}}, {'type': 'token_usage_record', 'ordinal': 1, 'payload': {}}, tc(2, 5)]
+        post, _ = self.ship(self.codex_file(with_tur), harness='codex', profile='.codex')
+        self.assertEqual([r['usage_line'] for r in post.rows], [0, 1, 0])
+        old = [{'type': 'session_meta', 'ordinal': 0, 'payload': {'id': 'b'}}, tc(1, 5), tc(2, 5), tc(3, 9)]
+        post, _ = self.ship(self.codex_file(old, 'old.jsonl'), harness='codex', profile='.codex')
+        self.assertEqual([r['usage_line'] for r in post.rows], [0, 1, 0, 1])
+
+
+class RepoAndHost(Base):
+    def git(self, *args, cwd):
+        subprocess.run(['git', *args], cwd=cwd, check=True, capture_output=True)
+
+    def test_repo_rules(self):
+        main = self.tmp / 'weather-cli'
+        main.mkdir()
+        self.git('init', '-q', '-b', 'main', cwd=main)
+        self.git('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'x', cwd=main)
+        self.assertEqual(idb.repo_for(str(main)), 'weather-cli')
+        worktree = self.tmp / 'wt-feature'
+        self.git('worktree', 'add', '-q', str(worktree), cwd=main)
+        self.assertEqual(idb.repo_for(str(worktree)), 'weather-cli')
+        self.git('remote', 'add', 'origin', 'git@github.com:acme/storefront.git', cwd=main)
+        idb._repo_cache.clear()
+        self.assertEqual(idb.repo_for(str(worktree)), 'acme/storefront')
+        plain = self.tmp / 'plain'
+        plain.mkdir()
+        self.assertEqual(idb.repo_for(str(plain)), '')
+        self.assertEqual(idb.repo_for(str(self.tmp / 'gone')), '')
+        self.assertEqual(idb.parse_remote('https://github.com/owner/name.git'), 'owner/name')
+
+    def test_machine_name_is_the_tailnet_label_only_while_tailscale_runs(self):
+        status = {'BackendState': 'Running', 'Self': {'HostName': "Alex's Laptop", 'DNSName': 'laptop.example-tailnet.ts.net.'}}
+        self.assertEqual(idb.host_from(status, 'Alexs-MacBook-Pro.local'), 'laptop')
+        self.assertEqual(idb.host_from({**status, 'BackendState': 'Stopped'}, 'Alexs-MacBook-Pro.local'), 'alexs-macbook-pro')
+        self.assertEqual(idb.host_from({'BackendState': 'Running', 'Self': {'DNSName': ''}}, 'Workstation.lan'), 'workstation')
+        self.assertEqual(idb.host_from({}, 'Workstation.lan'), 'workstation')
+        self.assertEqual(idb.host_from(None, 'WORKSTATION'), 'workstation')
+
+
+class ConfigEdits(unittest.TestCase):
+    def test_settings_merge_then_unmerge_is_byte_equal(self):
+        original = json.dumps({'model': 'opus', 'env': {'ENABLE_LSP_TOOL': '1', 'OTEL_LOG_USER_PROMPTS': '1'}, 'hooks': {}}, indent=2) + '\n'
+        merged, previous = idb.merge_env(original, idb.managed_env('h', 'pw', OTLP))
+        self.assertEqual(json.loads(merged)['env']['OTEL_LOG_USER_PROMPTS'], '0')
+        self.assertEqual(json.loads(merged)['env']['OTEL_EXPORTER_OTLP_ENDPOINT'], OTLP)
+        self.assertEqual(idb.unmerge_env(merged, previous), original)
+        no_env = json.dumps({'model': 'opus'}, indent=2) + '\n'
+        merged, previous = idb.merge_env(no_env, idb.managed_env('h', 'pw', OTLP))
+        self.assertEqual(idb.unmerge_env(merged, previous), no_env)
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_otel_replace_then_restore_is_byte_equal(self):
+        original = 'model = "x"\n\n[otel]\nenvironment = "dev"\nexporter = "none"\n\n# keep me\n[tools]\nweb = true\n'
+        new, old = idb.replace_otel(original, idb.codex_block('pw', OTLP))
+        self.assertEqual(tomllib.loads(new)['otel']['exporter']['otlp-http']['endpoint'], f'{OTLP}/v1/logs')
+        self.assertEqual(tomllib.loads(new)['tools'], {'web': True})
+        self.assertEqual(idb.restore_otel(new, old), original)
+        absent = 'model = "x"\n'
+        new, old = idb.replace_otel(absent, idb.codex_block('pw', OTLP))
+        tomllib.loads(new)
+        self.assertEqual(idb.restore_otel(new, old), absent)
+
+    def test_hooks_merge_then_unmerge_is_byte_equal(self):
+        user_stop = {'hooks': [{'type': 'command', 'command': 'notify-send done'}]}
+        start = [{'matcher': 'startup', 'hooks': [{'type': 'command', 'command': 'x', 'timeout': 10}]}]
+        original = json.dumps({'model': 'opus', 'hooks': {'SessionStart': start, 'Stop': [user_stop]}}, indent=2) + '\n'
+        command = '/usr/bin/python3 /home/u/.local/share/intelligents-db/idb kick'
+        ours = {'hooks': [{'type': 'command', 'command': command, 'timeout': idb.HOOK_TIMEOUT}]}
+        merged, previous = idb.merge_hooks(original, command)
+        hooks = json.loads(merged)['hooks']
+        self.assertEqual((hooks['SessionStart'], hooks['Stop'], hooks['SessionEnd']), (start, [user_stop, ours], [ours]))
+        again, _ = idb.merge_hooks(merged, command.replace('/usr/bin/', '/opt/homebrew/bin/'))
+        self.assertEqual(len(json.loads(again)['hooks']['Stop']), 2)  # a second on updates our entry, it adds none
+        self.assertEqual(idb.installed_hook_events(json.loads(merged)), ['Stop', 'SessionEnd'])
+        self.assertEqual(idb.unmerge_hooks(merged, previous), original)
+        self.assertEqual(idb.unmerge_hooks(original, {}), original)
+        plain = json.dumps({'model': 'opus'}, indent=2) + '\n'
+        merged, previous = idb.merge_hooks(plain, command)
+        self.assertEqual(idb.unmerge_hooks(merged, previous), plain)
+
+    def test_only_our_hook_entries_are_ours(self):
+        self.assertTrue(idb.is_our_hook({'type': 'command', 'command': "/usr/bin/python3 '/Users/a b/.local/share/intelligents-db/idb' kick"}))
+        self.assertFalse(idb.is_our_hook({'type': 'command', 'command': 'bash ~/.claude/hooks/agent-state.sh session'}))
+        self.assertFalse(idb.is_our_hook({'type': 'prompt', 'prompt': 'idb kick'}))
+        shared = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': '/x/idb kick'}, {'type': 'command', 'command': 'say hi'}]}]}}
+        text = json.dumps(shared, indent=2) + '\n'
+        self.assertEqual(json.loads(idb.unmerge_hooks(text, {'Stop': True}))['hooks']['Stop'], [{'hooks': [{'type': 'command', 'command': 'say hi'}]}])
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_full_codex_config_round_trip(self):
+        original = ('model = "gpt-5.6"\nmodel_reasoning_effort = "high"\n\n[mcp_servers.docs]\ncommand = "npx"\nargs = ["-y", "docs-mcp"]\n\n'
+                    '[otel]\nenvironment = "prod"\nlog_user_prompt = true\n\n[otel.exporter.otlp-http]\nendpoint = "https://otel.example.com/v1/logs"\n'
+                    'protocol = "json"\n\n# Projects that Codex trusts.\n[projects."/home/alex/projects/storefront"]\ntrust_level = "trusted"\n\n'
+                    '[[profiles.fast.tools]]\nname = "web"\n')
+        new, old = idb.replace_otel(original, idb.codex_block('pw', OTLP))
+        parsed = tomllib.loads(new)
+        self.assertEqual(parsed['otel']['exporter']['otlp-http']['endpoint'], f'{OTLP}/v1/logs')
+        self.assertEqual(parsed['projects'], {'/home/alex/projects/storefront': {'trust_level': 'trusted'}})
+        self.assertEqual(idb.restore_otel(new, old), original)
+
+
+
+class SendGuard(unittest.TestCase):
+    """send_check: a loopback db_url gets data with no Tailscale check. Any other db_url only over the tailnet."""
+
+    def setUp(self):
+        self.lookups = []
+        saved = idb.tailscale_status, idb.socket.getaddrinfo
+        self.addCleanup(lambda: (setattr(idb, 'tailscale_status', saved[0]), setattr(idb.socket, 'getaddrinfo', saved[1])))
+
+    def resolve(self, *addresses):
+        def getaddrinfo(host, port, **kwargs):
+            self.lookups.append((host, port))
+            return [(None, None, None, None, (address, port)) for address in addresses]
+        idb.socket.getaddrinfo = getaddrinfo
+
+    def test_loopback_db_url_needs_no_tailscale(self):
+        def no_tailscale():
+            raise AssertionError('a loopback db_url must not ask Tailscale')
+        idb.tailscale_status = no_tailscale
+        for url in ('http://127.0.0.1:8123', 'http://[::1]:8123', 'http://localhost:8123', 'http://LOCALHOST.:8123', 'http://127.0.0.2:8123'):
+            self.assertEqual(idb.send_check(url), (True, 'loopback address, no Tailscale check'), url)
+        for url in ('http://localhost.example.com:8123', 'http://127.0.0.1.example.com:8123', 'http://10.0.0.5:8123', 'http://100.101.102.103:8123'):
+            self.assertFalse(idb.is_loopback(url), url)
+        self.assertEqual(idb.send_check(''), (False, 'no db_url in client.json (run idb capture on --db-url URL)'))
+
+    def test_other_db_url_needs_tailscale_and_tailnet_addresses_only(self):
+        idb.tailscale_status = lambda: {'BackendState': 'Stopped'}
+        self.resolve('100.101.102.103')
+        self.assertEqual(idb.send_check(REMOTE_DB), (False, 'Tailscale is not running'))
+        self.assertEqual(self.lookups, [])
+        idb.tailscale_status = lambda: {'BackendState': 'Running'}
+        self.assertTrue(idb.send_check(REMOTE_DB)[0])
+        self.assertEqual(self.lookups, [('db.example.ts.net.', 8123)])
+        self.resolve('fd7a:115c:a1e0::1%tailscale0')
+        self.assertTrue(idb.send_check('https://db.example.ts.net.')[0])
+        self.assertEqual(self.lookups[-1], ('db.example.ts.net.', 443))
+        self.resolve('93.184.216.34')
+        self.assertEqual(idb.send_check(REMOTE_DB), (False, 'db.example.ts.net. resolves to an address outside the tailnet (93.184.216.34)'))
+        self.resolve('100.101.102.103', '93.184.216.34')
+        self.assertFalse(idb.send_check(REMOTE_DB)[0])
+        self.resolve()
+        self.assertFalse(idb.send_check(REMOTE_DB)[0])
+
+        def fail(*args, **kwargs):
+            raise OSError('Name or service not known')
+        idb.socket.getaddrinfo = fail
+        self.assertEqual(idb.send_check(REMOTE_DB), (False, 'db.example.ts.net. does not resolve'))
+
+    def test_bad_urls_are_refused(self):
+        self.assertEqual(idb.clean_url(' http://127.0.0.1:8123/ ', '--db-url'), DB)
+        self.assertEqual(idb.clean_url('https://db.example.ts.net.', '--db-url'), 'https://db.example.ts.net.')
+        for value in ('', '127.0.0.1:8123', 'localhost:8123', 'ftp://127.0.0.1:8123', 'http://', 'http://127.0.0.1:port', 'http://127.0.0.1:8123/?user=x'):
+            with self.assertRaises(SystemExit, msg=value):
+                idb.clean_url(value, '--db-url')
+
+
+class Timestamps(unittest.TestCase):
+    def test_each_python_gives_the_same_time(self):
+        cases = {'2026-11-16T06:00:01.500Z': '2026-11-16 06:00:01.500', '2026-11-16T06:00:01Z': '2026-11-16 06:00:01.000',
+                 '2026-11-16T06:00:01.123456789Z': '2026-11-16 06:00:01.123', '2026-11-16T06:00:01.5Z': '2026-11-16 06:00:01.500',
+                 '2026-11-16T08:00:01.250+02:00': '2026-11-16 06:00:01.250', '2026-11-16T08:00:01.250+0200': '2026-11-16 06:00:01.250',
+                 '2026-11-16T06:00:01.250': '2026-11-16 06:00:01.250', '2026-11-16T25:00:01Z': '', '2026-11-16 06:00:01': '',
+                 '2026-11-16T06:00:01Zjunk': '', 'yesterday': '', None: '', 17: ''}
+        self.assertEqual({value: idb.to_ch_time(value) for value in cases}, cases)
+
+
+class StablePython(unittest.TestCase):
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp())
+
+    def fake(self, name, output, code=0):
+        path = self.folder / name
+        path.write_text(f'#!/bin/sh\necho "{output}"\nexit {code}\n')
+        path.chmod(0o755)
+        return path
+
+    def test_prefers_compression_zstd_then_any_python_39(self):
+        old, plain, zstd, broken = self.fake('old', '0 0'), self.fake('plain', '1 0'), self.fake('zstd', '1 1'), self.fake('broken', '', 1)
+        self.assertEqual(idb.stable_python([self.folder / 'missing', None, broken, old, plain, zstd]), str(zstd))
+        self.assertEqual(idb.stable_python([old, plain, broken]), str(plain))
+        with self.assertRaises(SystemExit):
+            idb.stable_python([old, broken])
+        self.assertEqual(idb.stable_python([sys.executable]), sys.executable)  # the probe runs on this Python too
+
+class CodexForwardOnlyAndGit(Base):
+    def test_codex_git_branch_and_repo_from_session_meta(self):
+        path = self.tmp / 'rollout.jsonl'
+        path.write_bytes(line({'type': 'session_meta', 'ordinal': 0, 'payload': {'id': 'g', 'cwd': '/gone', 'git': {'branch': 'feat/SHOP-142-x', 'repository_url': 'https://github.com/acme/weather-cli.git'}}}))
+        post, _ = self.ship(path, harness='codex', profile='.codex')
+        self.assertEqual((post.rows[0]['git_branch'], post.rows[0]['repo']), ('feat/SHOP-142-x', 'acme/weather-cli'))
+
+    def test_codex_files_before_since_are_skipped(self):
+        import os, time as _time
+        codex = self.tmp / '.codex/sessions/2026/11/16'
+        codex.mkdir(parents=True)
+        old, new = codex / 'old.jsonl', codex / 'new.jsonl'
+        old.write_text('{}\n'); new.write_text('{}\n')
+        os.utime(old, (_time.time() - 3600, _time.time() - 3600))
+        original = idb.HOME
+        try:
+            idb.HOME = self.tmp
+            names = [p.name for h, _, p, _ in idb.iter_files(0, codex_since=_time.time() - 60) if h == 'codex']
+        finally:
+            idb.HOME = original
+        self.assertEqual(names, ['new.jsonl'])
+
+    def test_archived_codex_file_keeps_its_key(self):
+        import time as _time
+        name = 'rollout-2026-11-16T05-25-24-7c2e5a91-4b3d-48f0-9e6a-2d1f8b7c6a05.jsonl'
+        live = self.tmp / '.codex/sessions/2026/11/16' / name
+        live.parent.mkdir(parents=True)
+        live.write_bytes(line({'type': 'session_meta', 'ordinal': 0, 'payload': {'id': 'c1', 'cwd': '/w'}}))
+        original = idb.HOME
+        try:
+            idb.HOME = self.tmp
+            before = [(p, k) for h, _, p, k in idb.iter_files(0) if h == 'codex']
+            post, _ = self.ship(live, harness='codex', profile='.codex', file_key=before[0][1])
+            archived = self.tmp / '.codex/archived_sessions' / name
+            archived.parent.mkdir(parents=True)
+            live.rename(archived)
+            with open(archived, 'ab') as handle:
+                handle.write(line({'type': 'response_item', 'ordinal': 1, 'payload': {'type': 'message', 'role': 'user', 'content': []}}))
+            after = [(p, k) for h, _, p, k in idb.iter_files(0) if h == 'codex']
+            moved, _ = self.ship(archived, harness='codex', profile='.codex', file_key=after[0][1])
+            stub = self.tmp / '.codex/sessions/2026/11/16' / name
+            stub.write_bytes(b'')
+            os.utime(stub, (_time.time() - 60, _time.time() - 60))
+            both = [(p, k) for h, _, p, k in idb.iter_files(0) if h == 'codex']
+        finally:
+            idb.HOME = original
+        self.assertEqual(before, [(live, str(live))])
+        self.assertEqual(after, [(archived, str(live))])
+        self.assertEqual([r['offset'] for r in moved.rows], [len(line({'type': 'session_meta', 'ordinal': 0, 'payload': {'id': 'c1', 'cwd': '/w'}}))])
+        self.assertEqual(moved.rows[0]['session_id'], 'c1')
+        self.assertEqual(both, [(archived, str(live))])
+
+
+
+class Sandbox(unittest.TestCase):
+    """capture on/off and sweep against a temporary HOME; the timer, Tailscale and the network are stubbed."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.saved = {k: getattr(idb, k) for k in ('HOME', 'CONFIG', 'STATE', 'SHARE', 'CLAUDE_SETTINGS', 'CODEX_CONFIG',
+                                                   'timer_install', 'timer_remove', 'timer_active', 'stable_python', 'tailscale_status',
+                                                   'local_stack_env', 'post_rows', 'fetch_progress', 'idle_priority')}
+        self.saved_config_dir = os.environ.pop('CLAUDE_CONFIG_DIR', None)
+        idb.idle_priority = lambda: None
+        idb.HOME, idb.CONFIG = self.home, self.home / '.config/intelligents-db'
+        idb.STATE, idb.SHARE = self.home / '.local/state/intelligents-db', self.home / '.local/share/intelligents-db'
+        idb.CLAUDE_SETTINGS, idb.CODEX_CONFIG = self.home / '.claude/settings.json', self.home / '.codex/config.toml'
+        idb.timer_install = idb.timer_remove = lambda *a: None
+        idb.timer_active = lambda: False
+        idb.stable_python = lambda: '/usr/bin/python3'
+        idb.tailscale_status = lambda: {'Self': {'DNSName': 'box.example.ts.net.'}, 'BackendState': 'Running'}
+        idb.local_stack_env = lambda: {'IDB_INGEST_PASSWORD': 'pw'}
+        self.posted = []
+        idb.post_rows = lambda payload, password: self.posted.append(payload)
+        (self.home / '.claude').mkdir()
+        (self.home / '.codex').mkdir()
+
+    def tearDown(self):
+        for key, value in self.saved.items():
+            setattr(idb, key, value)
+        if self.saved_config_dir is not None:
+            os.environ['CLAUDE_CONFIG_DIR'] = self.saved_config_dir
+
+    def on(self, db_url=DB, otlp_url=OTLP, no_telemetry=False, stdin=None):
+        args = argparse.Namespace(db_url=db_url, otlp_url=otlp_url, no_telemetry=no_telemetry, ingest_password_stdin=stdin is not None)
+        with patch.object(idb.sys, 'stdin', io.StringIO(stdin or '')), contextlib.redirect_stdout(io.StringIO()) as out:
+            idb.capture_on(args)
+        return out.getvalue()
+
+    def client(self):
+        return json.loads((idb.CONFIG / 'client.json').read_text())
+
+    def last_sweep(self):
+        return json.loads((idb.STATE / 'last_sweep.json').read_text())
+
+    def run_command(self, command, args=None):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = command(args)
+        return code, out.getvalue()
+
+    def off(self):
+        idb.capture_off(None)
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_failed_on_writes_nothing(self):
+        settings = json.dumps({'model': 'x'}, indent=2) + '\n'
+        idb.CLAUDE_SETTINGS.write_text(settings)
+        idb.CODEX_CONFIG.write_text('model = [broken\n')
+        with self.assertRaises(Exception):
+            self.on()
+        self.assertEqual(idb.CLAUDE_SETTINGS.read_text(), settings)
+        self.assertFalse((idb.STATE / 'restore.json').exists())
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_off_keeps_files_created_by_on_when_user_added_content(self):
+        self.on()
+        data = json.loads(idb.CLAUDE_SETTINGS.read_text())
+        data['enabledPlugins'] = {'x': True}
+        idb.CLAUDE_SETTINGS.write_text(json.dumps(data, indent=2) + '\n')
+        idb.CODEX_CONFIG.write_text(idb.CODEX_CONFIG.read_text() + '\n[projects."/w"]\ntrust_level = "trusted"\n')
+        self.off()
+        self.assertEqual(json.loads(idb.CLAUDE_SETTINGS.read_text()), {'enabledPlugins': {'x': True}})
+        self.assertNotIn(OTLP, idb.CODEX_CONFIG.read_text())
+        self.assertIn('trust_level', idb.CODEX_CONFIG.read_text())
+
+    def test_off_removes_files_created_by_on_when_nothing_was_added(self):
+        self.on()
+        self.off()
+        self.assertFalse(idb.CLAUDE_SETTINGS.exists())
+        self.assertFalse(idb.CODEX_CONFIG.exists())
+
+    def test_on_twice_and_late_codex_folder_restore_cleanly(self):
+        settings = json.dumps({'env': {'A': '1'}}, indent=2) + '\n'
+        idb.CLAUDE_SETTINGS.write_text(settings)
+        (self.home / '.codex').rmdir()
+        self.on()
+        (self.home / '.codex').mkdir()
+        idb.CODEX_CONFIG.write_text('[otel] # telemetry\nexporter = "none"\n')
+        self.on()
+        self.on()
+        self.off()
+        self.assertEqual(idb.CLAUDE_SETTINGS.read_text(), settings)
+        self.assertEqual(idb.CODEX_CONFIG.read_text(), '[otel] # telemetry\nexporter = "none"\n')
+
+    def test_on_off_with_other_hooks_is_byte_equal(self):
+        settings = json.dumps({'env': {'A': '1'}, 'hooks': {
+            'SessionStart': [{'matcher': '^(startup|resume)$', 'hooks': [{'type': 'command', 'command': 'bash s.sh session', 'timeout': 10}]}],
+            'Stop': [{'hooks': [{'type': 'command', 'command': 'notify-send done'}]}]}}, indent=2) + '\n'
+        idb.CLAUDE_SETTINGS.write_text(settings)
+        self.on()
+        self.on()
+        data = json.loads(idb.CLAUDE_SETTINGS.read_text())
+        self.assertEqual(idb.installed_hook_events(data), list(idb.HOOK_EVENTS))
+        self.assertEqual(len(data['hooks']['Stop']), 2)
+        self.assertTrue(data['hooks']['SessionEnd'][0]['hooks'][0]['command'].endswith(f"{idb.SHARE / 'idb'} kick"))
+        self.off()
+        self.assertEqual(idb.CLAUDE_SETTINGS.read_text(), settings)
+
+    def test_off_without_restore_record_still_removes_our_hooks(self):
+        idb.CLAUDE_SETTINGS.write_text(json.dumps({'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'say hi'}]}]}}, indent=2) + '\n')
+        self.on()
+        (idb.STATE / 'restore.json').unlink()
+        self.off()
+        data = json.loads(idb.CLAUDE_SETTINGS.read_text())
+        self.assertEqual(idb.installed_hook_events(data), [])
+        self.assertEqual(data['hooks']['Stop'], [{'hooks': [{'type': 'command', 'command': 'say hi'}]}])
+        self.assertNotIn('SessionEnd', data['hooks'])
+
+    def test_reconcile_finds_each_gap_and_fix_resends_only_those(self):
+        self.on()
+        server = {}  # file_key -> set of stored offsets, kept by the fake insert
+
+        def insert(payload, password):
+            for raw in payload.decode().splitlines():
+                row = json.loads(raw)
+                server.setdefault(row['file_key'], set()).add(row['offset'])
+                self.posted.append(row['file_key'])
+
+        idb.post_rows = insert
+        idb.fetch_progress = lambda host, password: {k: (max(v), len(v)) for k, v in server.items() if v}
+        folder = self.home / '.claude/projects/p'
+        folder.mkdir(parents=True)
+        paths = {}
+        for name in ('ok', 'pending', 'missing', 'holes', 'behind'):
+            paths[name] = folder / f'{name}.jsonl'
+            paths[name].write_bytes(b''.join(line({'type': 'user', 'sessionId': name, 'n': n}) for n in range(3)))
+        idb.sweep(max_age_days=0)
+        with open(paths['pending'], 'ab') as handle:
+            handle.write(line({'type': 'user', 'sessionId': 'pending', 'n': 3}))
+        offsets = {name: sorted(server[str(path)]) for name, path in paths.items()}
+        server[str(paths['missing'])].clear()
+        server[str(paths['holes'])].discard(offsets['holes'][1])
+        server[str(paths['behind'])].discard(offsets['behind'][2])
+        result = idb.reconcile_check('box', 'pw', 0)
+        self.assertEqual({name: [Path(k).stem for k, _ in items] for name, items in result.items() if items},
+                         {'ok': ['ok'], 'pending': ['pending'], 'missing': ['missing'], 'holes': ['holes'], 'behind': ['behind']})
+        self.assertEqual(idb.reconcile(type('A', (), {'fix': False})()), 1)
+        self.posted.clear()
+        self.assertEqual(idb.reconcile(type('A', (), {'fix': True})()), 0)
+        sent = {name: self.posted.count(str(path)) for name, path in paths.items()}
+        self.assertEqual(sent, {'ok': 0, 'pending': 1, 'missing': 3, 'holes': 3, 'behind': 3})
+
+    def test_resend_resets_only_matching_files_then_all(self):
+        self.on()
+        folder = self.home / '.claude/projects/p'
+        workflow = folder / 'main' / 'subagents' / 'workflows' / 'wf_1'
+        workflow.mkdir(parents=True)
+        main, agent = folder / 'main.jsonl', workflow / 'agent-a1.jsonl'
+        main.write_bytes(line({'type': 'user', 'sessionId': 'main'}))
+        agent.write_bytes(line({'type': 'user', 'sessionId': 'main', 'agentId': 'a1'}))
+        sent = []
+        idb.post_rows = lambda payload, password: sent.extend(json.loads(raw)['file_key'] for raw in payload.decode().splitlines())
+        idb.sweep(max_age_days=0)
+        self.assertTrue((idb.STATE / 'history_done').exists())
+        state = idb.State(idb.STATE / 'offsets.sqlite3')
+        state.db.execute('INSERT INTO meta VALUES (?, ?)', (json.dumps(['t3-code', 's']), 'digest'))
+        state.db.commit()
+        self.assertEqual(idb.resend(type('A', (), {'all': False, 'path_contains': ''})()), 2)
+        self.assertEqual(idb.resend(type('A', (), {'all': False, 'path_contains': '/subagents/workflows/'})()), 0)
+        self.assertFalse((idb.STATE / 'history_done').exists())
+        self.assertEqual(state.get(str(agent))[0], 0)
+        self.assertEqual(state.get(str(main))[0], main.stat().st_size)
+        sent.clear()
+        idb.sweep()
+        self.assertEqual(sent, [str(agent)])
+        self.assertEqual(idb.resend(type('A', (), {'all': True, 'path_contains': None})()), 0)
+        self.assertEqual(state.db.execute('SELECT count(*) FROM files').fetchone()[0] + state.db.execute('SELECT count(*) FROM meta').fetchone()[0], 0)
+        sent.clear()
+        idb.sweep()
+        self.assertEqual(sorted(sent), sorted([str(main), str(agent)]))
+
+    def test_capture_on_keeps_codex_since_and_defaults_to_all_history(self):
+        self.on()
+        self.assertEqual(json.loads((idb.CONFIG / 'client.json').read_text())['codex_since'], 0)
+        client = json.loads((idb.CONFIG / 'client.json').read_text())
+        client['codex_since'] = 1794812464.5
+        (idb.CONFIG / 'client.json').write_text(json.dumps(client))
+        self.on()
+        self.assertEqual(json.loads((idb.CONFIG / 'client.json').read_text())['codex_since'], 1794812464.5)
+        client['codex_since'] = 0
+        (idb.CONFIG / 'client.json').write_text(json.dumps(client))
+        self.on()
+        self.assertEqual(json.loads((idb.CONFIG / 'client.json').read_text())['codex_since'], 0)
+
+    def test_reconcile_stored_finds_files_that_are_gone(self):
+        self.on()
+        claude = self.home / '.claude/projects/p/kept.jsonl'
+        claude.parent.mkdir(parents=True)
+        claude.write_text('{}\n')
+        archived = self.home / '.codex/archived_sessions/rollout-2026-11-16T05-25-24-x.jsonl'
+        archived.parent.mkdir(parents=True)
+        archived.write_text('{}\n')
+        t3 = self.home / '.t3/userdata/statev2.sqlite'
+        t3.parent.mkdir(parents=True)
+        t3.write_text('')
+        stored = {str(claude): (0, 1), str(self.home / '.claude/projects/p/gone.jsonl'): (0, 1),
+                  str(self.home / '.codex/sessions/2026/11/16/rollout-2026-11-16T05-25-24-x.jsonl'): (0, 1),
+                  str(t3) + '#meta': (0, 1), str(t3) + '#link': (0, 1), str(self.home / 'desktop/a.json') + '#meta': (0, 1)}
+        result = idb.stored_check('box', 'pw', fetch=lambda host, password: stored)
+        self.assertEqual({kind: (count, [Path(k).name for k in missing]) for kind, (count, missing) in result.items()},
+                         {'claude': (2, ['gone.jsonl']), 'codex': (1, []), 'metadata': (3, ['a.json#meta'])})
+        idb.fetch_progress = lambda host, password: stored
+        self.assertEqual(idb.reconcile(type('A', (), {'fix': False, 'stored': True})()), 1)
+
+    def test_symlinked_settings_stay_a_link(self):
+        real = self.home / 'dotfiles-settings.json'
+        real.write_text(json.dumps({'model': 'x'}, indent=2) + '\n')
+        idb.CLAUDE_SETTINGS.symlink_to(real)
+        self.on()
+        self.off()
+        self.assertTrue(idb.CLAUDE_SETTINGS.is_symlink())
+        self.assertEqual(json.loads(real.read_text()), {'model': 'x'})
+
+    def write_transcripts(self, count):
+        folder = self.home / '.claude/projects/p'
+        folder.mkdir(parents=True)
+        paths = []
+        for i in range(count):
+            path = folder / f's{i}.jsonl'
+            path.write_bytes(line({'type': 'user', 'sessionId': f's{i}'}))
+            old = time.time() - 30 * 86400  # older than the 14-day window
+            os.utime(path, (old, old))
+            paths.append(path)
+        return paths
+
+    def test_unreadable_file_does_not_stop_the_sweep(self):
+        self.on()
+        bad, good = self.write_transcripts(2)
+        bad.chmod(0)
+        try:
+            idb.sweep()
+        finally:
+            bad.chmod(0o600)
+        result = json.loads((idb.STATE / 'last_sweep.json').read_text())
+        self.assertEqual((result['lines'], result['file_errors']), (1, 1))
+        self.assertFalse((idb.STATE / 'history_done').exists())
+
+    def test_interrupted_first_sweep_keeps_full_history_mode(self):
+        self.on()
+        self.write_transcripts(3)
+        calls = {'n': 0}
+
+        def flaky(payload, password):
+            calls['n'] += 1
+            if calls['n'] == 2:
+                raise urllib.error.URLError('sleep')
+            self.posted.append(payload)
+
+        idb.post_rows = flaky
+        idb.sweep()
+        self.assertFalse((idb.STATE / 'history_done').exists())
+        idb.post_rows = lambda payload, password: self.posted.append(payload)
+        idb.sweep()
+        self.assertTrue((idb.STATE / 'history_done').exists())
+        self.assertEqual(len(self.posted), 3)
+
+
+
+    def test_capture_on_needs_a_db_url_and_writes_nothing_without_one(self):
+        for db_url in (None, 'localhost:8123'):
+            with self.assertRaises(SystemExit) as raised:
+                self.on(db_url=db_url)
+            self.assertIn('--db-url', str(raised.exception))
+        self.assertFalse((idb.CONFIG / 'client.json').exists())
+        self.assertFalse(idb.CLAUDE_SETTINGS.exists())
+        self.assertFalse(idb.SHARE.exists())
+
+    def test_capture_on_stores_the_urls_and_a_rerun_keeps_them(self):
+        self.on(db_url=DB + '/', otlp_url=OTLP + '/')
+        self.assertEqual((self.client()['db_url'], self.client()['otlp_url']), (DB, OTLP))
+        self.on(db_url=None, otlp_url=None)
+        self.assertEqual((self.client()['db_url'], self.client()['otlp_url']), (DB, OTLP))
+        self.assertEqual(json.loads(idb.CLAUDE_SETTINGS.read_text())['env']['OTEL_EXPORTER_OTLP_ENDPOINT'], OTLP)
+        if tomllib:
+            self.assertEqual(tomllib.loads(idb.CODEX_CONFIG.read_text())['otel']['exporter']['otlp-http']['endpoint'], f'{OTLP}/v1/logs')
+        self.on(db_url='http://localhost:9000', otlp_url=None)
+        self.assertEqual((self.client()['db_url'], self.client()['otlp_url']), ('http://localhost:9000', OTLP))
+
+    def test_status_shows_the_urls_and_the_telemetry(self):
+        self.on()
+        _, out = self.run_command(idb.capture_status)
+        self.assertIn(f'database:         {DB}', out)
+        self.assertIn(f'telemetry URL:    {OTLP}', out)
+        self.assertIn('Claude telemetry: on', out)
+        self.assertIn(f'Codex telemetry:  {"on" if tomllib else "off"}', out)
+
+    def test_no_telemetry_and_no_otlp_url_change_only_the_hooks(self):
+        settings = json.dumps({'model': 'x'}, indent=2) + '\n'
+        codex = 'model = "x"\n'
+        for options in ({'no_telemetry': True}, {'otlp_url': None}):
+            (idb.CONFIG / 'client.json').unlink(missing_ok=True)  # no stored otlp_url
+            idb.CLAUDE_SETTINGS.write_text(settings)
+            idb.CODEX_CONFIG.write_text(codex)
+            out = self.on(**options)
+            self.assertIn('Telemetry settings not changed', out)
+            data = json.loads(idb.CLAUDE_SETTINGS.read_text())
+            self.assertNotIn('env', data)
+            self.assertEqual(idb.installed_hook_events(data), list(idb.HOOK_EVENTS))
+            self.assertEqual(idb.CODEX_CONFIG.read_text(), codex)
+            restore = json.loads((idb.STATE / 'restore.json').read_text())
+            self.assertNotIn('claude_env', restore)
+            self.assertNotIn('codex_otel', restore)
+            self.off()
+            self.assertEqual(idb.CLAUDE_SETTINGS.read_text(), settings)
+            self.assertEqual(idb.CODEX_CONFIG.read_text(), codex)
+        self.assertEqual(self.client()['otlp_url'], '')
+
+    def test_codex_config_is_not_changed_without_tomllib(self):
+        idb.CODEX_CONFIG.write_text('model = "x"\n')
+        with patch.object(idb, 'tomllib', None):
+            out = self.on()
+        self.assertIn('Codex telemetry not changed: Python 3.11 or later must check ~/.codex/config.toml first.', out)
+        self.assertIn('Claude Code telemetry on', out)
+        self.assertEqual(idb.CODEX_CONFIG.read_text(), 'model = "x"\n')
+
+    def test_password_from_stdin_replaces_the_stored_one(self):
+        self.on(stdin='first\n')
+        self.assertEqual(idb.ingest_password(), 'first')
+        self.on()
+        self.assertEqual(idb.ingest_password(), 'first')  # a stored password comes before the db container
+        self.on(stdin='second\n')
+        self.assertEqual(idb.ingest_password(), 'second')
+
+    def test_machine_name_falls_back_to_the_host_name(self):
+        idb.tailscale_status = lambda: {}
+        with patch.object(idb.socket, 'gethostname', return_value='Workstation.lan'):
+            self.on()
+        self.assertEqual((self.client()['host'], self.client()['os_hostname']), ('workstation', 'Workstation.lan'))
+
+    def test_inserts_and_queries_go_to_the_db_url(self):
+        self.on(db_url='http://127.0.0.1:18123')
+        urls = []
+
+        class Response:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return b''
+
+        def urlopen(req, timeout=None):
+            urls.append(req.full_url)
+            return Response()
+
+        with patch.object(idb.urllib.request, 'urlopen', urlopen):
+            self.saved['post_rows'](b'{}\n', 'pw')  # the real one: setUp stubs idb.post_rows
+            idb.post_media('blobs', ('sha256',), [{'sha256': 'x'}], 'pw')
+            idb.fetch_progress('box', 'pw')
+        self.assertEqual([url.split('?')[0] for url in urls], ['http://127.0.0.1:18123/'] * 3)
+
+    def test_sweep_sends_to_a_loopback_db_url_without_tailscale(self):
+        idb.tailscale_status = lambda: {'BackendState': 'Stopped'}
+        self.on()
+        self.write_transcripts(1)
+        idb.sweep(max_age_days=0)
+        self.assertEqual((len(self.posted), self.last_sweep()['lines']), (1, 1))
+
+    def test_sweep_and_reconcile_skip_a_remote_db_url_when_tailscale_is_off(self):
+        self.on(db_url=REMOTE_DB)
+        idb.tailscale_status = lambda: {'BackendState': 'Stopped'}
+        self.write_transcripts(1)
+        idb.sweep(max_age_days=0)
+        self.assertEqual(self.posted, [])
+        self.assertEqual(self.last_sweep()['skipped'], 'tailnet not ready (Tailscale is not running); nothing sent')
+        code, out = self.run_command(idb.reconcile, argparse.Namespace(fix=False, stored=False))
+        self.assertEqual((code, out.strip()), (2, 'idb reconcile: tailnet not ready (Tailscale is not running); nothing checked'))
+
+    def test_enroll_refuses_a_loopback_install(self):
+        self.on()
+        with patch.object(idb.subprocess, 'run') as run, self.assertRaises(SystemExit) as raised:
+            idb.enroll(argparse.Namespace(host='laptop'))
+        self.assertEqual(str(raised.exception), 'This install accepts history only from this computer. Multi-machine import needs a Tailscale install.')
+        run.assert_not_called()
+
+    def test_enroll_gives_the_urls_to_the_other_computer(self):
+        self.on(db_url=REMOTE_DB, otlp_url='http://db.example.ts.net.:4318')
+        calls = []
+        with patch.object(idb.subprocess, 'run', side_effect=lambda command, **kwargs: calls.append((command, kwargs.get('input')))):
+            idb.enroll(argparse.Namespace(host='laptop'))
+        self.assertEqual(calls[1], (['ssh', 'laptop', 'python3 ~/.local/share/intelligents-db/idb capture on --ingest-password-stdin '
+                                     '--db-url http://db.example.ts.net.:8123 --otlp-url http://db.example.ts.net.:4318'], 'pw\n'))
+
+    def codex_pair(self):
+        folder = self.home / '.codex/sessions/2026/11/16'
+        folder.mkdir(parents=True)
+        plain = folder / 'rollout-2026-11-16T05-25-24-a.jsonl'
+        plain.write_bytes(line({'type': 'session_meta', 'ordinal': 0, 'payload': {'id': 'a', 'cwd': '/w'}}))
+        packed = folder / 'rollout-2026-11-16T05-25-24-b.jsonl.zst'
+        packed.write_bytes(b'not read without compression.zstd')
+        return plain, packed
+
+    def test_without_zstd_compressed_codex_files_are_skipped_and_counted(self):
+        self.on()
+        plain, packed = self.codex_pair()
+        fix = '1 file skipped. Install Python 3.14 or later to read compressed Codex files. Then run idb capture on again.'
+        with patch.object(idb, 'ZSTD', None), patch.object(idb.urllib.request, 'urlopen', side_effect=urllib.error.URLError('no server')):
+            self.assertEqual([p.name for h, _, p, _ in idb.iter_files(0) if h == 'codex'], [plain.name])
+            self.assertEqual(idb.skipped_compressed(), 1)
+            self.assertEqual(idb.skipped_compressed(codex_since=time.time() + 60), 0)
+            self.assertIn(f'compressed Codex: {fix}', self.run_command(idb.capture_status)[1])  # before a sweep: counted here
+            idb.sweep(max_age_days=0)
+            self.assertEqual((self.last_sweep()['compressed_skipped'], self.last_sweep()['file_errors']), (1, 0))
+            self.assertIn(f'compressed Codex: {fix}', self.run_command(idb.capture_status)[1])
+            code, out = self.run_command(idb.doctor)
+        self.assertEqual(code, 1)
+        self.assertIn(f'FAIL compressed Codex files are read — {fix}', out)
+        self.assertIn('ok   sweep can send to the database — loopback address, no Tailscale check', out)
+        self.assertEqual([json.loads(row)['offset'] for payload in self.posted for row in payload.decode().splitlines()], [0])
+        self.assertTrue((idb.STATE / 'history_done').exists())
+        self.assertTrue((idb.STATE / 'compressed_skipped').exists())
+
+    @unittest.skipUnless(idb.ZSTD, 'compression.zstd needs Python 3.14 or later')
+    def test_a_python_with_zstd_later_sends_the_skipped_files(self):
+        self.on()
+        _plain, packed = self.codex_pair()
+        with patch.object(idb, 'ZSTD', None):
+            idb.sweep(max_age_days=0)
+        self.posted.clear()
+        packed.write_bytes(idb.ZSTD.compress(line({'type': 'session_meta', 'ordinal': 0, 'payload': {'id': 'b', 'cwd': '/w'}})))
+        old = time.time() - 30 * 86400  # outside the 14-day window
+        os.utime(packed, (old, old))
+        idb.sweep()
+        self.assertEqual([json.loads(row)['session_id'] for payload in self.posted for row in payload.decode().splitlines()], ['b'])
+        self.assertEqual(self.last_sweep()['compressed_skipped'], 0)
+        self.assertFalse((idb.STATE / 'compressed_skipped').exists())
+        self.assertTrue((idb.STATE / 'history_done').exists())
+
+
+class ReconcileScan(Base):
+    def test_scan_matches_open_lines_across_chunks_and_zst(self):
+        first = b'a' * ((1 << 20) - 1) + b'\n'  # ends exactly at the first read chunk
+        second = b'b' * 10 + b'\n'
+        content = first + second + b'\n' + b'{"partial'
+        path = self.tmp / 's.jsonl'
+        path.write_bytes(content)
+        starts = [start for start, _ in idb.open_lines(path, 0)]
+        expected = (len(content), len(starts), starts[-1], len(content) - len(b'{"partial'))
+        self.assertEqual(idb.scan_file(path), expected)
+        if idb.ZSTD:
+            zst = self.tmp / 'r.jsonl.zst'
+            zst.write_bytes(idb.ZSTD.compress(content))
+            self.assertEqual(idb.scan_file(zst), expected)
+        for raw, want in ((b'', (0, 0, 0, 0)), (b'{"open', (6, 0, 0, 0)), (b'x\n', (2, 1, 0, 2))):
+            path.write_bytes(raw)
+            self.assertEqual(idb.scan_file(path), want)
+
+    def test_classify(self):
+        scan = (300, 3, 200, 300)  # lines at offsets 0, 100 and 200
+        cases = [
+            ((scan, 300, (200, 3)), idb.OK),
+            (((310, 3, 200, 300), 300, (200, 3)), idb.OK),  # a partial last line is not shipped yet
+            ((scan, 100, (100, 2)), idb.PENDING),  # the store is behind: the next sweep ships it
+            ((scan, 400, None), idb.PENDING),  # the file is shorter than the store: the sweep restarts it
+            ((scan, 300, None), idb.MISSING),
+            ((scan, 300, (200, 2)), idb.HOLES),
+            ((scan, 300, (100, 2)), idb.BEHIND),
+            (((0, 0, 0, 0), 0, None), idb.OK),
+        ]
+        for args, want in cases:
+            self.assertEqual(idb.classify(*args)[0], want, args)
+        self.assertEqual(idb.classify(scan, 400, (200, 3), zst=True)[0], idb.OK)
+        # Outside the 14-day window the sweep never visits the file, so a store that is behind is a gap, not pending.
+        self.assertEqual(idb.classify(scan, 0, None, sweep_visits=False)[0], idb.MISSING)
+        self.assertEqual(idb.classify(scan, 0, (200, 3), sweep_visits=False)[0], idb.OK)
+
+    def test_scan_cache_reused_while_size_and_mtime_match(self):
+        path = self.tmp / 's.jsonl'
+        path.write_bytes(line({'type': 'user'}) * 2)
+        calls, original = [], idb.scan_file
+        idb.scan_file = lambda p: calls.append(p) or original(p)
+        try:
+            first = idb.cached_scan(self.state, path, str(path))
+            self.assertEqual(idb.cached_scan(self.state, path, str(path)), first)
+            self.assertEqual(len(calls), 1)
+            with open(path, 'ab') as handle:
+                handle.write(line({'type': 'user'}))
+            self.assertEqual(idb.cached_scan(self.state, path, str(path))[0][1], 3)
+            stat = path.stat()
+            os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10 ** 9))  # same size, new mtime
+            idb.cached_scan(self.state, path, str(path))
+            self.assertEqual(len(calls), 3)
+        finally:
+            idb.scan_file = original
+
+
+class Kick(unittest.TestCase):
+    def setUp(self):
+        self.saved_popen, self.saved_config = idb.subprocess.Popen, idb.CONFIG
+        idb.CONFIG = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        idb.subprocess.Popen, idb.CONFIG = self.saved_popen, self.saved_config
+
+    def test_kick_never_raises(self):
+        for failure in (FileNotFoundError('systemctl'), PermissionError('launchctl'), RuntimeError('dbus')):
+            def fail(*args, failure=failure, **kwargs):
+                raise failure
+            idb.subprocess.Popen = fail
+            self.assertEqual(idb.kick(), 0)
+
+    def test_kick_starts_the_unit_detached(self):
+        calls = []
+        idb.subprocess.Popen = lambda command, **kwargs: calls.append((command, kwargs))
+        self.assertEqual(idb.kick(), 0)
+        command, kwargs = calls[0]
+        self.assertIn('kickstart' if platform.system() == 'Darwin' else '--no-block', command)
+        self.assertTrue(kwargs['start_new_session'])
+        self.assertEqual({kwargs[k] for k in ('stdin', 'stdout', 'stderr')}, {idb.subprocess.DEVNULL})
+        calls.clear()
+        (idb.CONFIG / 'off').touch()
+        self.assertEqual(idb.kick(), 0)
+        self.assertEqual(calls, [])
+
+    def test_kick_command_exits_0_fast_and_silent(self):
+        home = Path(tempfile.mkdtemp())
+        started = time.monotonic()
+        result = subprocess.run([sys.executable, str(ROOT / 'bin/idb'), 'kick'], capture_output=True, env={'HOME': str(home), 'PATH': ''})
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_hook_firings_are_journaled_and_retried_without_storing_input(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            session = '5b8d2e17-6c4a-4f93-a1d0-8e7f3c2b9d64'
+            payload = {
+                'session_id': session, 'cwd': '/work/source', 'transcript_path': '/tmp/transcript.jsonl',
+                'last_assistant_message': 'marker from a private reply',
+            }
+            for event in ('Stop', 'SessionEnd', 'UserPromptSubmit', 'Stop'):
+                result = subprocess.run([sys.executable, str(ROOT / 'bin/idb'), 'kick'], capture_output=True,
+                                        input=line({**payload, 'hook_event_name': event}), env={'HOME': str(home), 'PATH': ''})
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
+
+            state_dir = home / '.local/state/intelligents-db'
+            with patch.object(idb, 'STATE', state_dir), patch.object(idb, 'HOME', home):
+                files = list(idb.iter_files(14))
+                self.assertEqual(len(files), 1)
+                harness, profile, path, file_key = files[0]
+                self.assertEqual((harness, profile), ('claude-code', 'idb-hook'))
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+                state = idb.State(state_dir / 'test.sqlite3')
+                with self.assertRaises(urllib.error.URLError):
+                    idb.ship_file(harness, profile, path, file_key, state, 'fixture', 'pw', post=FakePost(fail=True))
+                post = FakePost()
+                idb.ship_file(harness, profile, path, file_key, state, 'fixture', 'pw', post=post)
+                idb.ship_file(harness, profile, path, file_key, state, 'fixture', 'pw', post=post)
+                state.db.close()
+
+            self.assertEqual([row['session_id'] for row in post.rows], [session] * 3)
+            records = [json.loads(row['line']) for row in post.rows]
+            self.assertEqual([row['event'] for row in records], ['Stop', 'SessionEnd', 'Stop'])
+            self.assertEqual({row['emitterVersion'] for row in records}, {idb.VERSION})
+            self.assertEqual({row['emitter'] for row in records}, {str(ROOT / 'bin/idb')})
+            self.assertNotIn('marker from a private reply', path.read_text())
+            self.assertNotIn(payload['cwd'], path.read_text())
+            self.assertNotIn(payload['transcript_path'], path.read_text())
+
+    def test_hook_record_after_partial_append_starts_on_a_new_line(self):
+        from unittest.mock import patch
+
+        payload = {'session_id': '5b8d2e17-6c4a-4f93-a1d0-8e7f3c2b9d64',
+                   'cwd': '/work/source', 'hook_event_name': 'Stop'}
+        with tempfile.TemporaryDirectory() as temp, patch.object(idb, 'STATE', Path(temp)):
+            idb.record_hook_firing(payload)
+            path, = (Path(temp) / 'hook-firings').glob('*.jsonl')
+            with path.open('ab') as journal:
+                journal.write(b'{"type": "idb_hook"')
+            idb.record_hook_firing({**payload, 'hook_event_name': 'SessionEnd'})
+            stop, partial, end = path.read_bytes().splitlines()
+            self.assertEqual(json.loads(stop)['event'], 'Stop')
+            self.assertEqual(partial, b'{"type": "idb_hook"')
+            self.assertEqual(json.loads(end)['event'], 'SessionEnd')
+
+
+class MacPrivacy(unittest.TestCase):
+    def test_protected_folders_are_never_touched(self):
+        home = '/Users/alex'
+        for cwd in ('/Users/alex/Documents/x', '/Users/alex/Library/Mobile Documents/com~apple~CloudDocs/y', '/Users/alex/Desktop', '/Volumes/disk/z'):
+            self.assertTrue(idb.mac_protected(cwd, home=home, system='Darwin'), cwd)
+        for cwd in ('/Users/alex/projects/storefront', '/Users/alex/.t3/worktrees/a/b', '/Users/alex/Documentsx'):
+            self.assertFalse(idb.mac_protected(cwd, home=home, system='Darwin'), cwd)
+        self.assertFalse(idb.mac_protected('/home/alex/Documents/x', home='/home/alex', system='Linux'))
+
+
+class SessionMetadata(Base):
+    def test_cowork_and_protected_repo(self):
+        from unittest.mock import patch
+        root = self.tmp / 'Library/Application Support/Claude/local-agent-mode-sessions/o/u/local_1/.claude/projects'
+        root.mkdir(parents=True)
+        (root / 'a.jsonl').write_bytes(line({'type': 'user', 'sessionId': 'native', 'message': {'role': 'user', 'content': 'fixture'}}))
+        with patch.object(idb, 'HOME', self.tmp), patch.object(idb.platform, 'system', return_value='Darwin'):
+            found = list(idb.iter_files(0))
+            self.assertEqual(found[0][:2], ('claude-code', 'claude-desktop-cowork'))
+            with patch.object(idb.subprocess, 'run') as run:
+                self.assertEqual(idb.repo_for(str(root)), '')
+                run.assert_not_called()
+
+    def t3_fixture(self):
+        import sqlite3
+        path = self.tmp / '.t3/userdata/statev2.sqlite'
+        path.parent.mkdir(parents=True)
+        db = sqlite3.connect(path)
+        db.executescript('''PRAGMA journal_mode=WAL;
+          CREATE TABLE projection_projects(project_id, workspace_root);
+          CREATE TABLE orchestration_v2_projection_threads(thread_id, project_id, title, payload_json, updated_at);
+          CREATE TABLE orchestration_v2_projection_provider_threads(thread_id, payload_json, updated_at);
+          CREATE TABLE provider_session_runtime(thread_id, resume_cursor_json);''')
+        db.execute('INSERT INTO projection_projects VALUES (?, ?)', ('p', '/repo'))
+        db.execute('INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?)',
+                   ('t', 'p', 'Real title', json.dumps({'branch': 'main', 'worktreePath': '/worktree'}), '2026-01-01'))
+        db.execute('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?)',
+                   ('t', json.dumps({'nativeThreadRef': {'nativeId': 'native'}}), '2026-01-01'))
+        db.execute('INSERT INTO provider_session_runtime VALUES (?, ?)', ('t', json.dumps({'threadId': 'import:claudeAgent:legacy', 'resume': 'legacy'})))
+        db.execute('INSERT INTO provider_session_runtime VALUES (?, ?)', ('t', json.dumps({'threadId': 'legacy-codex'})))
+        db.commit()
+        return path, db
+
+    def test_t3_snapshot_includes_wal_and_legacy(self):
+        path, db = self.t3_fixture()
+        try:
+            records = list(idb.t3_metadata(path))
+            self.assertEqual({r['session_id'] for r in records}, {'native', 'legacy', 'legacy-codex'})
+            self.assertEqual(records[0]['title'], 'Real title')
+            self.assertEqual(records[0]['project_root'], '/repo')
+            self.assertEqual(records[0]['branch'], 'main')
+            self.assertEqual(records[0]['worktree'], '/worktree')
+        finally:
+            db.close()
+
+    def test_desktop_json_and_prior_sessions(self):
+        root = self.tmp / 'desktop'
+        path = root / 'org/user/a.json'
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({'sessionId': 'ui', 'cliSessionId': 'native', 'priorCliSessionIds': ['old'],
+                                    'title': 'Desktop title', 'cwd': '/repo', 'prs': ['https://github.com/a/b/pull/1']}))
+        records = list(idb.desktop_metadata(root))
+        self.assertEqual({r['session_id'] for _, r in records}, {'native', 'old'})
+        self.assertEqual(records[0][1]['title'], 'Desktop title')
+        path.write_text('{')
+        self.assertEqual(list(idb.desktop_metadata(root)), [])
+
+    def test_changes_and_failed_delivery(self):
+        from unittest.mock import patch
+        path, db = self.t3_fixture()
+        post = FakePost()
+        try:
+            with patch.object(idb, 'HOME', self.tmp), patch.object(idb.platform, 'system', return_value='Linux'):
+                with self.assertRaises(urllib.error.URLError):
+                    idb.ship_metadata(self.state, 'test', 'pw', FakePost(fail=True))
+                self.assertEqual(idb.ship_metadata(self.state, 'test', 'pw', post), 3)
+                self.assertEqual(idb.ship_metadata(self.state, 'test', 'pw', post), 0)
+                db.execute("UPDATE orchestration_v2_projection_threads SET title = 'Changed title'")
+                db.commit()
+                self.assertEqual(idb.ship_metadata(self.state, 'test', 'pw', post), 3)
+                self.assertEqual(post.rows[0]['offset'], post.rows[3]['offset'])
+                self.assertEqual(post.rows[0]['file_key'], str(path) + '#meta')
+                self.assertTrue(all(r['harness'] == 'meta' for r in post.rows))
+        finally:
+            db.close()
+
+
+
+class T3Links(Base):
+    """T3 Code orchestration rows become idb.links records between native session ids, for any mix of providers."""
+
+    def fixture(self):
+        import sqlite3
+        path = self.tmp / '.t3/userdata/statev2.sqlite'
+        path.parent.mkdir(parents=True)
+        db = sqlite3.connect(path)
+        db.executescript('''
+          CREATE TABLE projection_projects(project_id, workspace_root);
+          CREATE TABLE provider_session_runtime(thread_id, resume_cursor_json);
+          CREATE TABLE orchestration_v2_projection_threads(thread_id, project_id, title, payload_json, updated_at);
+          CREATE TABLE orchestration_v2_projection_provider_threads(provider_thread_id, thread_id, provider, driver, first_run_ordinal, last_run_ordinal, payload_json, updated_at);
+          CREATE TABLE orchestration_v2_projection_subagents(subagent_id, thread_id, run_id, child_thread_id, origin, status, driver, started_at, completed_at, payload_json);''')
+        def native(thread, driver, first, last, native_id, created):
+            db.execute('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                       (f'pt-{native_id}', thread, driver, driver, first, last, json.dumps({'nativeThreadRef': {'driver': driver, 'nativeId': native_id}, 'createdAt': created}), created))
+        native('P', 'claudeAgent', 1, 16, 'claude-main', '2026-11-16T01:00:00.000Z')
+        native('P', 'codex', 17, 23, 'codex-cont', '2026-11-16T02:00:00.000Z')
+        native('P', 'geminiAgent', 24, 30, 'gem-1', '2026-11-16T03:00:00.000Z')
+        native('C', 'codex', 1, 3, 'codex-kid', '2026-11-16T02:10:00.000Z')
+        native('L', 'claudeAgent', 1, 1, 'claude-lin', '2026-11-16T01:30:00.000Z')
+        for thread, lineage in (('P', {}), ('C', {'parentThreadId': 'P', 'relationshipToParent': 'subagent'}), ('L', {'parentThreadId': 'P', 'relationshipToParent': 'subagent'})):
+            db.execute('INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?)', (thread, 'p', thread, json.dumps({'lineage': lineage, 'createdAt': '2026-11-16T01:30:00.000Z'}), '2026'))
+        db.execute('INSERT INTO orchestration_v2_projection_subagents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                   ('node:delegated', 'P', 'run:thread:P:ordinal:18', 'C', 'app_owned', 'completed', 'codex', '2026-11-16T02:10:00.000Z', '2026-11-16T02:20:00.000Z', '{}'))
+        db.execute('INSERT INTO orchestration_v2_projection_subagents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                   ('node:native', 'P', 'run:thread:P:ordinal:2', 'thread:subagent:x', 'provider_native', 'completed', 'claudeAgent', '2026-11-16T01:05:00.000Z', '',
+                    json.dumps({'nativeTaskRef': {'driver': 'claudeAgent', 'nativeId': 'a777bb2040faf80e9'}})))
+        db.execute('INSERT INTO orchestration_v2_projection_subagents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                   ('node:workflow', 'P', 'run:thread:P:ordinal:3', 'thread:subagent:w', 'provider_native', 'completed', 'claudeAgent', '2026-11-16T01:10:00.000Z', '',
+                    json.dumps({'nativeTaskRef': {'driver': 'claudeAgent', 'nativeId': 'w4f3ic60h'}, 'workflow': {'runHandles': {'runId': 'wf_85a9d6ec-8e7'}}})))
+        db.execute('INSERT INTO orchestration_v2_projection_subagents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                   ('node:background', 'P', 'run:thread:P:ordinal:4', 'thread:subagent:b', 'provider_native', 'completed', 'claudeAgent', '2026-11-16T01:12:00.000Z', '',
+                    json.dumps({'nativeTaskRef': {'driver': 'claudeAgent', 'nativeId': 't8b2kq1zp'}})))
+        db.commit()
+        return path, db
+
+    def test_links_for_delegation_mirror_continuation_and_lineage(self):
+        path, db = self.fixture()
+        try:
+            links = list(idb.t3_links(path))
+        finally:
+            db.close()
+        got = {(r['kind'], r['child_id'], r['parent_id'], r['detail'].get('provider'), r['source']) for r in links}
+        self.assertEqual(got, {
+            (idb.LinkKind.DELEGATED, 'codex-kid', 'codex-cont', 'codex', 't3-code'),
+            (idb.LinkKind.SUBAGENT, 'a777bb2040faf80e9', 'claude-main', 'claude', 't3-code'),
+            (idb.LinkKind.WORKFLOW, 'wf_85a9d6ec-8e7', 'claude-main', 'claude', 't3-code'),
+            (idb.LinkKind.CONTINUATION, 'codex-cont', 'claude-main', 'codex', 't3-code'),
+            (idb.LinkKind.CONTINUATION, 'gem-1', 'claude-main', 'geminiAgent', 't3-code'),
+            (idb.LinkKind.DELEGATED, 'claude-lin', 'claude-main', 'claude', 't3-code'),
+        })
+        delegated = next(r for r in links if r['spawn_ref'] == 'node:delegated')
+        self.assertEqual((delegated['ts'], delegated['detail']['parent_thread'], delegated['detail']['child_thread'], delegated['detail']['title']),
+                         ('2026-11-16T02:10:00.000Z', 'P', 'C', 'C'))
+
+    def test_t3_workflow_task_maps_to_its_run_and_a_background_task_gives_no_link(self):
+        path, db = self.fixture()
+        try:
+            links = {r['spawn_ref']: r for r in idb.t3_links(path)}
+        finally:
+            db.close()
+        self.assertEqual((links['node:workflow']['kind'], links['node:workflow']['child_id']), (idb.LinkKind.WORKFLOW, 'wf_85a9d6ec-8e7'))
+        self.assertNotIn('node:background', links)
+
+    def test_older_t3_without_orchestration_tables_gives_no_links(self):
+        import sqlite3
+        path = self.tmp / 'old.sqlite'
+        sqlite3.connect(path).close()
+        self.assertEqual(list(idb.t3_links(path)), [])
+
+    def test_links_ship_as_link_rows_once(self):
+        from unittest.mock import patch
+        path, db = self.fixture()
+        post = FakePost()
+        try:
+            with patch.object(idb, 'HOME', self.tmp), patch.object(idb.platform, 'system', return_value='Linux'):
+                idb.ship_metadata(self.state, 'test', 'pw', post)
+                self.assertEqual(idb.ship_metadata(self.state, 'test', 'pw', post), 0)
+        finally:
+            db.close()
+        links = [r for r in post.rows if r['harness'] == 'link']
+        self.assertEqual(len(links), 6)
+        row = next(r for r in links if r['session_id'] == 'codex-kid')
+        self.assertEqual((row['parent_session_id'], row['file_key'], row['profile'], row['ts']), ('codex-cont', str(path) + '#link', 't3-code', '2026-11-16 02:10:00.000'))
+        self.assertEqual(json.loads(row['line'])['kind'], idb.LinkKind.DELEGATED)
+        self.assertEqual(len({r['offset'] for r in links}), 6)
+
+
+if __name__ == '__main__':
+    unittest.main()

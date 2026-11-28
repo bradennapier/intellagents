@@ -1,0 +1,76 @@
+<!--
+  Mounted read-only as one file. A read-only users.d folder makes the image entrypoint exit,
+  because it writes default-user.xml there when no <default> block exists (advisor round 4).
+  Passwords come from the environment. ./intelligents up writes random values to .env.
+-->
+<clickhouse>
+  <profiles>
+    <!-- A failing MV must never block raw ingestion. Failures land in system.query_views_log; repair with scripts/stack.py rebuild. -->
+    <ingest_profile><materialized_views_ignore_errors>1</materialized_views_ignore_errors></ingest_profile>
+    <reader_profile>
+      <readonly>2</readonly>
+      <max_execution_time>60</max_execution_time>
+      <max_result_bytes>50000000</max_result_bytes>
+      <constraints>
+        <max_execution_time><min>1</min><max>60</max></max_execution_time>
+        <max_result_bytes><min>1</min><max>50000000</max></max_result_bytes>
+      </constraints>
+    </reader_profile>
+    <!-- Ask agent writes (docs/specs/ask-agent). Each limit has min 1, so a query cannot set it to 0 (no limit). -->
+    <agent_profile>
+      <max_execution_time>120</max_execution_time>
+      <max_memory_usage>2147483648</max_memory_usage>
+      <max_result_bytes>50000000</max_result_bytes>
+      <constraints>
+        <max_execution_time><min>1</min><max>120</max></max_execution_time>
+        <max_memory_usage><min>1</min><max>2147483648</max></max_memory_usage>
+        <max_result_bytes><min>1</min><max>50000000</max></max_result_bytes>
+      </constraints>
+    </agent_profile>
+  </profiles>
+  <users>
+    <!-- Localhost only: scripts/stack.py migrate and rebuild use docker exec. It is also the MV definer. -->
+    <default><networks replace="replace"><ip>::1</ip><ip>127.0.0.1</ip></networks></default>
+    <ingest>
+      <password from_env="IDB_INGEST_PASSWORD"/>
+      <networks><ip>::/0</ip></networks>
+      <profile>ingest_profile</profile>
+      <quota>default</quota>
+      <!-- file_progress is SQL SECURITY DEFINER: offsets and line counts only, never transcript text (idb reconcile). -->
+      <!-- blobs and attachments: the files that T3 Code prompts name and the images of a cut line (stack/sql/099-media.sql). Insert only. -->
+      <grants><query>GRANT INSERT ON idb.raw_lines</query><query>GRANT SELECT ON idb.file_progress</query><query>GRANT INSERT ON idb.blobs</query><query>GRANT INSERT ON idb.attachments</query></grants>
+    </ingest>
+    <otel>
+      <password from_env="IDB_OTEL_PASSWORD"/>
+      <networks><ip>::/0</ip></networks>
+      <profile>default</profile>
+      <quota>default</quota>
+      <!-- The ClickHouse exporter always runs CREATE DATABASE IF NOT EXISTS (advisor round 1). -->
+      <grants><query>GRANT CREATE DATABASE, CREATE TABLE, INSERT, SELECT ON otel.*</query></grants>
+    </otel>
+    <reader>
+      <password from_env="IDB_READER_PASSWORD"/>
+      <networks><ip>::/0</ip></networks>
+      <profile>reader_profile</profile>
+      <quota>default</quota>
+      <!-- Every database, so the explorer and /play can read ai.* and the agent's own databases. Still readonly=2. -->
+      <grants><query>GRANT SELECT ON *.*</query></grants>
+    </reader>
+    <!-- Ask agent: writes anywhere except the core data (idb, otel) and the system databases. Global DROP is not granted,
+         so DROP FUNCTION stays denied. The server also refuses materialized, window and live views (app/server/sql-guard.ts). -->
+    <agent>
+      <password from_env="IDB_AGENT_PASSWORD"/>
+      <networks><ip>::/0</ip></networks>
+      <profile>agent_profile</profile>
+      <quota>default</quota>
+      <grants>
+        <query>GRANT SELECT, INSERT, ALTER, CREATE DATABASE, CREATE TABLE, CREATE VIEW, DROP DATABASE, DROP TABLE, DROP VIEW, TRUNCATE, OPTIMIZE ON *.*</query>
+        <query>REVOKE INSERT, ALTER, CREATE TABLE, CREATE VIEW, DROP DATABASE, DROP TABLE, DROP VIEW, TRUNCATE, OPTIMIZE ON idb.*</query>
+        <query>REVOKE INSERT, ALTER, CREATE TABLE, CREATE VIEW, DROP DATABASE, DROP TABLE, DROP VIEW, TRUNCATE, OPTIMIZE ON otel.*</query>
+        <query>REVOKE INSERT, ALTER, CREATE TABLE, CREATE VIEW, DROP DATABASE, DROP TABLE, DROP VIEW, TRUNCATE, OPTIMIZE ON system.*</query>
+        <query>REVOKE INSERT, ALTER, CREATE TABLE, CREATE VIEW, DROP DATABASE, DROP TABLE, DROP VIEW, TRUNCATE, OPTIMIZE ON information_schema.*</query>
+        <query>REVOKE INSERT, ALTER, CREATE TABLE, CREATE VIEW, DROP DATABASE, DROP TABLE, DROP VIEW, TRUNCATE, OPTIMIZE ON INFORMATION_SCHEMA.*</query>
+      </grants>
+    </agent>
+  </users>
+</clickhouse>

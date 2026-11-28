@@ -1,0 +1,68 @@
+[
+  {
+    "noteId": "demo-note-1",
+    "kind": "summary",
+    "sessionId": "5fe45645-391f-737a-95b0-084b9dcbe1a2",
+    "partUid": "",
+    "threadId": "demo-ask",
+    "title": "Week of Nov 9: where the tokens went",
+    "body": "Three session trees used **61%** of the week's cost.\n\n- The `storefront` checkout rework ran 14 subagents in parallel.\n- Cache reads were 92% of input tokens, so the cost stayed low per turn.\n- No session hit the context limit.",
+    "model": "claude-opus-5-5",
+    "createdAt": "2026-11-15 18:42:10.512"
+  },
+  {
+    "noteId": "demo-note-2",
+    "kind": "summary",
+    "sessionId": "",
+    "partUid": "",
+    "threadId": "demo-ask",
+    "title": "Gateway accounts after the switch",
+    "body": "All chat turns now go through the gateway. The Claude account served 78% of requests, and the Codex account served the rest.",
+    "model": "claude-sonnet-5-5",
+    "createdAt": "2026-11-14 09:05:44.020"
+  },
+  {
+    "noteId": "demo-note-3",
+    "kind": "answer",
+    "sessionId": "",
+    "partUid": "",
+    "threadId": "demo-ask",
+    "title": "Which tool fails most often?",
+    "body": "`Bash` fails most often: **412** of 9,880 calls (4.2%) in the last 30 days.\n\n| Tool | Calls | Failed |\n| --- | ---: | ---: |\n| Bash | 9,880 | 412 |\n| Edit | 6,102 | 97 |\n| Read | 14,330 | 41 |",
+    "model": "claude-opus-5-5",
+    "createdAt": "2026-11-13 21:17:03.400"
+  },
+  {
+    "noteId": "demo-note-4",
+    "kind": "finding",
+    "sessionId": "23d8ca63-a251-711a-8194-9ab20cda0788",
+    "partUid": "23d8ca63-a251-711a-8194-9ab20cda0788:184",
+    "threadId": "demo-ask",
+    "title": "A retry loop doubled the cost of one session",
+    "body": "The agent ran the same failing `pnpm test` command 23 times. Each retry read the full log again, which added about 1.4 M input tokens.",
+    "model": "gpt-6.1-sol",
+    "createdAt": "2026-11-12 15:30:00.000"
+  },
+  {
+    "noteId": "demo-note-5",
+    "kind": "headline",
+    "sessionId": "",
+    "partUid": "",
+    "threadId": "demo-ask",
+    "title": "Opus 5.5 now writes 70% of all assistant turns",
+    "body": "Up from 52% one month ago. Sonnet 5.5 dropped to 21%.",
+    "model": "claude-opus-5-5",
+    "createdAt": "2026-11-11 08:00:12.000"
+  },
+  {
+    "noteId": "demo-note-6",
+    "kind": "key-points",
+    "sessionId": "a9e4877a-1b15-76b7-b5cc-85fb76b26d36",
+    "partUid": "",
+    "threadId": "demo-ask",
+    "title": "Decisions in the Ask API design session",
+    "body": "1. The server validates every chart spec before the UI sees it.\n2. Destructive SQL runs only after the user clicks **Approve**.\n3. A delete sets `deleted = 1`; nothing removes rows.",
+    "model": "claude-opus-5-5",
+    "createdAt": "2026-11-10 17:48:31.903"
+  }
+]

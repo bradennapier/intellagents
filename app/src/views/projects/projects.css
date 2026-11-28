@@ -1,0 +1,748 @@
+/* The Projects page (U20): the defaults card, the projects list and the edit dialog. Field and button looks come from `views/trends/fields.css`. */
+
+.projects {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.projects-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.projects-list > h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.projects-card-note {
+  margin: 0 0 var(--space-3);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.projects-defaults .settings-form {
+  max-inline-size: 44rem;
+}
+
+/* ---------- The settings form ---------- */
+
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.settings-form .view-field input {
+  inline-size: 100%;
+}
+
+.ticket-url-row {
+  display: flex;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.ticket-url-row input {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.ticket-url-row .text-button {
+  flex: none;
+}
+
+.ticket-example {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.field-error {
+  margin: 0;
+  color: var(--error);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.settings-form .view-field :is(input, .prefix-box)[aria-invalid='true'],
+.prefix-box[data-invalid] {
+  border-color: var(--error);
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Not valid: the button keeps the focus and shows the errors on a press, so the look is the disabled one, not opacity alone. */
+/* Nothing changed: `fields.css` gives `.view-button:disabled` the `progress` cursor of a running query. Here nothing runs. */
+.settings-actions .view-button:disabled {
+  cursor: not-allowed;
+}
+
+.view-button[aria-disabled='true'] {
+  border-style: dashed;
+  background: var(--surface-2);
+  color: var(--fg-subtle);
+}
+
+/* ---------- The chips field ---------- */
+
+.prefix-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: var(--control-h);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.prefix-box:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.view-field .prefix-box input {
+  flex: 1 1 6rem;
+  inline-size: auto;
+  min-inline-size: 6rem;
+  min-block-size: calc(var(--control-h) - 2px);
+  padding: 0 var(--space-1);
+  border: 0;
+  background: none;
+}
+
+.view-field .prefix-box input:focus-visible {
+  outline: none;
+}
+
+.prefix-chips {
+  display: contents;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.prefix-chip {
+  gap: var(--space-0_5);
+  margin: 0;
+  padding-inline-end: 0;
+  color: var(--fg);
+  font-family: var(--font-mono);
+}
+
+.prefix-chip[data-bad] {
+  border-color: var(--error);
+  border-style: dashed;
+  color: var(--error);
+}
+
+.prefix-remove {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.prefix-remove svg {
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+}
+
+.prefix-remove:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+@media (hover: hover) {
+  .prefix-remove:hover {
+    background: var(--surface-3);
+    color: var(--fg);
+  }
+}
+
+/*
+ * ---------- The Projects list (ProjectsList.tsx) ----------
+ * - The shared result list form (shell/results/results.css): tool line, sticky header, one `<tbody>` per project, stripes, the footer band.
+ * - The body: the title, then the repository line; the numbers stand on the title line; "Edit" at the end.
+ * - The footer band: Hosts and folders (the widest cell, one line per machine), Agents, Ticket prefixes, Ticket link.
+ */
+.pj-list {
+  --results-stat-w: 6.5rem;
+}
+
+.pj-list .pj-stat-when {
+  --results-stat-w: 8.5rem;
+  color: var(--fg-muted);
+}
+
+.pj-list .results-stat a,
+.pj-list .results-phone-stats a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .pj-list :is(.results-stat, .results-phone-stats) a:hover {
+    text-decoration: underline;
+  }
+}
+
+.pj-name[data-none] {
+  color: var(--fg-muted);
+}
+
+/* The repository line: 20 px, `--space-2` under the title, as the agent line of a session. */
+.pj-repo {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  block-size: 1.25rem;
+  min-inline-size: 0;
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+}
+
+.pj-repo a {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.pj-repo-text {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pj-repo-arrow {
+  flex: none;
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+}
+
+@media (hover: hover) {
+  .pj-repo a:hover .pj-repo-text {
+    text-decoration: underline;
+  }
+}
+
+.pj-repo-none {
+  color: var(--fg-subtle);
+}
+
+.pj-mark {
+  flex: none;
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+}
+
+/* "Edit": the button stands on the title line. */
+.pj-list .pj-action {
+  flex: none;
+  inline-size: 5.5rem;
+  text-align: end;
+}
+
+.pj-list .results-body > .pj-action {
+  padding-block-start: var(--space-4);
+}
+
+.pj-action .text-button {
+  min-block-size: var(--results-title-h, 1.5rem);
+  padding-inline: var(--space-3);
+}
+
+/* The band: Hosts and folders takes the most width. A cell grows with its machine lines; the others stay one line. */
+.pj-props {
+  grid-template-columns: minmax(0, 3.4fr) minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1.4fr);
+}
+
+/*
+ * A value of this band wraps as whole items before it cuts (spec v03 item 5): agent names, chips, and the link template after a `/`. Only the folder cuts, in the middle.
+ * - The footer height follows the longest cell.
+ */
+.pj-props dd {
+  flex-wrap: wrap;
+  /* Chips and agent marks on wrapped lines: room between the lines (REQUEST.md follow-up 11). */
+  row-gap: var(--space-1_5);
+  block-size: auto;
+  min-block-size: 1.25rem;
+}
+
+.pj-props dd > * {
+  white-space: nowrap;
+}
+
+/*
+ * The machine lines: one subgrid, so host, folder, sessions and last activity align across the lines (spec v03 item 5).
+ * - The folder column takes the free width. The number columns keep their text.
+ */
+.pj-hosts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+  column-gap: var(--space-4);
+  row-gap: var(--space-0_5);
+  align-items: center;
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pj-hosts > li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-block-size: 1.25rem;
+}
+
+.pj-host {
+  color: var(--fg);
+  font-weight: var(--weight-medium);
+}
+
+.pj-host-num {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.pj-folder,
+.pj-folder-none {
+  min-inline-size: 0;
+}
+
+.pj-folder {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.pj-folder-none {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+/* The middle cut (modern-web-guidance "single-line-overflow", "Keeping the end visible"): the head takes the ellipsis, the last path part never cuts. */
+.pj-folder-path {
+  display: flex;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.pj-folder-head {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pj-folder-tail {
+  flex: none;
+}
+
+/* The copy button (CopyButton.tsx, modern-web-guidance "copy-button"): 24 px, hidden until the line has hover or focus with a mouse, always shown on touch. */
+.pj-copy {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+.pj-copy-button {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 1.5rem;
+  min-block-size: 1.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-subtle);
+  cursor: pointer;
+}
+
+.pj-copy-button svg {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+.pj-copy-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+.pj-copy[data-state='copied'] .pj-copy-button {
+  color: var(--fg);
+}
+
+/* The status bubble is the live region: it shows with `opacity`, so its text stays in the accessibility tree. */
+.pj-copy-tip {
+  position: absolute;
+  inset-inline-start: 100%;
+  z-index: 2;
+  margin-inline-start: var(--space-1);
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pj-copy:is([data-state='copied'], [data-state='failed']) .pj-copy-tip {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .pj-copy-button {
+    opacity: 0;
+  }
+
+  .pj-hosts > li:is(:hover, :focus-within) .pj-copy-button,
+  .pj-copy:not([data-state='idle']) .pj-copy-button {
+    opacity: 1;
+  }
+
+  .pj-copy-button:hover {
+    color: var(--fg);
+  }
+}
+
+/* The agent programs wrap to a second line before a name cuts (spec v03: a value never cuts in the middle of a word). */
+.pj-agents {
+  flex-wrap: wrap;
+  gap: var(--space-1_5) var(--space-4);
+}
+
+.pj-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.pj-agent .agent-mark {
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+}
+
+.pj-agent-count {
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The own link template: it breaks only at the `<wbr>` after each `/` (ProjectsList.tsx), never inside a word. */
+.pj-props dd > .pj-template {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
+.pj-template > span {
+  white-space: nowrap;
+}
+
+/* "default" in the band: the size of the values next to it, in the quiet tone. */
+.pj-props .pj-mark {
+  font-size: var(--text-sm);
+}
+
+/* Narrow list (spec v03 item 6): Hosts and folders on its own line across the full width, then the other 3 cells in one line. */
+@container results-list (width < 56rem) {
+  .pj-props {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .pj-props > .pj-hosts-cell {
+    grid-column: 1 / -1;
+  }
+
+  .pj-props > .results-prop:nth-child(2) {
+    border-inline-start: 0;
+  }
+
+  .pj-props > .results-prop:nth-child(n + 2) {
+    border-block-start: 1px solid var(--border);
+  }
+}
+
+.projects-empty {
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--fg-muted);
+}
+
+.projects-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.projects-error p {
+  margin: 0;
+}
+
+/* ---------- The loading placeholders: fixed heights, still surface tone ---------- */
+
+.projects-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.projects-skeleton-card {
+  block-size: 18rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.projects-skeleton-table {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.projects-skeleton-row {
+  display: grid;
+  grid-template-columns: 2fr 1fr 3fr;
+  gap: var(--space-4);
+  align-items: center;
+  block-size: var(--control-h);
+  padding-inline: var(--space-2);
+  border-block-end: 1px solid var(--border);
+}
+
+.projects-skeleton-row > span {
+  block-size: 0.75rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+/* ---------- The edit dialog (desktop) and the confirm step ---------- */
+
+.projects-dialog {
+  inline-size: min(36rem, calc(100dvw - 24px));
+  max-inline-size: none;
+  max-block-size: min(88dvh, 44rem);
+  margin: min(10dvh, 6rem) auto auto;
+  padding: 0;
+  /* The fill, blur, edge and shadow come from the shared overlay surface (`shell/overlay.css`). A dialog takes the large shadow. */
+  --overlay-shadow: var(--glass-shine), var(--shadow-overlay);
+  border-radius: var(--radius-lg);
+  color: var(--fg);
+  overscroll-behavior: contain;
+}
+
+.projects-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.projects-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: var(--scrim);
+}
+
+.projects-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-block-end: 1px solid var(--border);
+}
+
+.projects-dialog-head h2 {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.projects-dialog-body {
+  padding: var(--space-4);
+  overflow: auto;
+}
+
+.projects-reset {
+  margin-inline-start: auto;
+}
+
+.projects-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  flex-basis: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--error);
+  border-radius: var(--radius-md);
+}
+
+.projects-confirm p {
+  margin: 0;
+}
+
+.text-button.projects-danger {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+@media (pointer: coarse) {
+  .settings-actions .text-button,
+  .pj-action .text-button,
+  .ticket-url-row .text-button,
+  .projects-error .text-button {
+    min-block-size: 44px;
+    padding-inline: var(--space-3);
+  }
+
+  /* A 44 px target around the 20 px icon, without a taller chip. */
+  .prefix-remove {
+    position: relative;
+  }
+
+  .prefix-remove::after {
+    content: '';
+    position: absolute;
+    inset: -12px;
+  }
+
+  .prefix-box {
+    padding-block: var(--space-2);
+  }
+}
+
+/*
+ * Phone: the shared phone rules hide the header and the number cells. "Edit" stays at the end of the title line; the numbers show as label and value pairs.
+ */
+@media (width < 720px) {
+  .pj-list .results-body .results-main {
+    flex: 1 1 0;
+  }
+
+  .pj-list .results-body > .pj-action {
+    inline-size: auto;
+    padding-inline: 0 var(--page-gutter);
+  }
+
+  .pj-hosts {
+    column-gap: var(--space-3);
+  }
+
+  .ticket-url-row {
+    flex-wrap: wrap;
+  }
+}
+
+/*
+ * Phone (a list under 30rem): Agents also takes its own line, then the two ticket cells share one line, so no agent name or count cuts.
+ * - The machine lines drop the last-activity column, so the folder keeps room.
+ */
+@container results-list (width < 30rem) {
+  .pj-props {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pj-props > .results-prop:nth-child(2) {
+    grid-column: 1 / -1;
+  }
+
+  .pj-props > .results-prop:nth-child(3) {
+    border-inline-start: 0;
+  }
+
+  .pj-hosts {
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
+  }
+
+  .pj-hosts > li > .pj-host-num:last-child {
+    display: none;
+  }
+}
+
+/*
+ * Touch: 44 px targets through invisible layers (review F9), with room between them.
+ * - The count link, the repository link and the copy buttons. The machine lines and the phone stats move apart, so the layers do not overlap.
+ */
+@media (pointer: coarse) {
+  .pj-sessions-link,
+  .pj-repo a,
+  .pj-copy-button {
+    position: relative;
+  }
+
+  .pj-sessions-link::after,
+  .pj-repo a::after,
+  .pj-copy-button::after {
+    content: '';
+    position: absolute;
+    inset-block: calc((44px - 100%) / -2);
+    inset-inline-start: 50%;
+    inline-size: max(44px, 100%);
+    translate: -50% 0;
+  }
+
+  .pj-hosts {
+    row-gap: var(--space-6);
+  }
+
+  .pj-list .results-phone-stats {
+    margin-block-start: var(--space-6);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pj-list table[data-sorting] tbody.results-item {
+    view-transition-name: match-element;
+    view-transition-class: project-row;
+  }
+
+  .pj-list table::view-transition-group(.project-row) {
+    animation-duration: var(--duration-layout);
+    animation-timing-function: var(--ease-layout);
+  }
+}

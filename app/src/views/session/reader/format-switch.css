@@ -1,0 +1,85 @@
+/*
+ * The Formatted and Raw switch (`FormatSwitch.tsx`): a small segmented control on the glass of a card.
+ * - The pressed state comes from `aria-pressed` only (modern-web-guidance `toolbar`: "Style toggled state from the ARIA attribute").
+ * - The switch has the height of the copy button beside it, `--control-h`: one height in one group (REQUEST.md follow-up 7). The 2 px padding and the 1 px border take the other 6 px.
+ * - Each button keeps a 24 px target, 44 px on a touch screen.
+ */
+.format-switch {
+  display: inline-flex;
+  flex: none;
+  align-items: stretch;
+  padding: 2px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--inset);
+  box-shadow: var(--shadow-inset);
+}
+
+.format-switch > button {
+  min-inline-size: 24px;
+  min-block-size: calc(var(--control-h) - 6px);
+  padding: 0 var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.format-switch > button[aria-pressed='true'] {
+  border-color: color-mix(in oklab, var(--accent-line) 60%, transparent);
+  background: var(--accent-wash);
+  box-shadow: var(--glass-shine);
+  color: var(--fg);
+}
+
+.format-switch > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .format-switch > button[aria-pressed='false']:hover {
+    color: var(--fg-muted);
+    background: var(--surface-2);
+  }
+}
+
+@media (pointer: coarse) {
+  .format-switch > button {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+}
+
+/* The copy button beside a switch stretches to the switch's height. On a touch screen the 44 px buttons make the switch 50 px high. */
+:is(.t-section-head, .t-body-tools):has(> .format-switch) > .copy {
+  align-self: stretch;
+  align-items: stretch;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .format-switch > button {
+    transition:
+      background-color var(--duration-fast) var(--ease-out),
+      color var(--duration-fast) var(--ease-out),
+      border-color var(--duration-fast) var(--ease-out);
+  }
+}
+
+@media (forced-colors: active) {
+  .format-switch > button[aria-pressed='true'] {
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+}
+
+/* The reader bar button that sets the default of every card: pressed means Raw everywhere. */
+.text-view-toggle[aria-pressed='true'] {
+  border-color: var(--accent-line);
+  background: var(--accent-wash);
+  color: var(--accent);
+}

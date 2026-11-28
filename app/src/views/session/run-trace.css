@@ -1,0 +1,533 @@
+/*
+ * The 3 views of a session (SessionPage.tsx), as tabs. Each tab has an icon, its name, and one line that says what the view holds.
+ * - A reader who opens one view must see that the other views exist and what they hold (owner feedback, 2026-11-18): the transcript with every event and the events rail, the run trace, and the media.
+ * - session.css ("Page head") sets the widths: below 68rem of tab row the tabs share the width, and in a page column below 46rem the notes go.
+ * - The current tab has the accent line under it and the accent on its icon.
+ * - The line is its own element (`.session-view-line`), so it moves to the other tab in the view transition of a tab switch (shell/motion.css `.tab-line`).
+ */
+.session-reading-views {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-6);
+  margin-block-end: var(--space-4);
+  border-block-end: 1px solid var(--border);
+}
+
+.session-reading-views a {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-3);
+  align-items: center;
+  margin-block-end: -1px;
+  padding: var(--space-2) var(--space-1) calc(var(--space-3) + 3px);
+  color: var(--fg-muted);
+  text-decoration: none;
+  transition: color var(--duration-fast) ease;
+}
+
+/* The accent line under the current tab: 3 px, over the rule of the tab bar. */
+.session-view-line {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  block-size: 3px;
+  border-radius: var(--radius-full) var(--radius-full) 0 0;
+  background: var(--accent-line);
+  view-transition-name: session-view-line;
+  view-transition-class: tab-line;
+}
+
+.session-reading-views a > svg {
+  grid-row: 1 / span 2;
+  inline-size: var(--space-5);
+  block-size: var(--space-5);
+  color: var(--fg-subtle);
+}
+
+.session-view-name {
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+}
+
+.session-view-note {
+  grid-column: 2;
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.session-reading-views a:hover {
+  color: var(--fg);
+}
+
+.session-reading-views a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.session-reading-views a[aria-current='page'] {
+  color: var(--fg);
+}
+
+.session-reading-views a[aria-current='page'] > svg {
+  color: var(--accent);
+}
+
+.session-reading-views a[aria-current='page'] .session-view-name {
+  font-weight: var(--weight-bold);
+}
+
+.session-reading-views a[aria-current='page'] .session-view-note {
+  color: var(--fg-muted);
+}
+
+/* A narrow page column: the notes go (session.css), so the tabs stand closer. */
+@container session-view (width < 46rem) {
+  .session-reading-views {
+    gap: var(--space-2) var(--space-3);
+  }
+}
+.run-trace {
+  container-type: inline-size;
+  color: var(--fg);
+}
+.run-trace > header {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 0 0 var(--space-4);
+}
+.run-steps-count {
+  margin: 0 0 var(--space-3);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.run-trace > header h2,
+.run-trace > header p {
+  margin: 0;
+}
+.run-trace > header h2 {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+}
+.run-trace > header p,
+.run-inspector small {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.run-trace-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 32%);
+  align-items: start;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--panel-radius);
+  overflow: clip;
+  background: var(--glass-panel);
+  box-shadow: var(--glass-shine), var(--shadow-raised);
+}
+/* A named container: the rows and the axis take a two-line layout when the chart is narrow. */
+.run-trace-chart {
+  container: run-chart / inline-size;
+  min-width: 0;
+  border-inline-end: 1px solid var(--border);
+}
+.run-chart-key {
+  display: flex;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  padding: var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+/* A swatch is a small bar of the chart: the outline in the kind color over its translucent fill. */
+.run-chart-key span::before {
+  content: '';
+  display: inline-block;
+  box-sizing: border-box;
+  width: var(--space-4);
+  height: var(--space-3);
+  border: 1px solid color-mix(in oklab, var(--run-color) 78%, transparent);
+  background: color-mix(in oklab, var(--run-color) 32%, transparent);
+  border-radius: var(--radius-sm);
+  margin-inline-end: var(--space-2);
+  vertical-align: -1px;
+}
+.run-trace [data-kind='tool'] {
+  --run-color: var(--accent);
+}
+.run-trace [data-kind='reasoning'] {
+  --run-color: var(--event-think);
+}
+.run-trace [data-kind='agent'] {
+  --run-color: var(--ok);
+}
+.run-trace [data-kind='failed'] {
+  --run-color: var(--error);
+}
+.run-chart-axis,
+.run-trace-list button {
+  display: grid;
+  grid-template-columns: minmax(7rem, 36%) minmax(0, 1fr) 4.3rem;
+  grid-template-areas: 'name track time';
+  gap: var(--space-2);
+  align-items: center;
+  padding-inline: var(--space-3);
+}
+.run-chart-axis {
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+  padding-block: var(--space-2);
+  border-block: 1px solid var(--border);
+  background: var(--surface-2);
+  font-variant-numeric: tabular-nums;
+}
+.run-axis-label {
+  grid-area: name;
+}
+.run-axis-time {
+  grid-area: time;
+  text-align: end;
+}
+/*
+ * The axis: round ticks from `axisTicks` (RunTrace.tsx `StepAxis`), each at `--at` percent of the page's time.
+ * - A named container, so the labels thin out by the width of the axis itself, not of the page. Under 26rem every second label hides (`data-minor`). Under 12rem all labels but the first and the last hide.
+ * - At least a sixth of the axis stands between two ticks (`AXIS_TICKS`), so the labels that show never overlap. The grid lines of the rows stay at every tick.
+ */
+.run-axis-scale {
+  grid-area: track;
+  position: relative;
+  block-size: 1lh;
+  container: run-axis / inline-size;
+}
+.run-axis-tick {
+  position: absolute;
+  inset-inline-start: var(--at);
+  white-space: nowrap;
+}
+.run-axis-tick[data-align='center'] {
+  translate: -50% 0;
+}
+.run-axis-tick[data-align='end'] {
+  translate: -100% 0;
+}
+@container run-axis (width < 26rem) {
+  .run-axis-tick[data-minor] {
+    display: none;
+  }
+}
+@container run-axis (width < 12rem) {
+  .run-axis-tick:not(:first-child, :last-child) {
+    display: none;
+  }
+}
+.run-trace-list {
+  max-height: min(66dvh, 38rem);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.run-trace-list button {
+  width: 100%;
+  min-height: var(--row-h);
+  text-align: start;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  border-block-end: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+  border-inline-start: 2px solid transparent;
+  font: inherit;
+  cursor: pointer;
+}
+.run-trace-list button:hover {
+  background: var(--surface-2);
+}
+.run-trace-list button[aria-pressed='true'] {
+  background: var(--accent-wash);
+  border-inline-start-color: var(--accent-line);
+}
+.run-trace-list button:focus-visible {
+  outline-offset: -2px;
+}
+.run-step-name {
+  grid-area: name;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+}
+.run-step-name span {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The icon of a step on a chip in the color of its kind, as the icon of an event card. */
+.run-step-name svg {
+  box-sizing: border-box;
+  width: var(--icon-chip);
+  height: var(--icon-chip);
+  padding: 5px;
+  flex: none;
+  border: 1px solid color-mix(in oklab, var(--run-color) 30%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--run-color) 12%, transparent);
+  color: var(--run-color);
+}
+/* The grid lines repeat the ticks of the axis: `--tick-step` is the distance between two ticks (`traceStyle` on `.run-trace-chart`). */
+.run-step-track {
+  grid-area: track;
+  position: relative;
+  height: 100%;
+  background: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px var(--tick-step, 25%));
+  border-inline-end: 1px solid var(--border);
+}
+/* A bar: the outline in the kind color over a translucent fill, with a light top edge. Never narrower than 4 px. */
+.run-step-track i {
+  display: block;
+  box-sizing: border-box;
+  position: absolute;
+  min-width: var(--space-1);
+  max-width: 100%;
+  top: calc(50% - var(--space-5) / 2);
+  height: var(--space-5);
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in oklab, var(--run-color) 78%, transparent);
+  background: color-mix(in oklab, var(--run-color) 30%, transparent);
+  box-shadow: var(--glass-shine);
+}
+.run-trace-list button:is(:hover, [aria-pressed='true']) .run-step-track i {
+  background: color-mix(in oklab, var(--run-color) 46%, transparent);
+}
+.run-step-time {
+  grid-area: time;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-muted);
+  text-align: end;
+}
+[data-kind='failed'] .run-step-time,
+.run-inspector [data-failed='true'] {
+  color: var(--error);
+}
+.run-inspector {
+  min-width: 0;
+  padding: var(--text-pad);
+  display: grid;
+  gap: var(--space-4);
+}
+.run-inspector-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.run-inspector-heading > svg {
+  box-sizing: border-box;
+  flex: none;
+  width: var(--icon-chip);
+  height: var(--icon-chip);
+  padding: 5px;
+  border: 1px solid color-mix(in oklab, var(--run-color) 30%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--run-color) 12%, transparent);
+  color: var(--run-color);
+}
+.run-inspector-heading h3 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+  overflow-wrap: anywhere;
+}
+.run-inspector-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2) var(--space-4);
+  font-size: var(--text-md);
+}
+.run-inspector-facts dt {
+  color: var(--fg-muted);
+}
+.run-inspector-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.run-inspector h4 {
+  margin: 0 0 var(--space-2);
+  color: var(--fg-subtle);
+  font-size: var(--text-label);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.run-inspector pre {
+  margin: 0;
+  max-height: 14rem;
+  padding: var(--text-pad-tight);
+  border-radius: var(--radius-md);
+  background: var(--inset);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-inset);
+  font-size: var(--text-sm);
+  line-height: var(--leading-prose);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+}
+.run-inspector a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  width: fit-content;
+  color: var(--accent);
+  font-size: 0.8rem;
+}
+.run-inspector a svg,
+.run-trace-pages svg {
+  width: 1rem;
+  height: 1rem;
+}
+.run-trace-pages {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-2);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  border-block-start: 1px solid var(--border);
+}
+.run-trace-pages button {
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--control-h-sm);
+  block-size: var(--control-h-sm);
+  background: var(--surface-2);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0;
+}
+.run-trace-pages button:disabled {
+  opacity: 0.5;
+}
+/*
+ * One column under 56rem of trace: the list and the inspector each take the whole width, so a name keeps about 16rem and the inspector text does not wrap every few words.
+ * - Two columns from 56rem: the name column keeps at least 12rem beside the inspector.
+ */
+@container run-trace (width < 56rem) {
+  .run-trace-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .run-trace-chart {
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--border);
+  }
+  .run-trace-list {
+    max-height: min(50dvh, 26rem);
+  }
+}
+/*
+ * A narrow chart (a phone, or a pane beside Ask): each row is two lines. The name and the time, then the bar under them on the whole width.
+ * - The axis takes the same two lines, so its ticks stand over the bars.
+ */
+@container run-chart (width < 34rem) {
+  .run-chart-axis,
+  .run-trace-list button {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'name time' 'track track';
+    row-gap: var(--space-1);
+    padding-inline: var(--space-3);
+  }
+  .run-trace-list button {
+    padding-block: var(--space-2);
+  }
+  .run-step-track {
+    block-size: var(--space-3);
+    border-inline-end: 0;
+  }
+  .run-step-track i {
+    inset-block-start: 0;
+    block-size: 100%;
+  }
+  .run-chart-key {
+    gap: var(--space-1) var(--space-3);
+    padding: var(--space-3);
+  }
+}
+
+/* ---------- The run trace container and the scope of the steps view ---------- */
+
+/* The run trace is a named container, so its parts (RunSections, the steps view) can query its width. */
+.run-trace {
+  container: run-trace / inline-size;
+  min-inline-size: 0;
+}
+
+/*
+ * The scope of the steps view: what the list holds (the whole session or one section, with a link back to the whole session), then the filter switch.
+ * - One row on a wide trace. On a narrow one the switch goes under the text.
+ */
+.run-steps-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin-block-end: var(--space-3);
+  padding: var(--space-3) var(--text-pad-tight);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--panel-radius);
+  background: var(--glass-panel);
+  box-shadow: var(--glass-shine), var(--shadow-card);
+}
+
+.run-steps-scope > p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-md);
+}
+
+.run-steps-scope strong {
+  color: var(--fg);
+  font-weight: var(--weight-bold);
+}
+
+.run-steps-range {
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* "Whole session": a quiet chip with a cross, the way to drop the section. */
+.run-steps-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: var(--badge-h);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.run-steps-clear svg {
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+}
+
+.run-steps-clear:is(:hover, :focus-visible) {
+  border-color: var(--accent-line);
+  color: var(--fg);
+}

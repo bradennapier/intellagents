@@ -1,0 +1,2196 @@
+#!/usr/bin/env python3
+"""idb — send the Claude Code and Codex history of this computer to an intelligents-db database, and turn telemetry on or off.
+
+  idb capture on --db-url URL [--otlp-url URL] [--no-telemetry] [--ingest-password-stdin]
+                                             turn capture on for this computer (safe to run again)
+  idb capture off                            turn every part of capture off (safe to run again)
+  idb capture status                         show what is on, and the last sweep
+  idb sweep                                  send new transcript lines (the timer runs this every 60 s)
+  idb backfill                               sweep with no age limit (all history)
+  idb media-backfill                         queue the attachments and cut-line images of every stored line, then send them
+  idb kick                                   start one sweep now, without waiting (the Claude Code hooks run this)
+  idb reconcile [--fix]                      prove that every local transcript line is stored; --fix sends the gaps again
+  idb reconcile --stored                     prove that every file the database stores for this computer still exists here
+  idb resend --path-contains <text> | --all  reset stored offsets, so the next sweep sends those files again from offset 0
+  idb enroll <ssh-host>                      Tailscale installs only: install on another computer and turn capture on there
+  idb doctor                                 check endpoints, rights, timer and the last sweep
+
+Settings: ~/.config/intelligents-db/client.json (db_url, otlp_url, host) and ~/.config/intelligents-db/ingest.env (password).
+A db_url on a loopback address (127.0.0.1, ::1, localhost) gets data with no other check. Any other db_url gets data only
+when Tailscale runs and its host name resolves to tailnet addresses only.
+Python 3.9 or later. Standard library only. Compressed Codex files (.jsonl.zst) need Python 3.14 or later (compression.zstd).
+"""
+import argparse
+import base64
+import contextlib
+import datetime
+import fcntl
+import gzip
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import select
+import shlex
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+try:
+    import compression.zstd as ZSTD  # Python 3.14 or later
+except ImportError:
+    ZSTD = None  # iter_files skips .jsonl.zst files, and skipped_compressed counts them
+try:
+    import tomllib  # Python 3.11 or later
+except ImportError:
+    tomllib = None  # capture on does not change the Codex config, because it cannot check the result
+
+VERSION = '0.5.0'
+ZSTD_FIX = 'Install Python 3.14 or later to read compressed Codex files.'
+# Tailscale address ranges. ISP CGNAT also uses 100.64.0.0/10, so an address in it is safe only while Tailscale runs.
+TAILNET_NETS = (ipaddress.ip_network('100.64.0.0/10'), ipaddress.ip_network('fd7a:115c:a1e0::/48'))
+HOME = Path.home()
+CONFIG = HOME / '.config/intelligents-db'
+STATE = HOME / '.local/state/intelligents-db'
+SHARE = HOME / '.local/share/intelligents-db'
+CLAUDE_SETTINGS = HOME / '.claude/settings.json'
+CODEX_CONFIG = HOME / '.codex/config.toml'
+SWEEP_DAYS = 14
+MAX_LINE = 4 * 1024 * 1024  # a longer line is cut and marked truncated
+MAX_REQUEST = 8 * 1024 * 1024  # JSON bytes per insert, before gzip
+MEDIA_MAX = 32 * 1024 * 1024  # a larger attachment is recorded as too_large, without its bytes
+MEDIA_ATTEMPTS = 3  # the hub refuses one attachment record this many times: ship_media gives it up and sends the rest
+TIMER_UNIT = 'idb-sweep'
+LAUNCHD_LABEL = 'local.intelligents-db.idb-sweep'
+# Claude Code hook events that run `idb kick`: after each reply, and when a session ends.
+HOOK_EVENTS = ('Stop', 'SessionEnd')
+HOOK_TIMEOUT = 3  # seconds. SessionEnd hooks share a 1.5 s budget, which a longer timeout raises (Claude Code hooks docs).
+HOOK_INPUT_LIMIT = 1 << 20
+HOOK_INPUT_WAIT = 0.05
+HOOK_SESSION_ID = re.compile(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}')
+COLUMNS = ('host', 'harness', 'profile', 'file_key', 'offset', 'ts', 'session_id', 'parent_session_id', 'parent_agent_id',
+           'spawn_tool_call_id', 'agent_type', 'agent_description', 'client', 'client_version', 'provider', 'model',
+           'copied', 'usage_line', 'cwd', 'repo', 'git_branch', 'line', 'truncated')
+# Context kept per file between sweeps, so that each shipped row parses alone.
+CTX_KEYS = ('session_id', 'parent_session_id', 'parent_agent_id', 'spawn_tool_call_id', 'agent_type', 'agent_description',
+            'client', 'client_version', 'provider', 'model', 'cwd', 'git_branch', 'last_ts', 'first_mtime',
+            'boundary', 'boundary_reached', 'has_tur', 'last_total', 'repo_url')
+
+
+# ---------- small helpers ----------
+
+def now_utc():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+ISO_TIME = re.compile(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:[.,](\d+))?(Z|[+-]\d\d(?::?\d\d)?)?')
+
+
+def to_ch_time(value):
+    """ISO 8601 (with T and Z) → 'YYYY-MM-DD hh:mm:ss.mmm' in UTC, or '' when it is not a timestamp.
+    The fraction and the zone are made into the forms that fromisoformat accepts on Python 3.9 (6 digits, +HH:MM),
+    so that each Python version gives the same result."""
+    match = ISO_TIME.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        return ''
+    clock, fraction, zone = match.groups()
+    text = f'{clock}.{(fraction or "")[:6].ljust(6, "0")}'
+    if zone:
+        text += '+00:00' if zone == 'Z' else f'{zone[:3]}:{zone[3:].lstrip(":") or "00"}'
+    try:
+        parsed = datetime.datetime.fromisoformat(text)
+    except ValueError:
+        return ''
+    if parsed.tzinfo:
+        parsed = parsed.astimezone(datetime.timezone.utc)
+    return parsed.strftime('%Y-%m-%d %H:%M:%S.') + f'{parsed.microsecond // 1000:03d}'
+
+
+def mtime_time(path):
+    return datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc).strftime('%Y-%m-%d %H:%M:%S.000')
+
+
+def tailscale_bin():
+    """launchd and systemd give a minimal PATH, so also try the fixed install locations."""
+    for candidate in (shutil.which('tailscale'), '/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale', '/usr/bin/tailscale',
+                      '/Applications/Tailscale.app/Contents/MacOS/Tailscale'):
+        if candidate and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+SERVICE_PATH = ':'.join((str(Path.home() / '.local/share/mise/shims'), '/opt/homebrew/bin', '/usr/local/bin',
+                         '/home/linuxbrew/.linuxbrew/bin', '/usr/bin', '/bin', '/usr/sbin', '/sbin'))
+
+
+# Prints "<1 when Python 3.9 or later, else 0> <1 when compression.zstd imports, else 0>".
+PYTHON_PROBE = ('import sys\n'
+                'try:\n'
+                '    import compression.zstd\n'
+                '    zstd = 1\n'
+                'except ImportError:\n'
+                '    zstd = 0\n'
+                'print(int(sys.version_info >= (3, 9)), zstd)\n')
+
+
+def stable_python(candidates=None):
+    """A Python 3.9 or later path for the timer that survives tool upgrades: the mise shim first, then fixed install paths,
+    then the Python that runs this command.
+    - The first candidate with compression.zstd (Python 3.14 or later) wins. Else the first Python 3.9 or later.
+    - A versioned install path breaks after a mise prune, and the timer would fail with no visible error.
+    - macOS: /usr/bin/python3 is probed only when no other candidate works. Without the Command Line Tools, it opens an
+      install dialog, and it is Python 3.9 with no compression.zstd."""
+    if candidates is None:
+        candidates = [Path.home() / '.local/share/mise/shims/python3', '/opt/homebrew/bin/python3', '/home/linuxbrew/.linuxbrew/bin/python3',
+                      '/usr/local/bin/python3', '/usr/bin/python3', shutil.which('python3'), sys.executable]
+    fallback, seen = None, set()
+    for candidate in candidates:
+        if not candidate or str(candidate) in seen or not os.access(candidate, os.X_OK):
+            continue
+        seen.add(str(candidate))
+        if fallback and str(candidate) == '/usr/bin/python3' and platform.system() == 'Darwin':
+            continue
+        try:
+            probe = subprocess.run([str(candidate), '-c', PYTHON_PROBE], capture_output=True, text=True, timeout=30,
+                                   env={'HOME': str(Path.home()), 'PATH': SERVICE_PATH})
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        fields = probe.stdout.split() if probe.returncode == 0 else []
+        if fields[:1] != ['1']:
+            continue
+        if fields[1:2] == ['1']:
+            return str(candidate)
+        fallback = fallback or str(candidate)
+    if fallback:
+        return fallback
+    raise SystemExit('No Python 3.9 or later was found.')
+
+
+def tailscale_status():
+    binary = tailscale_bin()
+    if not binary:
+        return {}
+    try:
+        return json.loads(subprocess.run([binary, 'status', '--json'], capture_output=True, text=True, timeout=10).stdout or '{}')
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        return {}
+
+
+def host_from(status, hostname):
+    """The machine name of this computer: the host column of each row (client.json host).
+    - Tailscale runs: the first label of the tailnet DNS name ('laptop'), not the device name ("Alex's Laptop").
+    - Else: the short host name in lowercase ('Workstation.lan' gives 'workstation')."""
+    status = status if isinstance(status, dict) else {}
+    if status.get('BackendState') == 'Running':
+        label = ((status.get('Self') or {}).get('DNSName') or '').split('.')[0].strip().lower()
+        if label:
+            return label
+    return hostname.split('.')[0].strip().lower()
+
+
+# ---------- endpoints ----------
+
+def clean_url(value, option):
+    """value without a trailing '/'. SystemExit when it is not an http or https URL with a host. option names the flag."""
+    url = (value or '').strip().rstrip('/')
+    parts = urllib.parse.urlsplit(url)
+    try:
+        parts.port  # raises ValueError for a port that is not a number
+    except ValueError:
+        parts = parts._replace(scheme='')
+    if parts.scheme not in ('http', 'https') or not parts.hostname or parts.query or parts.fragment:
+        raise SystemExit(f'{option}: give an http or https URL with a host, for example http://127.0.0.1:8123 (got {value!r}).')
+    return url
+
+
+def db_url(client=None):
+    """The ClickHouse HTTP URL from client.json (capture on --db-url), or ''."""
+    client = load_json(CONFIG / 'client.json', {}) if client is None else client
+    return (client.get('db_url') or '') if isinstance(client, dict) else ''
+
+
+def is_loopback(url):
+    """True when the host of url is localhost or a loopback address (127.0.0.0/8, ::1)."""
+    host = (urllib.parse.urlsplit(url or '').hostname or '').rstrip('.').lower()
+    if host == 'localhost':
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def tailnet_ready(url):
+    """(ok, reason) for a db_url that is not on this computer. ok only when Tailscale runs and the host of url resolves to
+    tailnet addresses only (TAILNET_NETS). The sweep sends a password and transcript text, so it never sends them outside the tailnet.
+    - On the tailnet, WireGuard encrypts plain HTTP.
+    - Give a MagicDNS name with a trailing dot (http://db.example.ts.net.:8123). The name is then absolute, so a resolver
+      never adds a local DHCP search domain to it."""
+    if tailscale_status().get('BackendState') != 'Running':
+        return False, 'Tailscale is not running'
+    parts = urllib.parse.urlsplit(url)
+    port = parts.port or (443 if parts.scheme == 'https' else 80)
+    try:
+        addresses = {info[4][0] for info in socket.getaddrinfo(parts.hostname, port, proto=socket.IPPROTO_TCP)}
+    except OSError:
+        return False, f'{parts.hostname} does not resolve'
+    outside = sorted(a for a in addresses if not any(ipaddress.ip_address(a.split('%')[0]) in net for net in TAILNET_NETS))
+    if not addresses or outside:
+        return False, f'{parts.hostname} resolves to an address outside the tailnet ({", ".join(outside) or "none"})'
+    return True, f'{parts.hostname} resolves to tailnet addresses only'
+
+
+def send_check(url):
+    """(ok, reason): can idb send the ingest password and transcript text to the db_url url?
+    - A loopback db_url: yes, with no Tailscale check. The data does not leave this computer.
+    - Any other db_url: only when tailnet_ready(url) is ok. A later release imports from more computers over Tailscale."""
+    if not url:
+        return False, 'no db_url in client.json (run idb capture on --db-url URL)'
+    if is_loopback(url):
+        return True, 'loopback address, no Tailscale check'
+    return tailnet_ready(url)
+
+
+def load_json(path, default):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, json.JSONDecodeError):
+        return default
+
+
+def write_private(path, text):
+    path = Path(os.path.realpath(path))  # keep a dotfiles symlink: write its target, not the link
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + '.tmp')
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as handle:
+        handle.write(text)
+    os.replace(tmp, path)
+
+
+def ingest_password():
+    env = CONFIG / 'ingest.env'
+    try:
+        for line in env.read_text().splitlines():
+            if line.startswith('IDB_INGEST_PASSWORD='):
+                return line.split('=', 1)[1].strip()
+    except OSError:
+        pass
+    return None
+
+
+def basic_auth(password):
+    return 'Basic ' + base64.b64encode(f'ingest:{password}'.encode()).decode()
+
+
+def local_stack_env():
+    """On the computer that runs the database: read the generated passwords from the running db container
+    (the db service of the compose project `intelligents`). Else {}."""
+    if not shutil.which('docker'):
+        return {}
+    ids = subprocess.run(['docker', 'ps', '-q', '--filter', 'label=com.docker.compose.project=intelligents', '--filter', 'label=com.docker.compose.service=db'],
+                         capture_output=True, text=True).stdout.split()
+    if len(ids) != 1:
+        return {}
+    raw = subprocess.run(['docker', 'inspect', ids[0], '--format', '{{json .Config.Env}}'], capture_output=True, text=True).stdout
+    try:
+        return dict(item.split('=', 1) for item in json.loads(raw) if '=' in item)
+    except json.JSONDecodeError:
+        return {}
+
+
+# ---------- repo and project context ----------
+
+_repo_cache = {}
+
+
+def parse_remote(url):
+    """git@github.com:owner/name.git or https://host/owner/name(.git) → owner/name."""
+    url = url.strip()
+    if url.endswith('.git'):
+        url = url[:-4]
+    path = url.split(':', 1)[1] if re.match(r'^[\w.-]+@[\w.-]+:', url) else urllib.parse.urlparse(url).path or url
+    parts = [p for p in path.split('/') if p]
+    return '/'.join(parts[-2:]) if parts else ''
+
+
+# macOS asks the user before a program may read these folders (TCC), and the grant then covers every script that
+# program runs. A transcript never needs them, so the repo lookup does not touch them at all, not even with a stat.
+MAC_PROTECTED = ('Documents', 'Desktop', 'Downloads', 'Library', 'Pictures', 'Movies', 'Music', 'Public')
+
+
+def mac_protected(cwd, home=None, system=None):
+    if (system or platform.system()) != 'Darwin':
+        return False
+    home = str(home or HOME)
+    return cwd.startswith('/Volumes/') or any(cwd == f'{home}/{name}' or cwd.startswith(f'{home}/{name}/') for name in MAC_PROTECTED)
+
+
+def repo_for(cwd):
+    """owner/name from origin, else the main worktree folder name, else ''. Linked worktrees map to their main repo.
+    Folders that macOS protects give '' (the server still derives a project from the path)."""
+    if not cwd or mac_protected(cwd):
+        return ''
+    if cwd in _repo_cache:
+        return _repo_cache[cwd]
+    repo = ''
+    if Path(cwd).is_dir():
+        common = subprocess.run(['git', '-C', cwd, 'rev-parse', '--path-format=absolute', '--git-common-dir'], capture_output=True, text=True)
+        if common.returncode == 0 and common.stdout.strip():
+            remote = subprocess.run(['git', '-C', cwd, 'config', '--get', 'remote.origin.url'], capture_output=True, text=True).stdout
+            common_dir = Path(common.stdout.strip())
+            repo = parse_remote(remote) if remote.strip() else (common_dir.parent.name if common_dir.name == '.git' else common_dir.name.removesuffix('.git'))
+    _repo_cache[cwd] = repo
+    return repo
+
+
+# ---------- transcript files ----------
+
+def claude_roots():
+    roots = []
+    for base in sorted(HOME.glob('.claude*')):
+        if (base / 'projects').is_dir():
+            roots.append((base.name, base / 'projects'))
+    extra = os.environ.get('CLAUDE_CONFIG_DIR')
+    if extra and (Path(extra) / 'projects').is_dir():
+        roots.append((Path(extra).name, Path(extra) / 'projects'))
+    if platform.system() == 'Darwin':
+        cowork = HOME / 'Library/Application Support/Claude/local-agent-mode-sessions'
+        for root in sorted(cowork.glob('*/*/local_*/.claude/projects')):
+            roots.append(('claude-desktop-cowork', root))
+    seen, unique = set(), []
+    for profile, root in roots:
+        real = root.resolve()
+        if real not in seen:
+            seen.add(real)
+            unique.append((profile, root))
+    return unique
+
+
+CODEX_DATED_NAME = re.compile(r'rollout-(\d{4})-(\d{2})-(\d{2})T')
+
+
+def codex_file_key(path):
+    """The stable key of a Codex file: ~/.codex/sessions/YYYY/MM/DD/<name>, without .zst, built from the file name.
+    Codex moves an archived thread's file to the flat ~/.codex/archived_sessions, so the real path changes. The name keeps
+    its date, which is the date folder of every file in sessions/ (267 of 267 files in a check on 2026-11-16). A name without
+    a date keeps its real path."""
+    name = path.name.removesuffix('.zst')
+    match = CODEX_DATED_NAME.match(name)
+    if match:
+        return str(HOME / '.codex/sessions' / match[1] / match[2] / match[3] / name)
+    return str(path)[:-4] if path.name.endswith('.zst') else str(path)
+
+
+def iter_files(max_age_days, codex_since=0.0):
+    """Yield (harness, profile, path, file_key). file_key is the path without .zst, so a compressed file keeps its offset.
+    - A Codex file last written before codex_since (client.json) is skipped. The default is 0: all Codex history (user decision
+      2026-11-16, which ended "forward only"; capture on keeps a value that client.json already has).
+    - Codex files come from sessions/ and archived_sessions/, with the key of codex_file_key. When one key has two files
+      (Codex moves a file during the scan), the newest one ships.
+    - Without compression.zstd (Python before 3.14), .jsonl.zst files are skipped. skipped_compressed counts them."""
+    cutoff = time.time() - max_age_days * 86400 if max_age_days else 0
+    patterns = ('*.jsonl', '*.jsonl.zst') if ZSTD else ('*.jsonl',)
+    def mtime(path):
+        try:
+            return path.stat().st_mtime
+        except OSError:  # a broken link or a file removed during the scan
+            return None
+
+    for profile, root in claude_roots():
+        for path in root.rglob('*.jsonl'):
+            if (mtime(path) or -1) >= cutoff:
+                yield 'claude-code', profile, path, str(path)
+    for path in sorted((STATE / 'hook-firings').glob('*.jsonl')):
+        if not path.is_symlink() and (mtime(path) or -1) >= cutoff:
+            yield 'claude-code', 'idb-hook', path, str(path)
+    newest = {}
+    for folder in (HOME / '.codex/sessions', HOME / '.codex/archived_sessions'):
+        if folder.is_dir():
+            for path in [path for pattern in patterns for path in folder.rglob(pattern)]:
+                written = mtime(path)
+                key = codex_file_key(path)
+                if written is not None and written >= max(cutoff, codex_since) and written >= newest.get(key, (None, -1))[1]:
+                    newest[key] = (path, written)
+    for key in sorted(newest):
+        yield 'codex', '.codex', newest[key][0], key
+
+
+def skipped_compressed(codex_since=0.0):
+    """The number of Codex .jsonl.zst files, written at or after codex_since, that this Python cannot read.
+    0 when compression.zstd is available. The sweep records it, and idb capture status and idb doctor show it."""
+    if ZSTD:
+        return 0
+    count = 0
+    for folder in (HOME / '.codex/sessions', HOME / '.codex/archived_sessions'):
+        for path in folder.rglob('*.jsonl.zst') if folder.is_dir() else ():
+            try:
+                count += path.stat().st_mtime >= codex_since
+            except OSError:
+                pass
+    return count
+
+
+def open_zst(path):
+    if ZSTD is None:
+        raise RuntimeError(f'{path.name}: {ZSTD_FIX}')
+    return ZSTD.open(path, 'rb')
+
+
+def open_lines(path, offset):
+    """Yield (start_offset, raw_line_bytes) for each whole line at or after offset. A last line without '\\n' is not whole."""
+    if path.name.endswith('.zst'):
+        handle = open_zst(path)
+        skipped = 0
+        while skipped < offset:
+            chunk = handle.read(min(1 << 20, offset - skipped))
+            if not chunk:
+                break
+            skipped += len(chunk)
+    else:
+        handle = open(path, 'rb')
+        handle.seek(offset)
+    position = offset
+    with handle:
+        for raw in handle:
+            if not raw.endswith(b'\n'):
+                break
+            yield position, raw
+            position += len(raw)
+
+
+def logical_size(path):
+    if path.name.endswith('.zst'):
+        return None  # unknown without decompressing; the sweep compares mtime and size instead
+    return path.stat().st_size
+
+
+class State:
+    """Offsets and per-file context in ~/.local/state/intelligents-db/offsets.sqlite3, keyed by file_key."""
+
+    def __init__(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(path)
+        self.db.execute('CREATE TABLE IF NOT EXISTS meta (record_key TEXT PRIMARY KEY, digest TEXT NOT NULL)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS files (file_key TEXT PRIMARY KEY, offset INTEGER, ctx TEXT, src_size INTEGER, src_mtime REAL)')
+        # idb reconcile: line counts of the logical (decompressed) content, valid while the source size and mtime stay the same.
+        self.db.execute('CREATE TABLE IF NOT EXISTS scan (file_key TEXT PRIMARY KEY, src_size INTEGER, src_mtime_ns INTEGER, '
+                        'size INTEGER, lines INTEGER, last_start INTEGER, whole_end INTEGER)')
+        # Media capture (ship_media): each attachment record to send, and the hash of each blob the hub has. sent: MediaQueue.
+        self.db.execute('CREATE TABLE IF NOT EXISTS media (record_key TEXT PRIMARY KEY, record TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0)')
+        self.db.execute('CREATE TABLE IF NOT EXISTS blobs (sha256 TEXT PRIMARY KEY)')
+        # Media errors of this run that did not stop transcript capture (ship_file, queue_media_history). The sweep reports the first.
+        self.media_errors = []
+
+    def get(self, file_key):
+        row = self.db.execute('SELECT offset, ctx, src_size, src_mtime FROM files WHERE file_key = ?', (file_key,)).fetchone()
+        if not row:
+            return 0, {}, None, None
+        return row[0], json.loads(row[1] or '{}'), row[2], row[3]
+
+    def put(self, file_key, offset, ctx, src_size, src_mtime):
+        self.db.execute('INSERT OR REPLACE INTO files VALUES (?, ?, ?, ?, ?)', (file_key, offset, json.dumps(ctx), src_size, src_mtime))
+        self.db.commit()
+
+    def offsets(self):
+        return dict(self.db.execute('SELECT file_key, offset FROM files'))
+
+    def reset(self, file_key):
+        """Ship the file again from offset 0. The context is rebuilt from the first line; no size or mtime, so a .zst file ships too."""
+        self.put(file_key, 0, {}, None, None)
+
+
+# ---------- session metadata ----------
+
+def metadata_record(obj, source, session_id, thread_id='', project_root=''):
+    """Select metadata fields. Never include messages or prompts."""
+    prs = obj.get('prs') or obj.get('pullRequests') or []
+    prs = list(prs) if isinstance(prs, list) else []
+    for key in ('linkedPullRequest', 'branchPullRequest'):
+        if obj.get(key):
+            prs.append(obj[key])
+    return dict(session_id=session_id, source=source, thread_id=thread_id,
+                title=obj.get('title') or '', project_root=project_root or obj.get('originCwd') or obj.get('cwd') or '',
+                worktree=obj.get('worktreePath') or '', branch=obj.get('branch') or '',
+                prs=sorted(set(x if isinstance(x, str) else json.dumps(x, sort_keys=True) for x in prs)),
+                model=obj.get('model') or (obj.get('modelSelection') or {}).get('model') or '')
+
+
+def t3_metadata(path):
+    """Read a consistent SQLite snapshot, including committed WAL changes, without writes."""
+    if not path.is_file():
+        return
+    with sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True) as db:
+        db.row_factory = sqlite3.Row
+        db.execute('BEGIN')
+        projects = dict(db.execute('SELECT project_id, workspace_root FROM projection_projects'))
+        native = {}
+        for row in db.execute('SELECT thread_id, payload_json FROM orchestration_v2_projection_provider_threads ORDER BY updated_at'):
+            ref = json.loads(row['payload_json']).get('nativeThreadRef') or {}
+            if ref.get('nativeId'):
+                native.setdefault(row['thread_id'], set()).add(ref['nativeId'])
+        for row in db.execute('SELECT thread_id, resume_cursor_json FROM provider_session_runtime'):
+            cursor = json.loads(row['resume_cursor_json'] or '{}')
+            sid = cursor.get('resume') or cursor.get('sessionId') or cursor.get('threadId')
+            if sid:
+                native.setdefault(row['thread_id'], set()).add(sid)
+        for row in db.execute('SELECT thread_id, project_id, title, payload_json FROM orchestration_v2_projection_threads ORDER BY updated_at'):
+            obj = json.loads(row['payload_json'])
+            obj['title'] = row['title']
+            for sid in sorted(native.get(row['thread_id'], [])):
+                yield metadata_record(obj, 't3-code', sid, row['thread_id'], projects.get(row['project_id'], ''))
+
+
+class LinkKind:
+    """How a child node relates to its parent: the `kind` column of idb.links (stack/sql/001-schema.sql)."""
+    SUBAGENT = 'subagent'  # a native subagent (Claude Agent or Task call, Codex spawned thread), or T3 Code's copy of one
+    WORKFLOW = 'workflow'  # a Workflow run under the session whose Workflow call launched it
+    WORKFLOW_AGENT = 'workflow_agent'  # an agent under its Workflow run
+    DELEGATED = 'delegated'  # a T3 Code task (delegate_task) that started a new native session
+    CONTINUATION = 'continuation'  # a later native session of the same T3 Code thread (provider switch, new session)
+
+
+# T3 Code driver → provider name in link details. An unknown driver keeps its own name, so a new driver needs no code change.
+T3_PROVIDERS = {'claudeAgent': 'claude', 'codex': 'codex'}
+RUN_ORDINAL = re.compile(r':ordinal:(\d+)$')
+CLAUDE_AGENT_ID = re.compile(r'a[0-9a-f]{16}')  # a Claude subagent id (agent-<id>.jsonl); other native task ids are background tasks
+
+
+def t3_links(path):
+    """Parent links between native sessions, from T3 Code's orchestration state. Read-only, the same snapshot as t3_metadata.
+    Yields link records (child_id, parent_id, kind, source, spawn_ref, ts, detail) for idb.links (stack/sql/mv/links.sql):
+    - projection_subagents origin provider_native: kind subagent, child = nativeTaskRef.nativeId. The transcript has the
+      same link, and the native link wins in the tree. A Workflow task becomes kind workflow, child = workflow.runHandles.runId.
+      Another Claude task id (a background task, not a node) gives no link.
+    - Any other origin (app_owned is delegate_task): kind delegated, child = the first native session of the child thread.
+    - The parent of both: the native session of the parent thread whose run ordinals hold the row's run, else its first one.
+    - A thread with more than one native session: kind continuation, from its first native session to each later one.
+    - A thread lineage parent that no subagents row covers: kind delegated, between the first native sessions.
+    A table or column that an older T3 Code lacks gives no links."""
+    if not path.is_file():
+        return
+    with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute('BEGIN')
+
+        def rows(table):
+            try:
+                return [dict(row) for row in db.execute(f'SELECT * FROM {table}')]
+            except sqlite3.Error:
+                return []
+
+        def payload(row):
+            try:
+                value = json.loads(row.get('payload_json') or '{}')
+            except ValueError:
+                return {}
+            return value if isinstance(value, dict) else {}
+
+        def ordinal(value, default):
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return default
+
+        threads = {}  # thread id -> native sessions [(first run, last run, native id, driver, created)], in run order
+        for row in rows('orchestration_v2_projection_provider_threads'):
+            data = payload(row)
+            ref = data.get('nativeThreadRef') if isinstance(data.get('nativeThreadRef'), dict) else {}
+            if ref.get('nativeId'):
+                driver = row.get('driver') or data.get('driver') or ref.get('driver') or ''
+                threads.setdefault(row['thread_id'], []).append((ordinal(row.get('first_run_ordinal'), 1 << 60), ordinal(row.get('last_run_ordinal'), 1 << 60),
+                                                                 ref['nativeId'], driver, data.get('createdAt') or ''))
+        for sessions in threads.values():
+            sessions.sort(key=lambda s: (s[0], s[4]))
+
+        def first(thread):
+            return threads[thread][0] if threads.get(thread) else None
+
+        def at_run(thread, run_id):
+            match = RUN_ORDINAL.search(run_id or '')
+            for session in threads.get(thread, []):
+                if match and session[0] <= int(match[1]) <= session[1]:
+                    return session
+            return first(thread)
+
+        def link(child, parent, kind, spawn_ref, ts, **detail):
+            if child and parent and child != parent:
+                return {'child_id': child, 'parent_id': parent, 'kind': kind, 'source': 't3-code', 'spawn_ref': spawn_ref or '', 'ts': ts or '', 'detail': detail}
+            return None
+
+        thread_rows = rows('orchestration_v2_projection_threads')
+        titles = {row.get('thread_id'): row.get('title') or '' for row in thread_rows}  # the T3 thread title names a session with no stored lines
+        found, pairs = [], set()
+        for row in rows('orchestration_v2_projection_subagents'):
+            data = payload(row)
+            parent, child_thread = at_run(row.get('thread_id'), row.get('run_id')), row.get('child_thread_id') or ''
+            pairs.add((row.get('thread_id'), child_thread))
+            driver = row.get('driver') or data.get('driver') or ''
+            detail = dict(parent_thread=row.get('thread_id') or '', child_thread=child_thread, origin=row.get('origin') or '', status=row.get('status') or '',
+                          run_id=row.get('run_id') or '', completed_at=row.get('completed_at') or '', driver=driver, provider=T3_PROVIDERS.get(driver, driver))
+            if row.get('origin') == 'provider_native':
+                task = data.get('nativeTaskRef') if isinstance(data.get('nativeTaskRef'), dict) else {}
+                workflow = data.get('workflow') if isinstance(data.get('workflow'), dict) else {}
+                handles = workflow.get('runHandles') if isinstance(workflow.get('runHandles'), dict) else {}
+                child, kind = task.get('nativeId') or '', LinkKind.SUBAGENT
+                if str(handles.get('runId') or '').startswith('wf_'):
+                    # A Workflow task: its nativeId is the task id (w4f3ic60h). The node is the run (wf_<id>), as in the transcript.
+                    child, kind = handles['runId'], LinkKind.WORKFLOW
+                elif driver == 'claudeAgent' and not CLAUDE_AGENT_ID.fullmatch(child):
+                    # A Claude background task (t…, b…) is not a node: no transcript of its own, so no link.
+                    child = ''
+            else:
+                session = first(child_thread)
+                child = session[2] if session else ''
+                if session:
+                    detail.update(driver=session[3], provider=T3_PROVIDERS.get(session[3], session[3]))
+                detail['title'] = titles.get(child_thread, '')
+                kind = LinkKind.DELEGATED
+            found.append(link(child, parent[2] if parent else '', kind, row.get('subagent_id'), row.get('started_at'), **detail))
+        for thread, sessions in threads.items():
+            natives = list(dict.fromkeys(s[2] for s in sessions))
+            for later in natives[1:]:
+                session = next(s for s in sessions if s[2] == later)
+                found.append(link(later, natives[0], LinkKind.CONTINUATION, thread, session[4], thread=thread, first_run=session[0], last_run=session[1],
+                                  driver=session[3], provider=T3_PROVIDERS.get(session[3], session[3]), title=titles.get(thread, '')))
+        for row in thread_rows:
+            data = payload(row)
+            lineage = data.get('lineage') if isinstance(data.get('lineage'), dict) else {}
+            parent_thread = lineage.get('parentThreadId')
+            if parent_thread and (parent_thread, row['thread_id']) not in pairs:
+                parent, child = first(parent_thread), first(row['thread_id'])
+                found.append(link(child[2] if child else '', parent[2] if parent else '', LinkKind.DELEGATED, row['thread_id'], data.get('createdAt'),
+                                  parent_thread=parent_thread, child_thread=row['thread_id'], origin='lineage', relationship=lineage.get('relationshipToParent') or '',
+                                  title=row.get('title') or '',
+                                  driver=child[3] if child else '', provider=T3_PROVIDERS.get(child[3], child[3]) if child else ''))
+    yield from (record for record in found if record)
+
+
+def desktop_metadata(root):
+    for path in sorted(root.glob('*/*/*.json')):
+        try:
+            obj = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue  # a file can be rewritten during the scan
+        if not isinstance(obj, dict):
+            continue
+        for sid in sorted(set([obj.get('cliSessionId')] + (obj.get('priorCliSessionIds') or [])) - {None, ''}):
+            yield path, metadata_record(obj, 'claude-desktop', sid, obj.get('sessionId') or '')
+
+
+def ship_metadata(state, host, password, post=None):
+    """Ship each metadata or link record that is new or changed since it last shipped (its digest is in the meta table).
+    - harness meta: titles and workspaces from T3 Code and Claude Desktop (idb.session_meta_mv reads them).
+    - harness link: T3 Code parent links (t3_links; idb.links_mv reads them). session_id is the child, parent_session_id the parent.
+    Returns the number of records sent."""
+    post = post or post_rows
+    records = {}
+    path = HOME / '.t3/userdata/statev2.sqlite'
+    for record in t3_metadata(path):
+        records[(record['source'], record['session_id'])] = ('meta', path, record)
+    for record in t3_links(path):
+        records[('link', record['source'], record['kind'], record['child_id'], record['parent_id'])] = ('link', path, record)
+    if platform.system() == 'Darwin':
+        root = HOME / 'Library/Application Support/Claude/claude-code-sessions'
+        for path, record in desktop_metadata(root):
+            records[(record['source'], record['session_id'])] = ('meta', path, record)
+    sent = 0
+    for key, (harness, path, record) in records.items():
+        record['host'] = host
+        body = json.dumps(record, sort_keys=True, ensure_ascii=False)
+        digest = hashlib.sha256(body.encode()).hexdigest()
+        record_key = json.dumps(key)
+        old = state.db.execute('SELECT digest FROM meta WHERE record_key = ?', (record_key,)).fetchone()
+        if old and old[0] == digest:
+            continue
+        offset = int.from_bytes(hashlib.sha256(record_key.encode()).digest()[:8], 'big')
+        if harness == 'link':
+            row = dict(host=host, harness='link', profile=record['source'], file_key=str(path) + '#link', offset=offset,
+                       session_id=record['child_id'], parent_session_id=record['parent_id'],
+                       ts=to_ch_time(record['ts']) or to_ch_time(now_utc().isoformat(timespec='milliseconds')), line=json.dumps(record, ensure_ascii=False))
+        else:
+            record['updated_at'] = now_utc().isoformat(timespec='milliseconds')
+            row = dict(host=host, harness='meta', profile=record['source'], file_key=str(path) + '#meta', offset=offset,
+                       session_id=record['session_id'], ts=to_ch_time(record['updated_at']), line=json.dumps(record, ensure_ascii=False))
+        post((json.dumps(row, ensure_ascii=False) + '\n').encode(), password)
+        state.db.execute('INSERT OR REPLACE INTO meta VALUES (?, ?)', (record_key, digest))
+        state.db.commit()
+        sent += 1
+    return sent
+
+
+# ---------- media: attachments and the images of cut lines (stack/sql/099-media.sql) ----------
+
+class MediaSource:
+    """Where an attachment record comes from: the `source` column of idb.attachments."""
+    T3 = 't3'  # a T3 Code attachment that a prompt names (<t3_context> attachmentId, or [Attached image "…" is saved at: …])
+    IMAGE_PATH = 'image-path'  # the file of a Claude Code `[Image: source: <path>]` note
+    CUT_LINE = 'cut-line'  # an image of a transcript line longer than MAX_LINE; raw_lines keeps the line cut, so the image is a blob
+
+
+class MediaStatus:
+    """The `status` column of idb.attachments (app/src/views/session/reader/media/media-model.ts AttachmentStatus)."""
+    STORED = 'stored'  # idb.blobs holds the bytes under sha256
+    MISSING = 'missing'  # the file did not exist when the client looked
+    TOO_LARGE = 'too_large'  # larger than MEDIA_MAX: name and size only
+    UNREADABLE = 'unreadable'  # the file exists, but the client could not read it (permissions, an I/O error)
+
+
+class MediaQueue:
+    """The `sent` column of the state's media table."""
+    QUEUED = 0  # ship_media sends it on the next sweep
+    SENT = 1  # the hub has the idb.attachments row (and the blob)
+    GIVEN_UP = 2  # the hub refused the record MEDIA_ATTEMPTS times, or the record is corrupt: never sent again
+
+
+T3_ATTACHMENTS = HOME / '.t3/userdata/attachments'
+MEDIA_HINTS = (b'attachmentId', b'[Attached ', b'[Image: source:')
+T3_CONTEXT_BLOCK = re.compile(r'<context kind="([a-z_-]+)" id="([^"]*)"([^>]*?)(/?)>(.*?)(?:</context>|(?=<context )|</t3_context>|$)', re.S)
+T3_ATTACHED = re.compile(r'\[Attached (?:image|file) "([^"\n]{1,300})" is saved at: ([^\]\n]{1,1000})\]')
+IMAGE_SOURCE = re.compile(r'\[Image: source: ([^\]\n]{1,1000})\]')
+IMAGE_EXTENSIONS = ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.bmp')
+MEDIA_TYPES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
+               '.avif': 'image/avif', '.bmp': 'image/bmp', '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.html': 'text/html',
+               '.htm': 'text/html', '.txt': 'text/plain', '.md': 'text/markdown', '.json': 'application/json', '.csv': 'text/csv'}
+ATTACHMENT_ID = re.compile(r'^[A-Za-z0-9][A-Za-z0-9-]{7,200}$')
+
+
+def media_type_of(name):
+    return MEDIA_TYPES.get(Path(name).suffix.lower(), 'application/octet-stream')
+
+
+def prompt_texts(obj):
+    """The text items of a user prompt line: Claude Code message text, Codex input_text. Never tool results or other roles."""
+    if not isinstance(obj, dict):
+        return []
+    message = obj.get('message')
+    if obj.get('type') == 'user' and isinstance(message, dict) and message.get('role') == 'user':
+        content = message.get('content')
+        if isinstance(content, str):
+            return [content]
+        if isinstance(content, list):
+            return [b.get('text') for b in content if isinstance(b, dict) and b.get('type') == 'text' and isinstance(b.get('text'), str)]
+    payload = obj.get('payload')
+    if obj.get('type') == 'response_item' and isinstance(payload, dict) and payload.get('type') == 'message' and payload.get('role') == 'user':
+        return [b.get('text') for b in payload.get('content') or [] if isinstance(b, dict) and b.get('type') == 'input_text' and isinstance(b.get('text'), str)]
+    return []
+
+
+def t3_attachment_file(attachment_id, folder=None):
+    """The file of a T3 Code attachment: `<folder>/<attachment id>.<extension>`, or None."""
+    folder = folder or T3_ATTACHMENTS
+    if not ATTACHMENT_ID.match(attachment_id) or not folder.is_dir():
+        return None
+    for path in folder.glob(attachment_id + '.*'):
+        if path.is_file() and path.parent == folder:
+            return path
+    return None
+
+
+def media_refs(obj, folder=None):
+    """The attachment records that one prompt line names, as dicts with source, key, name, path, mime and size.
+    - T3 Code: each `<context kind="image">` with an attachmentId, and each `[Attached … is saved at: <path>]` line inside the T3 folder.
+    - Claude Code: each `[Image: source: <path>]` note whose path is an image in an `images` folder.
+    A path outside these folders is never read, so a prompt cannot make the client send another local file."""
+    folder = folder or T3_ATTACHMENTS
+    refs = {}
+    for text in prompt_texts(obj):
+        for kind, _ctx_id, attrs, _closed, body in T3_CONTEXT_BLOCK.findall(text):
+            fields = dict(re.findall(r'^([A-Za-z]+): (.*)$', body, re.M))
+            attachment = fields.get('attachmentId', '').strip()
+            if kind == 'image' and attachment and ATTACHMENT_ID.match(attachment) and 'unavailable="true"' not in attrs:
+                size = fields.get('sizeBytes', '').strip()
+                refs[(MediaSource.T3, attachment)] = dict(
+                    source=MediaSource.T3, key=attachment, name=fields.get('name', '').strip() or attachment,
+                    mime=fields.get('mimeType', '').strip() or '', size=int(size) if size.isascii() and size.isdigit() else 0, path='')
+        for name, raw_path in T3_ATTACHED.findall(text):
+            path = Path(raw_path.strip())
+            if path.is_absolute() and path.parent == folder and ATTACHMENT_ID.match(path.stem):
+                old = refs.get((MediaSource.T3, path.stem), {})
+                refs[(MediaSource.T3, path.stem)] = dict(source=MediaSource.T3, key=path.stem, name=old.get('name') or name,
+                                                         mime=old.get('mime') or media_type_of(path.name), size=old.get('size', 0), path=str(path))
+        for raw_path in IMAGE_SOURCE.findall(text):
+            path = Path(raw_path.strip())
+            if path.is_absolute() and path.suffix.lower() in IMAGE_EXTENSIONS and path.parent.name == 'images' and '..' not in path.parts:
+                refs[(MediaSource.IMAGE_PATH, str(path))] = dict(source=MediaSource.IMAGE_PATH, key=str(path), name=path.name,
+                                                                mime=media_type_of(path.name), size=0, path=str(path))
+    return list(refs.values())
+
+
+def line_media(obj):
+    """(part_index, item_index, mime, base64) of each base64 image or document of a parsed line, numbered as stack/sql/mv/media.sql."""
+    found = []
+
+    def items(block):
+        if not isinstance(block, dict):
+            return []
+        if block.get('type') == 'tool_result' and isinstance(block.get('content'), list):
+            return [m for c in block['content'] for m in items(c)]
+        if block.get('type') in ('image', 'document'):
+            source = block.get('source')
+            if isinstance(source, dict) and source.get('type') == 'base64' and isinstance(source.get('data'), str):
+                mime = source.get('media_type')
+                return [(mime if isinstance(mime, str) and mime else 'application/octet-stream', source['data'])]
+            return []
+        if block.get('type') == 'input_image':
+            url = block.get('image_url')
+            url = url.get('url') if isinstance(url, dict) else url
+            match = re.match(r'^data:([^;,]*)((?:;[^;,]*)*),', url) if isinstance(url, str) else None
+            if match and ';base64' in match.group(2):
+                return [(match.group(1) or 'application/octet-stream', url[match.end():])]
+        return []
+
+    if not isinstance(obj, dict):
+        return found
+    message, payload = obj.get('message'), obj.get('payload')
+    blocks = message.get('content') if isinstance(message, dict) else None
+    if not isinstance(blocks, list) and isinstance(payload, dict):
+        blocks = payload.get('content') if isinstance(payload.get('content'), list) else (
+            [{'type': 'tool_result', 'content': payload['output']}] if isinstance(payload.get('output'), list) else None)
+    for index, block in enumerate(blocks or []):
+        for item, (mime, data) in enumerate(items(block)):
+            found.append((index, item, mime, data))
+    return found
+
+
+def queue_media(state, record):
+    """Queue one attachment record for ship_media. A record that is queued or sent already is kept as it is."""
+    key = json.dumps([record['source'], record['key'], record.get('session_id', '')])
+    state.db.execute('INSERT OR IGNORE INTO media (record_key, record) VALUES (?, ?)', (key, json.dumps(record)))
+    state.db.commit()
+
+
+def queue_line_media(state, obj, raw, ctx, file_key, offset, ts, folder=None):
+    """Queue the attachments that one shipped line names, and spool the images of a line that is longer than MAX_LINE.
+    Returns the number of records queued."""
+    queued = 0
+    common = dict(session_id=ctx.get('session_id', ''), file_key=file_key, offset=offset, ts=ts)
+    if any(hint in raw for hint in MEDIA_HINTS):
+        for ref in media_refs(obj, folder):
+            queue_media(state, {**ref, **common})
+            queued += 1
+    if len(raw.rstrip(b'\n')) > MAX_LINE:
+        spool = STATE / 'media-spool'
+        for index, item, mime, data in line_media(obj):
+            try:
+                body = base64.b64decode(data, validate=False)
+            except ValueError:
+                continue
+            sha = hashlib.sha256(body).hexdigest()
+            spool.mkdir(parents=True, exist_ok=True)
+            target = spool / sha
+            if not target.exists():
+                with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as handle:
+                    handle.write(body)
+            key = f'{file_key}:{offset}:{index}:{item}'
+            queue_media(state, dict(source=MediaSource.CUT_LINE, key=key, name=f'image-{index}-{item}', mime=mime, size=len(body),
+                                    path=str(target), spool=True, **common))
+            queued += 1
+    return queued
+
+
+def post_media(table, columns, rows, password, url=None):
+    """Insert rows into idb.blobs or idb.attachments. The column list is required: idb.blobs computes `data` from data_b64.
+    url is the ClickHouse HTTP URL, default db_url()."""
+    body = gzip.compress(''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in rows).encode(), compresslevel=1)
+    query = urllib.parse.urlencode({'query': f'INSERT INTO idb.{table} ({", ".join(columns)}) FORMAT JSONEachRow'})
+    req = urllib.request.Request(f'{url or db_url()}/?{query}', data=body, method='POST',
+                                 headers={'Authorization': basic_auth(password), 'Content-Encoding': 'gzip', 'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=300) as response:
+        if response.status // 100 != 2:
+            raise urllib.error.HTTPError(req.full_url, response.status, 'insert failed', response.headers, None)
+
+
+BLOB_COLUMNS = ('sha256', 'mime', 'size', 'data_b64', 'host')
+ATTACHMENT_COLUMNS = ('host', 'session_id', 'source', 'source_key', 'name', 'mime', 'size', 'sha256', 'status', 'file_key', 'offset', 'ts')
+
+
+def hub_stops_media(failure):
+    """True when an HTTP error of the hub stops every media record, not only this one: the hub has no media tables yet
+    (stack/sql/099-media.sql, ClickHouse answers 404 with Code 60), refuses the password, is busy, or failed (5xx)."""
+    return failure.code in (401, 403, 404, 408, 429) or failure.code >= 500
+
+
+def ship_media(state, host, password, post=None, folder=None):
+    """Send each queued attachment: the blob once per sha256 (the blobs table of the state), then its idb.attachments row.
+    - Each record is handled alone, so one bad record never blocks the records after it.
+    - A file that exists but cannot be read is sent as status unreadable.
+    - A network error, or an HTTP error that hub_stops_media accepts, stops the sending. The queue keeps the rest for the next sweep.
+    - Any other HTTP error (the hub refuses this record's rows) counts one attempt. After MEDIA_ATTEMPTS the record is given up.
+      A record that is not valid JSON is given up at once. A given-up record removes its spool file, so the state folder stays bounded.
+    Returns (sent, error): error is the first error text of this run, or None."""
+    post = post or post_media
+    sent, first_error = 0, None
+    rows = state.db.execute('SELECT record_key, record FROM media WHERE sent = ? ORDER BY rowid', (MediaQueue.QUEUED,)).fetchall()
+
+    def finish(record_key, outcome, path=None, record=None):
+        state.db.execute('UPDATE media SET sent = ? WHERE record_key = ?', (outcome, record_key))
+        state.db.commit()
+        if record and record.get('spool') and path and path.parent == STATE / 'media-spool':
+            path.unlink(missing_ok=True)
+
+    def attempt_failed(record_key, record, path):
+        attempts = int(record.get('attempts') or 0) + 1
+        if attempts >= MEDIA_ATTEMPTS:
+            finish(record_key, MediaQueue.GIVEN_UP, path, record)
+        else:
+            state.db.execute('UPDATE media SET record = ? WHERE record_key = ?', (json.dumps({**record, 'attempts': attempts}), record_key))
+            state.db.commit()
+
+    for record_key, text in rows:
+        try:
+            record = json.loads(text)
+            path = Path(record['path']) if record.get('path') else (
+                t3_attachment_file(record['key'], folder) if record['source'] == MediaSource.T3 else None)
+            status, sha, size, mime = MediaStatus.MISSING, '', int(record.get('size') or 0), record.get('mime') or ''
+        except (ValueError, KeyError, TypeError, AttributeError) as failure:
+            first_error = first_error or f'media: corrupt record: {type(failure).__name__}'
+            finish(record_key, MediaQueue.GIVEN_UP)
+            continue
+        try:
+            try:
+                if path and path.is_file():
+                    size = path.stat().st_size
+                    mime = mime or media_type_of(path.name)
+                    if size > MEDIA_MAX:
+                        status = MediaStatus.TOO_LARGE
+                    else:
+                        data = path.read_bytes()
+                        sha = hashlib.sha256(data).hexdigest()
+                        status = MediaStatus.STORED
+            except OSError as failure:
+                status, sha = MediaStatus.UNREADABLE, ''
+                first_error = first_error or f'media: {record["key"]}: {type(failure).__name__}'
+            if status == MediaStatus.STORED and not state.db.execute('SELECT 1 FROM blobs WHERE sha256 = ?', (sha,)).fetchone():
+                post('blobs', BLOB_COLUMNS, [dict(sha256=sha, mime=mime, size=len(data), data_b64=base64.b64encode(data).decode(), host=host)], password)
+                state.db.execute('INSERT OR IGNORE INTO blobs VALUES (?)', (sha,))
+                state.db.commit()
+            ts = to_ch_time(record.get('ts')) or to_ch_time(now_utc().isoformat(timespec='milliseconds'))
+            post('attachments', ATTACHMENT_COLUMNS, [dict(
+                host=host, session_id=record.get('session_id', ''), source=record['source'], source_key=record['key'],
+                name=record.get('name') or '', mime=mime or 'application/octet-stream', size=size, sha256=sha, status=status,
+                file_key=record.get('file_key', ''), offset=int(record.get('offset') or 0), ts=ts)], password)
+        except urllib.error.HTTPError as failure:
+            if hub_stops_media(failure):
+                return sent, f'media: HTTP {failure.code}'
+            first_error = first_error or f'media: HTTP {failure.code} for {record["key"]}'
+            attempt_failed(record_key, record, path)
+            continue
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as failure:
+            return sent, f'media: {type(failure).__name__}'
+        except Exception as failure:  # noqa: BLE001 — one odd record never blocks the records after it
+            first_error = first_error or f'media: {type(failure).__name__} for {record.get("key")}'
+            attempt_failed(record_key, record, path)
+            continue
+        finish(record_key, MediaQueue.SENT, path, record)
+        sent += 1
+    return sent, first_error
+
+
+def queue_media_history(state, codex_since=0.0):
+    """`idb media-backfill`: queue the attachments of every line that earlier sweeps shipped. Reads each file only up to its stored offset."""
+    queued = 0
+    for _harness, _profile, path, file_key in iter_files(0, codex_since):
+        offset, ctx, _size, _mtime = state.get(file_key)
+        if not offset:
+            continue
+        for start, raw in open_lines(path, 0):
+            if start >= offset:
+                break
+            if not any(hint in raw for hint in MEDIA_HINTS) and len(raw) <= MAX_LINE + 1:
+                continue
+            try:
+                obj = json.loads(raw)
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                continue
+            ts = to_ch_time(obj.get('timestamp')) if isinstance(obj, dict) else ''
+            try:
+                queued += queue_line_media(state, obj, raw, ctx, file_key, start, ts or ctx.get('last_ts', ''))
+            except Exception as failure:  # noqa: BLE001 — one odd line never stops the backfill
+                state.media_errors.append(f'{file_key}:{start}: {type(failure).__name__}: {failure}'[:300])
+    return queued
+
+
+# ---------- per-line context ----------
+
+class ClaudeFile:
+    """Where a Claude transcript file sits below its project folder (claude_file)."""
+    MAIN = 'main'  # <project>/<session>.jsonl
+    SUBAGENT = 'subagent'  # <session>/subagents/agent-<id>.jsonl, and any other file below subagents/ outside workflows/
+    WORKFLOW_AGENT = 'workflow_agent'  # <session>/subagents/workflows/<wf>/agent-<id>.jsonl: one agent of a Workflow run
+    JOURNAL = 'journal'  # <session>/subagents/workflows/<wf>/journal.jsonl: launched, started (label, phase), result, failed
+
+
+def claude_file(path):
+    """(kind, main session id, workflow id) of a Claude file, from its folders.
+    The first `subagents` folder marks a subagent file at any depth. The folder before it is the main session id."""
+    folders = path.parts[:-1]
+    if 'subagents' not in folders:
+        return ClaudeFile.MAIN, '', ''
+    at = folders.index('subagents')
+    session, below = (folders[at - 1] if at else ''), folders[at + 1:]
+    if len(below) >= 2 and below[0] == 'workflows':
+        return (ClaudeFile.JOURNAL if path.name == 'journal.jsonl' else ClaudeFile.WORKFLOW_AGENT), session, below[1]
+    return ClaudeFile.SUBAGENT, session, ''
+
+
+def claude_subagent_meta(path):
+    """Context of a file below subagents/, from its folders and its <name>.meta.json. None for a main session file.
+    - Native subagent: parentAgentId (set for a nested agent), toolUseId (the Agent or Task call), agentType, description.
+    - Workflow agent: parent_agent_id = the workflow id (the folder wf_<id>), unless the meta names a parent agent. Its meta
+      has no toolUseId: the Workflow call is the spawn of the workflow node (idb.links kind workflow).
+    - Journal: session_id = the workflow id. Its lines carry no ids. stack/sql/mv/workflow_events.sql reads them.
+    - parent_session_id = the main session folder. A line's sessionId replaces it (claude_row)."""
+    kind, session, workflow = claude_file(path)
+    if kind == ClaudeFile.MAIN:
+        return None
+    if kind == ClaudeFile.JOURNAL:
+        return {'session_id': workflow, 'parent_session_id': session}
+    meta = load_json(path.with_name(path.name[:-len('.jsonl')] + '.meta.json'), {})
+    meta = meta if isinstance(meta, dict) else {}
+    return {
+        'parent_session_id': session,
+        'parent_agent_id': meta.get('parentAgentId') or workflow,
+        'spawn_tool_call_id': meta.get('toolUseId') or '',
+        'agent_type': meta.get('agentType') or '',
+        'agent_description': meta.get('description') or '',
+    }
+
+
+def claude_row(obj, ctx, path, profile, kind=None):
+    """Update ctx from one Claude line and return the context columns for it. kind is claude_file(path)[0]."""
+    kind = kind or claude_file(path)[0]
+    agent = kind in (ClaudeFile.SUBAGENT, ClaudeFile.WORKFLOW_AGENT)
+    if isinstance(obj, dict):
+        for src, dst in (('cwd', 'cwd'), ('gitBranch', 'git_branch'), ('entrypoint', 'client'), ('version', 'client_version')):
+            if obj.get(src):
+                ctx[dst] = obj[src]
+        if agent:
+            if obj.get('agentId'):
+                ctx['session_id'] = obj['agentId']
+            if obj.get('sessionId'):
+                ctx['parent_session_id'] = obj['sessionId']
+        elif kind == ClaudeFile.MAIN and obj.get('sessionId'):
+            ctx['session_id'] = obj['sessionId']
+    if agent and not ctx.get('session_id'):
+        ctx['session_id'] = path.stem.removeprefix('agent-')
+    message = obj.get('message') if isinstance(obj, dict) else None
+    model = message.get('model', '') if isinstance(message, dict) and obj.get('type') == 'assistant' else ''
+    return {'model': model or '', 'provider': 'openrouter' if 'openrouter' in profile else 'anthropic', 'copied': 0, 'usage_line': 0}
+
+
+def codex_row(obj, ctx):
+    """Update ctx from one Codex line and return the context columns for it."""
+    kind = obj.get('type') if isinstance(obj, dict) else None
+    payload = obj.get('payload') if isinstance(obj, dict) and isinstance(obj.get('payload'), dict) else {}
+    if kind == 'session_meta' and not ctx.get('session_id'):
+        # Only the first session_meta describes this thread. A subagent file also holds a copy of its parent's.
+        ctx['session_id'] = payload.get('id') or ''
+        # As for Claude: parent_session_id is the root thread (payload.session_id) and parent_agent_id the direct parent when
+        # it is not the root, so root_session_id is right at depth 2 and more.
+        parent, root = payload.get('parent_thread_id') or '', payload.get('session_id') or ''
+        top = root if parent and root and root != ctx['session_id'] else parent
+        ctx['parent_session_id'] = top
+        ctx['parent_agent_id'] = parent if parent != top else ''
+        source = payload.get('source')
+        ctx['agent_type'] = payload.get('thread_source') or (json.dumps(source) if isinstance(source, dict) else '')
+        subagent = source.get('subagent') if isinstance(source, dict) else None
+        spawn = subagent.get('thread_spawn') if isinstance(subagent, dict) else None
+        if isinstance(spawn, dict):
+            # The last part of agent_path names the task ("/root/review_auth/check_retry"); the nickname is a person's name.
+            ctx['agent_description'] = str(spawn.get('agent_path') or '').rstrip('/').rsplit('/', 1)[-1] or str(spawn.get('agent_nickname') or '')
+        ctx['client'] = payload.get('originator') or ''
+        ctx['client_version'] = payload.get('cli_version') or ''
+        ctx['provider'] = payload.get('model_provider') or ''
+        ctx['cwd'] = payload.get('cwd') or ctx.get('cwd', '')
+        git = payload.get('git') if isinstance(payload.get('git'), dict) else {}
+        if git.get('branch'):
+            ctx['git_branch'] = git['branch']
+        if git.get('repository_url'):
+            ctx['repo_url'] = git['repository_url']
+        if isinstance(payload.get('subagent_history_start_ordinal'), int):
+            ctx['boundary'] = payload['subagent_history_start_ordinal']
+    elif kind == 'turn_context':
+        if payload.get('model'):
+            ctx['model'] = payload['model']
+        if payload.get('cwd'):
+            ctx['cwd'] = payload['cwd']
+    usage_line = 0
+    if kind == 'token_usage_record':
+        ctx['has_tur'] = True
+        usage_line = 1
+    elif kind == 'event_msg' and payload.get('type') == 'token_count' and isinstance(payload.get('info'), dict) and not ctx.get('has_tur'):
+        # Older files have no token_usage_record: count each token_count whose running total changed.
+        total = json.dumps(payload['info'].get('total_token_usage'), sort_keys=True)
+        if total != ctx.get('last_total'):
+            ctx['last_total'] = total
+            usage_line = 1
+    ordinal = obj.get('ordinal') if isinstance(obj, dict) else None
+    copied = int(isinstance(ordinal, int) and ctx.get('boundary') is not None and bool(ctx.get('boundary_reached')) and ordinal < ctx['boundary'])
+    return {'model': ctx.get('model', ''), 'provider': ctx.get('provider', ''), 'copied': copied, 'usage_line': usage_line}
+
+
+def boundary_reached(path, offset, boundary):
+    """True when the file holds a line at or past the subagent boundary. A boundary at or past the last line comes from
+    Codex legacy migration and marks no copy (advisor round 3)."""
+    pattern = re.compile(rb'"ordinal":\s*(\d+)')
+    for _, raw in open_lines(path, 0):
+        match = pattern.search(raw[:200])
+        if match and int(match.group(1)) >= boundary:
+            return True
+    return False
+
+
+# ---------- shipping ----------
+
+def post_rows(payload, password, url=None):
+    """Insert JSONEachRow lines into idb.raw_lines. url is the ClickHouse HTTP URL, default db_url()."""
+    body = gzip.compress(payload, compresslevel=1)
+    query = urllib.parse.urlencode({'query': 'INSERT INTO idb.raw_lines FORMAT JSONEachRow'})
+    req = urllib.request.Request(f'{url or db_url()}/?{query}', data=body, method='POST',
+                                 headers={'Authorization': basic_auth(password), 'Content-Encoding': 'gzip', 'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=180) as response:
+        if response.status // 100 != 2:
+            raise urllib.error.HTTPError(req.full_url, response.status, 'insert failed', response.headers, None)
+
+
+def ship_file(harness, profile, path, file_key, state, host, password, post=None):
+    """Ship the new whole lines of one file. Returns (lines, bytes). Advances the stored offset only after a 2xx."""
+    post = post or post_rows
+    offset, ctx, old_size, old_mtime = state.get(file_key)
+    stat = path.stat()
+    size = logical_size(path)
+    if size is not None and size < offset:
+        offset, ctx = 0, {}  # the file was replaced or cut; resends dedupe through FINAL
+    if size is not None and size == offset:
+        return 0, 0
+    if size is None and old_size == stat.st_size and old_mtime == stat.st_mtime:
+        return 0, 0
+    ctx.setdefault('first_mtime', mtime_time(path))
+    claude_kind = claude_file(path)[0] if harness == 'claude-code' else None
+    if harness == 'claude-code':
+        meta = claude_subagent_meta(path)
+        if meta:
+            ctx.update(meta)
+    batch, batch_bytes, shipped_lines, shipped_bytes = [], 0, 0, 0
+    end = offset
+
+    def flush():
+        nonlocal batch, batch_bytes
+        if batch:
+            post(b''.join(batch), password)
+            state.put(file_key, end, {k: ctx.get(k) for k in CTX_KEYS if ctx.get(k) is not None}, stat.st_size, stat.st_mtime)
+            batch, batch_bytes = [], 0
+
+    for start, raw in open_lines(path, offset):
+        try:
+            obj = json.loads(raw)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            obj = None
+        if harness == 'codex' and isinstance(obj, dict) and obj.get('type') == 'session_meta' and not ctx.get('session_id'):
+            codex_row(obj, ctx)
+            if ctx.get('boundary') is not None and not ctx.get('boundary_reached'):
+                ctx['boundary_reached'] = boundary_reached(path, offset, ctx['boundary'])
+            extra = {'model': ctx.get('model', ''), 'provider': ctx.get('provider', ''), 'copied': 0, 'usage_line': 0}
+        elif harness == 'codex':
+            extra = codex_row(obj or {}, ctx)
+        else:
+            extra = claude_row(obj or {}, ctx, path, profile, claude_kind)
+        line_ts = to_ch_time(obj.get('timestamp')) if isinstance(obj, dict) else ''
+        if line_ts:
+            ctx['last_ts'] = line_ts
+        text = raw.rstrip(b'\n')
+        if isinstance(obj, dict) and (len(text) > MAX_LINE or any(hint in raw for hint in MEDIA_HINTS)):
+            try:
+                queue_line_media(state, obj, raw, ctx, file_key, start, line_ts or ctx.get('last_ts', ''))
+            except Exception as failure:  # noqa: BLE001 — a media failure never stops transcript capture
+                state.media_errors.append(f'{file_key}:{start}: {type(failure).__name__}: {failure}'[:300])
+        truncated = int(len(text) > MAX_LINE)
+        if truncated:
+            text = text[:MAX_LINE]
+        row = {
+            'host': host, 'harness': harness, 'profile': profile, 'file_key': file_key, 'offset': start,
+            'ts': line_ts or ctx.get('last_ts') or ctx['first_mtime'],
+            'session_id': ctx.get('session_id', ''), 'parent_session_id': ctx.get('parent_session_id', ''),
+            'parent_agent_id': ctx.get('parent_agent_id', ''), 'spawn_tool_call_id': ctx.get('spawn_tool_call_id', ''),
+            'agent_type': ctx.get('agent_type', ''), 'agent_description': ctx.get('agent_description', ''),
+            'client': ctx.get('client', ''), 'client_version': ctx.get('client_version', ''),
+            'cwd': ctx.get('cwd', ''), 'git_branch': ctx.get('git_branch', ''),
+            'repo': parse_remote(ctx['repo_url']) if ctx.get('repo_url') else repo_for(ctx.get('cwd', '')),
+            'line': text.decode('utf-8', errors='replace'), 'truncated': truncated, **extra,
+        }
+        encoded = (json.dumps(row, ensure_ascii=False) + '\n').encode()
+        if batch and batch_bytes + len(encoded) > MAX_REQUEST:
+            flush()
+        batch.append(encoded)
+        batch_bytes += len(encoded)
+        end = start + len(raw)
+        shipped_lines += 1
+        shipped_bytes += len(raw)
+    flush()
+    if shipped_lines == 0:
+        state.put(file_key, offset, {k: ctx.get(k) for k in CTX_KEYS if ctx.get(k) is not None}, stat.st_size, stat.st_mtime)
+    return shipped_lines, shipped_bytes
+
+
+def write_result(result):
+    result = {'time': now_utc().isoformat(timespec='seconds'), **result}
+    write_private(STATE / 'last_sweep.json', json.dumps(result) + '\n')
+    print('idb sweep:', json.dumps(result))
+
+
+def sweep(max_age_days=SWEEP_DAYS, wait=False, prepare=None):
+    """Ship new lines. The timer runs this with wait=False; `idb backfill` waits for a running sweep instead of exiting.
+    prepare(state) runs under the sweep lock, before any file ships: `idb reconcile --fix` resets offsets there, so that a
+    timer sweep cannot write an old offset back over a reset."""
+    STATE.mkdir(parents=True, exist_ok=True)
+    lock = open(STATE / 'sweep.lock', 'w')
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+    except BlockingIOError:
+        print('idb sweep: another sweep is running')
+        return 0
+    if (CONFIG / 'off').exists():
+        write_result({'skipped': 'capture is off'})
+        return 0
+    password = ingest_password()
+    client = load_json(CONFIG / 'client.json', {})
+    if not password or not client.get('host') or not db_url(client):
+        write_result({'error': 'not enrolled (run idb capture on --db-url URL)'})
+        return 1
+    ready, reason = send_check(db_url(client))
+    if not ready:
+        write_result({'skipped': f'tailnet not ready ({reason}); nothing sent'})
+        return 0
+    state = State(STATE / 'offsets.sqlite3')
+    if prepare:
+        prepare(state)
+    history_done, skipped_marker = STATE / 'history_done', STATE / 'compressed_skipped'
+    if ZSTD and skipped_marker.exists():
+        # An earlier sweep had no compression.zstd and skipped .jsonl.zst files. The 14-day window would never visit old ones.
+        history_done.unlink(missing_ok=True)
+        skipped_marker.unlink()
+    if max_age_days and not history_done.exists():
+        max_age_days = 0  # until one full sweep finishes cleanly, every sweep covers all history (background priority)
+    started, files, lines, size, network_error, file_errors = time.time(), 0, 0, 0, None, []
+    for harness, profile, path, file_key in iter_files(max_age_days, float(client.get('codex_since') or 0)):
+        try:
+            n, b = ship_file(harness, profile, path, file_key, state, client['host'], password)
+        except urllib.error.HTTPError as failure:
+            # The hub answered but refused this file's rows: skip the file and keep shipping the others.
+            file_errors.append(f'{file_key}: HTTP {failure.code}')
+            continue
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as failure:
+            network_error = f'{type(failure).__name__}: {failure}'[:300]
+            break  # the hub is unreachable: stop now, the next run resumes from the stored offsets
+        except Exception as failure:  # noqa: BLE001 — one unreadable or corrupt file must not stop the sweep
+            file_errors.append(f'{file_key}: {type(failure).__name__}: {failure}'[:300])
+            continue
+        files += bool(n)
+        lines += n
+        size += b
+    metadata = 0
+    if not network_error:
+        try:
+            metadata = ship_metadata(state, client['host'], password)
+        except Exception as failure:
+            file_errors.append(f'metadata: {type(failure).__name__}')
+    media, media_error = 0, None
+    if not network_error:
+        try:
+            media, media_error = ship_media(state, client['host'], password)
+        except Exception as failure:  # noqa: BLE001 — media never stops transcript capture
+            media_error = f'media: {type(failure).__name__}'
+    media_error = media_error or (f'media queue: {state.media_errors[0]}' if state.media_errors else None)
+    if max_age_days == 0 and not network_error and not file_errors:
+        history_done.touch()
+    compressed = skipped_compressed(float(client.get('codex_since') or 0))
+    if compressed:
+        skipped_marker.touch()
+    write_result({'metadata': metadata, 'media': media, 'media_error': media_error, 'files': files, 'lines': lines, 'bytes': size, 'seconds': round(time.time() - started, 1), 'error': network_error,
+                  'file_errors': len(file_errors), 'first_file_error': file_errors[0] if file_errors else None,
+                  'full_history': max_age_days == 0, 'compressed_skipped': compressed})
+    return 0  # an unreachable hub is not a failure; the next run resumes
+
+
+# ---------- reconcile ----------
+
+# Classes of `idb reconcile`. A gap class is a file whose stored lines the sweep will not complete by itself.
+OK, PENDING, MISSING, HOLES, BEHIND, UNREADABLE = 'ok', 'pending', 'missing', 'holes', 'behind', 'unreadable'
+CLASSES = (OK, PENDING, MISSING, HOLES, BEHIND, UNREADABLE)
+GAPS = (MISSING, HOLES, BEHIND)
+# idb.file_progress is SQL SECURITY DEFINER (stack/sql/092-file-progress.sql): ingest reads offsets and counts, never text.
+PROGRESS_SQL = 'SELECT file_key, last_offset, lines FROM idb.file_progress(host = {host:String}) FORMAT JSONEachRow'
+
+
+def idle_priority():
+    """Lowest CPU and disk priority, like the timer's sweep. Best effort: a refused call leaves the default priority."""
+    try:
+        os.nice(19 - os.nice(0))
+    except OSError:
+        pass
+    if platform.system() == 'Darwin':
+        try:
+            os.setpriority(4, 0, 0x1000)  # PRIO_DARWIN_PROCESS, this process, PRIO_DARWIN_BG (what ProcessType Background sets)
+        except OSError:
+            pass
+        return
+    try:
+        os.sched_setscheduler(0, os.SCHED_IDLE, os.sched_param(0))  # with no ioprio set, Linux also gives SCHED_IDLE the idle I/O class
+    except (AttributeError, OSError):
+        pass
+    if shutil.which('ionice'):
+        subprocess.run(['ionice', '-c', '3', '-p', str(os.getpid())], capture_output=True)
+
+
+def scan_file(path):
+    """Read the logical (decompressed) content once. Returns (size, lines, last_start, whole_end):
+    lines counts whole ('\n'-terminated) lines like open_lines, last_start is the offset of the last whole line,
+    whole_end is the offset just past it (0 and 0 when there is no whole line)."""
+    if path.name.endswith('.zst'):
+        handle = open_zst(path)
+    else:
+        handle = open(path, 'rb')
+    size, lines, last_nl, prev_nl = 0, 0, -1, -1
+    with handle:
+        while True:
+            chunk = handle.read(1 << 20)
+            if not chunk:
+                break
+            count = chunk.count(b'\n')
+            if count:
+                lines += count
+                last = chunk.rfind(b'\n')
+                prev_nl = size + chunk.rfind(b'\n', 0, last) if count > 1 else last_nl
+                last_nl = size + last
+            size += len(chunk)
+    return size, lines, (prev_nl + 1 if lines else 0), last_nl + 1
+
+
+def cached_scan(state, path, file_key):
+    """scan_file, cached in the scan table while the source size and mtime stay the same. Returns (scan, st_mtime)."""
+    stat = path.stat()
+    row = state.db.execute('SELECT src_size, src_mtime_ns, size, lines, last_start, whole_end FROM scan WHERE file_key = ?', (file_key,)).fetchone()
+    if row and row[0] == stat.st_size and row[1] == stat.st_mtime_ns:
+        return tuple(row[2:]), stat.st_mtime
+    result = scan_file(path)
+    state.db.execute('INSERT OR REPLACE INTO scan VALUES (?, ?, ?, ?, ?, ?, ?)', (file_key, stat.st_size, stat.st_mtime_ns, *result))
+    state.db.commit()  # one short write each: a timer sweep writes offsets to the same database during a long first scan
+    return result, stat.st_mtime
+
+
+def classify(scan, stored_offset, server, zst=False, sweep_visits=True):
+    """Class of one file and a short detail.
+    - scan: (size, lines, last_start, whole_end) from scan_file. server: (last_offset, lines) from idb.file_progress, or None.
+    - stored_offset: the offsets store, read before the server query, so every line it calls shipped is on the server.
+    - sweep_visits: False for a file that the 14-day sweep window skips after the first full sweep. Such a file is never
+      pending: nothing would ship it, so it is judged against the server."""
+    size, lines, last_start, whole_end = scan
+    replaced = not zst and stored_offset > size  # the sweep restarts a shorter file from 0
+    if sweep_visits and (stored_offset < whole_end or replaced):
+        return PENDING, f'store at {stored_offset} of {whole_end} bytes'
+    if lines == 0:
+        return OK, 'no whole line yet'
+    if server is None:
+        return MISSING, f'{lines} lines, none on the server'
+    server_last, server_lines = server
+    if server_last < last_start:
+        return BEHIND, f'server ends at offset {server_last}, local last line at {last_start}'
+    if server_lines < lines:
+        return HOLES, f'server has {server_lines} of {lines} lines'
+    return OK, ''
+
+
+def fetch_progress(host, password, url=None):
+    """{file_key: (last_offset, lines)} for this host, as the ingest user. The host goes as a query parameter, not into the SQL.
+    url is the ClickHouse HTTP URL, default db_url()."""
+    query = urllib.parse.urlencode({'query': PROGRESS_SQL, 'param_host': host})
+    req = urllib.request.Request(f'{url or db_url()}/?{query}', headers={'Authorization': basic_auth(password)})
+    with urllib.request.urlopen(req, timeout=300) as response:
+        rows = [json.loads(raw) for raw in response.read().decode().splitlines() if raw]
+    return {row['file_key']: (int(row['last_offset']), int(row['lines'])) for row in rows}
+
+
+def reconcile_check(host, password, codex_since, fetch=None):
+    """{class: [(file_key, detail)]} for every local transcript file (iter_files with no age limit, Codex from codex_since).
+    Reads files only: it never writes a transcript, and like the sweep it never touches a session's working folder."""
+    state = State(STATE / 'offsets.sqlite3')
+    offsets = state.offsets()  # first: a line that the store calls shipped was on the server before the query below
+    server = (fetch or fetch_progress)(host, password)
+    window = time.time() - SWEEP_DAYS * 86400
+    history_done = (STATE / 'history_done').exists()
+    result = {name: [] for name in CLASSES}
+    for _harness, _profile, path, file_key in iter_files(0, codex_since):
+        try:
+            scan, mtime = cached_scan(state, path, file_key)
+        except FileNotFoundError:
+            continue  # removed or compressed during the scan; the .zst copy has the same file_key
+        except OSError as error:
+            result[UNREADABLE].append((file_key, type(error).__name__))
+            continue
+        name, detail = classify(scan, offsets.get(file_key, 0), server.get(file_key), path.name.endswith('.zst'),
+                                sweep_visits=not history_done or mtime >= window)
+        result[name].append((file_key, detail))
+    return result
+
+
+def print_reconcile(host, result, label=''):
+    total = sum(len(items) for items in result.values())
+    print(f'idb reconcile{label}: host={host}, {total} local files')
+    for name in CLASSES:
+        if result[name] or name != UNREADABLE:
+            print(f'  {name:10s} {len(result[name]):6d}')
+    for name in CLASSES[1:]:
+        for file_key, detail in result[name][:10]:
+            print(f'  {name:10s} {file_key}  ({detail})')
+        if len(result[name]) > 10:
+            print(f'  {name:10s} ... and {len(result[name]) - 10} more')
+
+
+def stored_check(host, password, fetch=None):
+    """{kind: [stored, [missing keys]]} for every file that the hub stores for this host: does it still exist on this machine?
+    - claude: the transcript path. codex: the key (~/.codex/sessions/...), its .zst, or the same name in ~/.codex/archived_sessions.
+    - metadata: a metadata or link record (#meta, #link) by the file it was read from (T3 Code database, Claude Desktop JSON).
+    Run it before a clear of the store: the rows of a missing file cannot be sent again."""
+    result = {}
+    for key in (fetch or fetch_progress)(host, password):
+        if key.endswith(('#meta', '#link')):
+            kind, candidates = 'metadata', [Path(key.rsplit('#', 1)[0])]
+        elif key.startswith(str(HOME / '.codex') + '/'):
+            archived = HOME / '.codex/archived_sessions' / Path(key).name
+            kind, candidates = 'codex', [Path(key), Path(key + '.zst'), archived, Path(str(archived) + '.zst')]
+        else:
+            kind, candidates = 'claude', [Path(key)]
+        entry = result.setdefault(kind, [0, []])
+        entry[0] += 1
+        if not any(candidate.exists() for candidate in candidates):
+            entry[1].append(key)
+    return result
+
+
+def reconcile(args):
+    """Exit 0 when every file is ok or pending, 1 when a gap or an unreadable file remains, 2 when the check cannot run.
+    With --stored: exit 0 when every file that the hub stores for this host still exists here, else 1."""
+    idle_priority()
+    password = ingest_password()
+    client = load_json(CONFIG / 'client.json', {})
+    if not password or not client.get('host') or not db_url(client):
+        print('idb reconcile: not enrolled (run idb capture on --db-url URL)')
+        return 2
+    ready, reason = send_check(db_url(client))
+    if not ready:
+        print(f'idb reconcile: tailnet not ready ({reason}); nothing checked')
+        return 2
+    host, since = client['host'], float(client.get('codex_since') or 0)
+    if getattr(args, 'stored', False):
+        try:
+            result = stored_check(host, password)
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            print(f'idb reconcile --stored: the server cannot be reached or refused the query ({type(error).__name__})')
+            return 2
+        print(f'idb reconcile --stored: host={host}')
+        for kind in sorted(result):
+            stored, missing = result[kind]
+            print(f'  {kind:9s} {stored:6d} stored, {len(missing):6d} missing here')
+            for key in missing[:10]:
+                print(f'  missing   {key}')
+            if len(missing) > 10:
+                print(f'  missing   ... and {len(missing) - 10} more')
+        return 1 if any(missing for _stored, missing in result.values()) else 0
+    try:
+        result = reconcile_check(host, password, since)
+        gaps = [file_key for name in GAPS for file_key, _ in result[name]]
+        print_reconcile(host, result, ' (before --fix)' if args.fix and gaps else '')
+        if args.fix and gaps:
+            # Resending is safe: raw_lines is a ReplacingMergeTree on (host, file_key, offset), so a resent line merges.
+            print(f'idb reconcile --fix: resending {len(gaps)} files from offset 0')
+            sweep(max_age_days=0, wait=True, prepare=lambda state: [state.reset(file_key) for file_key in gaps])
+            result = reconcile_check(host, password, since)
+            print_reconcile(host, result, ' (after --fix)')
+    except urllib.error.HTTPError as error:
+        print(f'idb reconcile: the server refused the progress query (HTTP {error.code}). Apply the newest database schema (./intelligents migrate).')
+        return 2
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+        print(f'idb reconcile: the server cannot be reached ({type(error).__name__})')
+        return 2
+    return 1 if any(result[name] for name in (*GAPS, UNREADABLE)) else 0
+
+
+def resend(args):
+    """Reset stored offsets, so the next sweep sends those files again from offset 0. Sends nothing itself.
+    - --path-contains TEXT: each local file whose key or path contains TEXT. --all: every file, plus the metadata and link
+      digests, so those records ship again too (for a re-sync into cleared tables).
+    - Removes history_done, so the next sweep covers all history, not only the last SWEEP_DAYS days.
+    - Holds the sweep lock, so a running sweep cannot write an old offset back over a reset.
+    - Safe against a full store: raw_lines is a ReplacingMergeTree on (host, file_key, offset), so a resent line merges.
+    - parts and usage are keyed by session_id first: when a resent file gets other context columns (a client update that changes its
+      session ids), their old rows stay until ./intelligents rebuild refills them from raw_lines."""
+    if not args.all and not args.path_contains:
+        print('idb resend: give a non-empty --path-contains text, or --all')
+        return 2
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(STATE / 'sweep.lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = State(STATE / 'offsets.sqlite3')
+        if args.all:
+            files = state.db.execute('SELECT count(*) FROM files').fetchone()[0]
+            records = state.db.execute('SELECT count(*) FROM meta').fetchone()[0]
+            state.db.execute('DELETE FROM files')
+            state.db.execute('DELETE FROM meta')
+            state.db.commit()
+            detail = f'{files} files and {records} metadata and link records'
+        else:
+            client = load_json(CONFIG / 'client.json', {})
+            keys = sorted({file_key for _h, _p, path, file_key in iter_files(0, float(client.get('codex_since') or 0))
+                           if args.path_contains in file_key or args.path_contains in str(path)})
+            for file_key in keys:
+                state.reset(file_key)
+            detail = f'{len(keys)} files whose path contains {args.path_contains!r}'
+        (STATE / 'history_done').unlink(missing_ok=True)
+    print(f'idb resend: reset {detail}. The next sweep sends them from offset 0 (idb backfill starts one now).')
+    return 0
+
+
+# ---------- Claude settings and Codex config ----------
+
+def managed_env(host, password, otlp_url):
+    """The Claude Code telemetry settings (settings.json env) that capture on writes. otlp_url is client.json otlp_url."""
+    return {
+        'CLAUDE_CODE_ENABLE_TELEMETRY': '1',
+        'OTEL_METRICS_EXPORTER': 'otlp',
+        'OTEL_LOGS_EXPORTER': 'otlp',
+        'OTEL_EXPORTER_OTLP_PROTOCOL': 'http/protobuf',
+        'OTEL_EXPORTER_OTLP_ENDPOINT': otlp_url,
+        'OTEL_EXPORTER_OTLP_HEADERS': f'Authorization=Bearer {password}',
+        'OTEL_LOG_TOOL_DETAILS': '1',
+        'OTEL_LOG_USER_PROMPTS': '0',
+        'OTEL_LOG_ASSISTANT_RESPONSES': '0',
+        'OTEL_METRICS_INCLUDE_REPOSITORY': '1',
+        'OTEL_METRICS_INCLUDE_VERSION': '1',
+        'OTEL_METRICS_INCLUDE_ENTRYPOINT': '1',
+        'OTEL_RESOURCE_ATTRIBUTES': f'host.name={host}',
+        # Shorter exporter waits at exit when the hub is unreachable (defaults 2000 and 5000 ms).
+        'CLAUDE_CODE_OTEL_SHUTDOWN_TIMEOUT_MS': '1500',
+        'CLAUDE_CODE_OTEL_FLUSH_TIMEOUT_MS': '3000',
+    }
+
+
+def merge_env(text, managed):
+    """Return (new_text, previous). previous maps each managed key to its old value, or None when it was absent."""
+    data = json.loads(text) if text.strip() else {}
+    env = data.get('env')
+    previous = {'__env_existed__': env is not None}
+    env = dict(env or {})
+    for key, value in managed.items():
+        previous[key] = env.get(key)
+        env[key] = value
+    data['env'] = env
+    return json.dumps(data, indent=2, ensure_ascii=False) + '\n', previous
+
+
+def unmerge_env(text, previous):
+    data = json.loads(text)
+    env = dict(data.get('env') or {})
+    for key, value in previous.items():
+        if key == '__env_existed__':
+            continue
+        if value is None:
+            env.pop(key, None)
+        else:
+            env[key] = value
+    if env or previous.get('__env_existed__'):
+        data['env'] = env
+    else:
+        data.pop('env', None)
+    return json.dumps(data, indent=2, ensure_ascii=False) + '\n'
+
+
+# Our hook entries are the ones whose command runs `idb kick` (with or without a quoted script path).
+OUR_HOOK = re.compile(r"\bidb'?\s+kick\b")
+
+
+def is_our_hook(handler):
+    return isinstance(handler, dict) and handler.get('type') == 'command' and bool(OUR_HOOK.search(str(handler.get('command') or '')))
+
+
+def merge_hooks(text, command):
+    """Add one matcher group that runs command to each event in HOOK_EVENTS, or update our existing entry in place.
+    Returns (new_text, previous). previous records whether `hooks` and each event existed before, for unmerge_hooks.
+    Settings schema: hooks -> event -> [{matcher?, hooks: [{type: 'command', command, timeout}]}]."""
+    data = json.loads(text) if text.strip() else {}
+    hooks = data.get('hooks')
+    previous = {'__hooks_existed__': hooks is not None}
+    hooks = dict(hooks or {})
+    entry = {'type': 'command', 'command': command, 'timeout': HOOK_TIMEOUT}
+    for event in HOOK_EVENTS:
+        previous[event] = event in hooks
+        groups = list(hooks.get(event) or [])
+        found = False
+        for group in groups:
+            handlers = group.get('hooks') if isinstance(group, dict) else None
+            for index, handler in enumerate(handlers if isinstance(handlers, list) else []):
+                if is_our_hook(handler):
+                    handlers[index], found = dict(entry), True
+        if not found:
+            groups.append({'hooks': [dict(entry)]})  # no matcher: Stop has none, and SessionEnd then matches every reason
+        hooks[event] = groups
+    data['hooks'] = hooks
+    return json.dumps(data, indent=2, ensure_ascii=False) + '\n', previous
+
+
+def unmerge_hooks(text, previous):
+    """Remove exactly our hook entries. An event list or the hooks object that we created and that is now empty goes too.
+    Returns text unchanged when it holds none of our entries."""
+    data = json.loads(text) if text.strip() else {}
+    hooks = data.get('hooks')
+    if not isinstance(hooks, dict):
+        return text
+    changed = False
+    for event in HOOK_EVENTS:
+        groups = hooks.get(event)
+        if not isinstance(groups, list):
+            continue
+        kept = []
+        for group in groups:
+            handlers = group.get('hooks') if isinstance(group, dict) else None
+            if isinstance(handlers, list) and any(is_our_hook(h) for h in handlers):
+                changed = True
+                rest = [h for h in handlers if not is_our_hook(h)]
+                if rest:
+                    kept.append({**group, 'hooks': rest})
+            else:
+                kept.append(group)
+        if kept or previous.get(event):
+            hooks[event] = kept
+        else:
+            hooks.pop(event)
+    if not changed:
+        return text
+    if not hooks and not previous.get('__hooks_existed__'):
+        data.pop('hooks')
+    return json.dumps(data, indent=2, ensure_ascii=False) + '\n'
+
+
+def installed_hook_events(settings):
+    hooks = settings.get('hooks') if isinstance(settings, dict) else None
+    return [event for event in HOOK_EVENTS if isinstance(hooks, dict) and any(
+        isinstance(group, dict) and any(is_our_hook(h) for h in group.get('hooks') or []) for group in hooks.get(event) or [])]
+
+
+def hook_python():
+    """Interpreter for the hook command. Not a mise shim: the hook runs in the session's folder, where a shim can pick a
+    pinned Python or install one (not_found_auto_install) and miss the 1 s budget. kick needs Python 3.9 or later only."""
+    # macOS: /usr/bin/python3 is last, because without the Command Line Tools it opens an install dialog.
+    candidates = (('/opt/homebrew/bin/python3', '/usr/local/bin/python3', '/usr/bin/python3') if platform.system() == 'Darwin'
+                  else ('/usr/bin/python3', '/usr/local/bin/python3'))
+    for candidate in candidates:
+        if os.access(candidate, os.X_OK):
+            return candidate
+    return stable_python()
+
+
+def hook_command(script):
+    return f'{shlex.quote(hook_python())} {shlex.quote(str(script))} kick'
+
+
+def codex_block(password, otlp_url):
+    """The [otel] table of ~/.codex/config.toml that capture on writes. otlp_url is client.json otlp_url."""
+    return ('[otel]\n'
+            'environment = "dev"\n'
+            'log_user_prompt = false\n'
+            f'exporter = {{ otlp-http = {{ endpoint = "{otlp_url}/v1/logs", protocol = "binary", headers = {{ "authorization" = "Bearer {password}" }} }} }}\n'
+            'trace_exporter = "none"\n'
+            'metrics_exporter = "statsig"\n')
+
+
+def find_otel(lines):
+    """Index range [start, end) of the [otel] table, including its [otel.*] sub-tables, or None."""
+    header = re.compile(r'^\s*\[\s*otel\s*\]\s*(#.*)?$')
+    start = next((i for i, line in enumerate(lines) if header.match(line)), None)
+    if start is None:
+        return None
+    end = start + 1
+    while end < len(lines):
+        stripped = lines[end].strip().replace(' ', '')
+        if stripped.startswith('[') and not (stripped.startswith('[otel.') or stripped.startswith('[[otel.')):
+            break
+        end += 1
+    # Leave trailing blank lines and comments for the next table.
+    while end - 1 > start and (not lines[end - 1].strip() or lines[end - 1].lstrip().startswith('#')):
+        end -= 1
+    return start, end
+
+
+def replace_otel(text, block):
+    """Return (new_text, old). old is {'block': text} when the file had an [otel] table, else {'added_sep': sep}."""
+    lines = text.splitlines(keepends=True)
+    found = find_otel(lines)
+    if found is None:
+        sep = '' if not text or text.endswith('\n\n') else ('\n' if text.endswith('\n') else '\n\n')
+        return text + sep + block, {'added_sep': sep}
+    start, end = found
+    return ''.join(lines[:start]) + block + ''.join(lines[end:]), {'block': ''.join(lines[start:end])}
+
+
+def restore_otel(text, old):
+    """Undo replace_otel. With an unchanged rest of the file, the result is byte-equal to the original."""
+    lines = text.splitlines(keepends=True)
+    found = find_otel(lines)
+    if found is None:
+        return text
+    start, end = found
+    head, tail = ''.join(lines[:start]), ''.join(lines[end:])
+    if 'block' in old:
+        return head + old['block'] + tail
+    sep = old.get('added_sep', '')
+    if sep and head.endswith(sep):
+        head = head[:-len(sep)]
+    return head + tail
+
+
+# ---------- timer ----------
+
+def timer_install(python, script):
+    if platform.system() == 'Darwin':
+        plist = HOME / f'Library/LaunchAgents/{LAUNCHD_LABEL}.plist'
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        log = HOME / 'Library/Logs/idb-sweep.log'
+        plist.write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>{LAUNCHD_LABEL}</string>
+  <key>ProgramArguments</key><array><string>{python}</string><string>{script}</string><string>sweep</string></array>
+  <key>StartInterval</key><integer>60</integer>
+  <key>RunAtLoad</key><true/>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>{SERVICE_PATH}</string></dict>
+  <key>ProcessType</key><string>Background</string>
+  <key>LowPriorityIO</key><true/>
+  <key>LowPriorityBackgroundIO</key><true/>
+  <key>Nice</key><integer>19</integer>
+  <key>StandardOutPath</key><string>{log}</string>
+  <key>StandardErrorPath</key><string>{log}</string>
+</dict></plist>
+''')
+        domain = f'gui/{os.getuid()}'
+        subprocess.run(['launchctl', 'bootout', domain, str(plist)], capture_output=True)
+        subprocess.run(['launchctl', 'bootstrap', domain, str(plist)], check=True)
+        return
+    units = HOME / '.config/systemd/user'
+    units.mkdir(parents=True, exist_ok=True)
+    (units / f'{TIMER_UNIT}.service').write_text(f'''[Unit]
+Description=Send Claude Code and Codex transcripts to the intelligents-db database
+
+[Service]
+Type=oneshot
+ExecStart={python} {script} sweep
+Environment=PATH={SERVICE_PATH}
+# Background only: the kernel runs this job when nothing else wants the CPU or the disk.
+Nice=19
+CPUSchedulingPolicy=idle
+IOSchedulingClass=idle
+''')
+    (units / f'{TIMER_UNIT}.timer').write_text(f'''[Unit]
+Description=Run idb sweep every 60 seconds
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=60s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
+''')
+    subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
+    subprocess.run(['systemctl', '--user', 'enable', '--now', f'{TIMER_UNIT}.timer'], check=True)
+
+
+def timer_remove():
+    if platform.system() == 'Darwin':
+        plist = HOME / f'Library/LaunchAgents/{LAUNCHD_LABEL}.plist'
+        subprocess.run(['launchctl', 'bootout', f'gui/{os.getuid()}', str(plist)], capture_output=True)
+        plist.unlink(missing_ok=True)
+        return
+    subprocess.run(['systemctl', '--user', 'disable', '--now', f'{TIMER_UNIT}.timer'], capture_output=True)
+    for suffix in ('timer', 'service'):
+        (HOME / f'.config/systemd/user/{TIMER_UNIT}.{suffix}').unlink(missing_ok=True)
+    subprocess.run(['systemctl', '--user', 'daemon-reload'], capture_output=True)
+
+
+def read_hook_input():
+    """Read short, bounded input from a hook without making a manual kick wait for input."""
+    if sys.stdin.isatty():
+        return None
+    deadline = time.monotonic() + HOOK_INPUT_WAIT
+    payload = bytearray()
+    stream = sys.stdin.fileno()
+    while len(payload) <= HOOK_INPUT_LIMIT:
+        remaining = max(0, deadline - time.monotonic())
+        if not select.select([stream], [], [], remaining)[0]:
+            return None
+        chunk = os.read(stream, min(65536, HOOK_INPUT_LIMIT + 1 - len(payload)))
+        if not chunk:
+            return json.loads(payload) if payload else None
+        payload.extend(chunk)
+    return None
+
+
+def record_hook_firing(payload):
+    """Record an invocation and its emitter. Hook input can contain private conversation text."""
+    if not isinstance(payload, dict) or payload.get('hook_event_name') not in HOOK_EVENTS:
+        return
+    session = payload.get('session_id')
+    cwd = payload.get('cwd')
+    if not isinstance(session, str) or not HOOK_SESSION_ID.fullmatch(session) or not isinstance(cwd, str) or mac_protected(cwd):
+        return
+    time_now = now_utc()
+    row = {'type': 'idb_hook', 'event': payload['hook_event_name'], 'sessionId': session,
+           'timestamp': time_now.isoformat(timespec='milliseconds'), 'launcher': sys.executable,
+           'emitter': str(Path(__file__).absolute()), 'emitterVersion': VERSION}
+    directory = STATE / 'hook-firings'
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = directory / f'{time_now.date()}.jsonl'
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        size = os.fstat(fd).st_size
+        # Keep the next record separate if an earlier write ended before its newline.
+        separator = b'\n' if size and os.pread(fd, 1, size - 1) != b'\n' else b''
+        os.write(fd, separator + (json.dumps(row) + '\n').encode())
+    finally:
+        os.close(fd)
+
+
+def kick(_args=None):
+    """Start one sweep and return at once, without waiting for the start command. The Claude Code Stop and SessionEnd
+    hooks run this, so it prints nothing, never raises and always exits 0 (exit code 2 would block a Stop hook).
+    - The start command runs detached: `launchctl kickstart` waits up to about 10 s while launchd throttles a respawn
+      (ThrottleInterval), and that wait must not delay the session.
+    - DEVNULL for every stream: a child that holds the hook's stdout open delays the hook (Claude Code hooks docs).
+    - Its own session: a process-group kill when the hook ends does not stop the start command."""
+    try:
+        if (CONFIG / 'off').exists():
+            return 0
+        try:
+            record_hook_firing(read_hook_input())
+        except (OSError, ValueError):
+            pass  # A failed journal write must not prevent the existing sweep.
+        if platform.system() == 'Darwin':
+            command = ['launchctl', 'kickstart', f'gui/{os.getuid()}/{LAUNCHD_LABEL}']
+        else:
+            command = ['systemctl', '--user', 'start', '--no-block', f'{TIMER_UNIT}.service']
+        subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except Exception:  # noqa: BLE001 — a hook must never fail a session
+        pass
+    return 0
+
+
+def timer_active():
+    if platform.system() == 'Darwin':
+        return subprocess.run(['launchctl', 'print', f'gui/{os.getuid()}/{LAUNCHD_LABEL}'], capture_output=True).returncode == 0
+    return subprocess.run(['systemctl', '--user', 'is-active', '--quiet', f'{TIMER_UNIT}.timer']).returncode == 0
+
+
+# ---------- commands ----------
+
+def backup(path):
+    if path.exists():
+        folder = STATE / 'backups' / now_utc().strftime('%Y%m%dT%H%M%SZ')
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        shutil.copy2(path, folder / path.name)
+
+
+def capture_on(args):
+    """Turn capture on for this computer. Safe to run again.
+    - db_url: --db-url, else client.json db_url. Required. otlp_url: --otlp-url, else client.json otlp_url, else none.
+    - Telemetry settings (Claude Code env, Codex [otel]) change only with an otlp_url and without --no-telemetry.
+    - The password: standard input (--ingest-password-stdin), else ingest.env, else the local db container (local_stack_env)."""
+    client_before = load_json(CONFIG / 'client.json', {})
+    client_before = client_before if isinstance(client_before, dict) else {}
+    if not (args.db_url or client_before.get('db_url')):
+        raise SystemExit('idb capture on: give --db-url URL, for example --db-url http://127.0.0.1:8123')
+    database = clean_url(args.db_url or client_before.get('db_url'), '--db-url')
+    otlp = clean_url(args.otlp_url or client_before.get('otlp_url'), '--otlp-url') if (args.otlp_url or client_before.get('otlp_url')) else ''
+    telemetry = bool(otlp) and not args.no_telemetry
+    python = stable_python()
+    SHARE.mkdir(parents=True, exist_ok=True)
+    script = SHARE / 'idb'
+    if Path(__file__).resolve() != script.resolve():
+        shutil.copy2(__file__, script)
+        script.chmod(0o755)
+    given = sys.stdin.readline().strip() if args.ingest_password_stdin else ''
+    stored = ingest_password()
+    password = given or stored or local_stack_env().get('IDB_INGEST_PASSWORD')
+    if not password:
+        raise SystemExit('No ingest password. Give it on standard input with --ingest-password-stdin.')
+    if password != stored:
+        write_private(CONFIG / 'ingest.env', f'IDB_INGEST_PASSWORD={password}\n')
+    host = host_from(tailscale_status(), socket.gethostname())
+    # All Codex history ships (user decision 2026-11-16, which ended "forward only"): codex_since defaults to 0. An existing value stays,
+    # also 0, so capture on and enroll never move the limit.
+    codex_since = client_before['codex_since'] if isinstance(client_before.get('codex_since'), (int, float)) else 0
+    write_private(CONFIG / 'client.json', json.dumps({'host': host, 'os_hostname': socket.gethostname(), 'python': python,
+                                                       'script': str(script), 'version': VERSION, 'codex_since': codex_since,
+                                                       'db_url': database, 'otlp_url': otlp}, indent=2) + '\n')
+    # Build and validate every new text first, record the originals, and only then write any config file.
+    # setdefault keeps the first original of each key, so a re-run or a newer idb never records a managed value as original.
+    restore = load_json(STATE / 'restore.json', None) or {}
+    writes, telemetry_on, notes = [], [], []
+    if CLAUDE_SETTINGS.exists() or CLAUDE_SETTINGS.parent.exists():
+        text = CLAUDE_SETTINGS.read_text() if CLAUDE_SETTINGS.exists() else ''
+        new_text, previous_env = merge_env(text, managed_env(host, password, otlp)) if telemetry else (text, {})
+        new_text, previous_hooks = merge_hooks(new_text, hook_command(script))
+        json.loads(new_text)
+        restore.setdefault('claude_existed', CLAUDE_SETTINGS.exists())
+        for key, value in previous_env.items():
+            restore.setdefault('claude_env', {}).setdefault(key, value)
+        for key, value in previous_hooks.items():
+            restore.setdefault('claude_hooks', {}).setdefault(key, value)
+        writes.append((CLAUDE_SETTINGS, new_text))
+        if telemetry:
+            telemetry_on.append('Claude Code')
+    if telemetry and CODEX_CONFIG.parent.exists():
+        if tomllib is None:
+            notes.append('Codex telemetry not changed: Python 3.11 or later must check ~/.codex/config.toml first.')
+        else:
+            text = CODEX_CONFIG.read_text() if CODEX_CONFIG.exists() else ''
+            new_text, old = replace_otel(text, codex_block(password, otlp))
+            tomllib.loads(new_text)  # never write a config that Codex cannot read
+            restore.setdefault('codex_existed', CODEX_CONFIG.exists())
+            restore.setdefault('codex_otel', old)
+            writes.append((CODEX_CONFIG, new_text))
+            telemetry_on.append('Codex')
+    write_private(STATE / 'restore.json', json.dumps(restore, indent=2) + '\n')
+    for path, new_text in writes:
+        backup(path)
+        write_private(path, new_text)
+    (CONFIG / 'off').unlink(missing_ok=True)
+    timer_install(python, script)
+    why = '--no-telemetry' if args.no_telemetry else 'no --otlp-url' if not otlp else 'no Claude Code or Codex settings folder'
+    print(f'idb capture on: host={host}, database {database}. '
+          + (f'{" and ".join(telemetry_on)} telemetry on (new sessions). ' if telemetry_on else f'Telemetry settings not changed ({why}). ')
+          + f'Sweep timer every 60 s. Claude Code {" and ".join(HOOK_EVENTS)} hooks start a sweep after each reply.')
+    for note in notes:
+        print(f'idb capture on: {note}')
+
+
+def capture_off(_args):
+    CONFIG.mkdir(parents=True, exist_ok=True)
+    (CONFIG / 'off').touch()  # a sweep that is already running stops at its next start
+    timer_remove()
+    restore = load_json(STATE / 'restore.json', None)
+    if CLAUDE_SETTINGS.exists():
+        text = CLAUDE_SETTINGS.read_text()
+        new_text = unmerge_env(text, restore['claude_env']) if restore and 'claude_env' in restore else text
+        # The hooks are found by their command, so they go even when restore.json is missing.
+        new_text = unmerge_hooks(new_text, (restore or {}).get('claude_hooks') or {})
+        if new_text != text:
+            backup(CLAUDE_SETTINGS)
+            # Remove the file only when it did not exist before and nothing else was added since.
+            if restore and not restore.get('claude_existed', True) and json.loads(new_text) == {}:
+                CLAUDE_SETTINGS.unlink()
+            else:
+                write_private(CLAUDE_SETTINGS, new_text)
+    if restore:
+        if 'codex_otel' in restore and CODEX_CONFIG.exists():
+            backup(CODEX_CONFIG)
+            new_text = restore_otel(CODEX_CONFIG.read_text(), restore['codex_otel'])
+            if tomllib:  # without it (Python before 3.11), the restore puts back the original text unchecked
+                tomllib.loads(new_text)
+            if not restore.get('codex_existed', True) and not new_text.strip():
+                CODEX_CONFIG.unlink()
+            else:
+                write_private(CODEX_CONFIG, new_text)
+        (STATE / 'restore.json').unlink()
+    print('idb capture off: timer and Claude Code hooks removed, Claude Code and Codex telemetry settings restored. '
+          'Running sessions keep their telemetry until they restart.')
+
+
+def compressed_report(client):
+    """(count, detail) for the Codex .jsonl.zst files that the sweep skips. The count of the last sweep comes first, because
+    the timer's Python (client.json python) can differ from the Python that runs this command."""
+    last = load_json(STATE / 'last_sweep.json', {})
+    count = last.get('compressed_skipped') if isinstance(last, dict) else None
+    if not isinstance(count, int):
+        count = skipped_compressed(float(client.get('codex_since') or 0))
+    files = 'file' if count == 1 else 'files'
+    return count, (f'{count} {files} skipped. {ZSTD_FIX} Then run idb capture on again.' if count else 'none skipped')
+
+
+def capture_status(_args):
+    settings = load_json(CLAUDE_SETTINGS, {})
+    codex = CODEX_CONFIG.read_text() if CODEX_CONFIG.exists() else ''
+    client = load_json(CONFIG / 'client.json', {})
+    otlp = client.get('otlp_url') or ''
+    print('host:            ', client.get('host', '(not enrolled)'))
+    print('database:        ', db_url(client) or '(not set: run idb capture on --db-url URL)')
+    print('telemetry URL:   ', otlp or '(none)')
+    print('capture:         ', 'off' if (CONFIG / 'off').exists() else 'on')
+    since = client.get('codex_since')
+    print('Codex history:   ', 'all (codex_since 0)' if since == 0 else f'from {datetime.datetime.fromtimestamp(since).isoformat(timespec="minutes")} (codex_since)' if isinstance(since, (int, float)) else '(not set: all)')
+    print('compressed Codex:', compressed_report(client)[1])
+    print('sweep timer:     ', 'active' if timer_active() else 'inactive')
+    print('Claude telemetry:', 'on' if otlp and (settings.get('env') or {}).get('OTEL_EXPORTER_OTLP_ENDPOINT') == otlp else 'off')
+    print('Codex telemetry: ', 'on' if otlp and f'{otlp}/v1/logs' in codex else 'off')
+    events = installed_hook_events(settings)
+    print('Claude hooks:    ', ('on (' + ', '.join(events) + ')' if events else 'off') + ('' if len(events) in (0, len(HOOK_EVENTS)) else ' (partial)'))
+    print('last sweep:      ', (STATE / 'last_sweep.json').read_text().strip() if (STATE / 'last_sweep.json').exists() else '(none)')
+
+
+def enroll(args):
+    """Install idb on another computer over SSH, and turn capture on there with the db_url and otlp_url of this computer.
+    Tailscale installs only: the other computer sends over the tailnet (send_check). A loopback db_url stops the command."""
+    client = load_json(CONFIG / 'client.json', {})
+    url = db_url(client)
+    if not url:
+        raise SystemExit('idb enroll: run idb capture on --db-url URL on this computer first.')
+    if is_loopback(url):
+        raise SystemExit('This install accepts history only from this computer. Multi-machine import needs a Tailscale install.')
+    password = ingest_password() or local_stack_env().get('IDB_INGEST_PASSWORD')
+    if not password:
+        raise SystemExit('idb enroll: no ingest password on this computer. Run idb capture on --ingest-password-stdin first.')
+    target = '~/.local/share/intelligents-db/idb'
+    with open(__file__, 'rb') as handle:
+        subprocess.run(['ssh', args.host, f'mkdir -p ~/.local/share/intelligents-db && cat > {target} && chmod 755 {target}'],
+                       stdin=handle, check=True)
+    options = ['--db-url', url] + (['--otlp-url', client['otlp_url']] if client.get('otlp_url') else [])
+    # The password goes on stdin, never into an argument or the remote shell history.
+    subprocess.run(['ssh', args.host, f'python3 {target} capture on --ingest-password-stdin {shlex.join(options)}'],
+                   input=password + '\n', text=True, check=True)
+
+
+def doctor(_args):
+    failures = 0
+
+    def check(name, ok, detail=''):
+        nonlocal failures
+        failures += not ok
+        print(f'{"ok  " if ok else "FAIL"} {name}{" — " + detail if detail else ""}')
+
+    password = ingest_password()
+    client = load_json(CONFIG / 'client.json', {})
+    url, otlp = db_url(client), client.get('otlp_url') or ''
+    check('enrolled', bool(password and client.get('host') and url), client.get('host', 'run idb capture on --db-url URL'))
+    ready, reason = send_check(url)
+    check('sweep can send to the database', ready, reason if ready else f'tailnet not ready ({reason})')
+    if url:
+        try:
+            with urllib.request.urlopen(f'{url}/ping', timeout=10) as response:
+                check('db ping', response.read().strip() == b'Ok.', url)
+        except OSError as error:
+            check('db ping', False, str(error)[:120])
+    if password and otlp:
+        try:
+            req = urllib.request.Request(f'{otlp}/v1/logs', data=b'{}', method='POST',
+                                         headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {password}'})
+            with urllib.request.urlopen(req, timeout=15) as response:
+                check('OTLP post with token', response.status == 200, otlp)
+        except OSError as error:
+            check('OTLP post with token', False, str(error)[:120])
+    if password and url:
+        req = urllib.request.Request(f'{url}/?query=SELECT%201%20FROM%20idb.raw_lines%20LIMIT%201', headers={'Authorization': basic_auth(password)})
+        try:
+            urllib.request.urlopen(req, timeout=10)
+            check('ingest cannot SELECT', False, 'SELECT was allowed')
+        except urllib.error.HTTPError as error:
+            check('ingest cannot SELECT', 'ACCESS_DENIED' in error.read().decode(errors='replace') or error.code in (403, 500))
+        except OSError as error:
+            check('ingest cannot SELECT', False, str(error)[:120])
+        if client.get('host'):
+            try:
+                check('ingest can read idb.file_progress (idb reconcile)', isinstance(fetch_progress(client['host'], password, url), dict))
+            except (OSError, ValueError) as error:
+                check('ingest can read idb.file_progress (idb reconcile)', False, f'{str(error)[:120]} (apply the newest database schema: ./intelligents migrate)')
+    compressed, detail = compressed_report(client)
+    check('compressed Codex files are read', not compressed, detail)
+    check('sweep timer active', timer_active())
+    events = installed_hook_events(load_json(CLAUDE_SETTINGS, {}))
+    check('Claude Code hooks run idb kick', len(events) == len(HOOK_EVENTS),
+          ', '.join(events) if events else 'none (run idb capture on)')
+    last = load_json(STATE / 'last_sweep.json', {})
+    age = (now_utc() - datetime.datetime.fromisoformat(last['time'])).total_seconds() if last.get('time') else None
+    check('last sweep is recent', age is not None and age < 300,
+          f'{int(age)} s ago' if age is not None else 'no sweep yet (a first full-history sweep can take a long time)')
+    check('last sweep had no errors', bool(last) and not last.get('error') and not last.get('file_errors') and not last.get('skipped'),
+          json.dumps(last) if last else 'no sweep yet')
+    stack = local_stack_env()
+    if url and stack.get('IDB_READER_PASSWORD'):
+        auth = 'Basic ' + base64.b64encode(f'reader:{stack["IDB_READER_PASSWORD"]}'.encode()).decode()
+
+        def read(sql):
+            req = urllib.request.Request(f'{url}/?' + urllib.parse.urlencode({'query': sql + ' FORMAT JSONEachRow'}), headers={'Authorization': auth})
+            with urllib.request.urlopen(req, timeout=60) as response:
+                return [json.loads(line) for line in response.read().decode().splitlines() if line]
+
+        try:
+            rows = read('SELECT host, max(ts) AS latest, count() AS lines FROM idb.raw_lines GROUP BY host ORDER BY host')
+            check('rows per host', bool(rows), '; '.join(f"{r['host']} {r['lines']} lines, latest {r['latest']}" for r in rows))
+            errors = read("SELECT count() AS n FROM system.query_views_log WHERE status != 'QueryFinish' AND event_time > now() - INTERVAL 1 DAY") \
+                if read("SELECT count() AS n FROM system.tables WHERE database = 'system' AND name = 'query_views_log'")[0]['n'] else [{'n': 0}]
+            check('no MV errors in 24 h', int(errors[0]['n']) == 0, f"{errors[0]['n']} errors; repair with ./intelligents rebuild")
+        except (OSError, KeyError, IndexError) as error:
+            check('server checks as reader', False, str(error)[:160])
+        # The saved queries that the explorer runs: the folder of IDB_QUERIES_DIR, when it is set.
+        queries = os.environ.get('IDB_QUERIES_DIR')
+        for path in sorted(Path(queries).glob('*.sql')) if queries else ():
+            try:
+                sql = re.sub(r'\{(\w+):(\w+)\}', lambda m: {'String': "''", 'Date': 'today() - 30', 'DateTime': 'now() - INTERVAL 30 DAY'}.get(m.group(2), '0'),
+                             path.read_text().strip().rstrip(';'))
+                # LIMIT must come before a final SETTINGS clause (session_turns.sql, session_events.sql).
+                read(re.sub(r'(\s+SETTINGS\s+[\w\s=,]+)$', r' LIMIT 1\1', sql) if re.search(r'\s+SETTINGS\s+[\w\s=,]+$', sql) else sql + ' LIMIT 1')
+                check(f'saved query {path.name}', True)
+            except OSError as error:
+                check(f'saved query {path.name}', False, str(error)[:160])
+    return 1 if failures else 0
+
+
+def main():
+    if sys.version_info < (3, 9):
+        raise SystemExit('idb needs Python 3.9 or later.')
+    parser = argparse.ArgumentParser(prog='idb', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest='command', required=True)
+    cap = sub.add_parser('capture')
+    cap_sub = cap.add_subparsers(dest='action', required=True)
+    on = cap_sub.add_parser('on', help='turn capture on for this computer (safe to run again)')
+    on.add_argument('--db-url', metavar='URL', help='ClickHouse HTTP URL, for example http://127.0.0.1:8123. Required when client.json has no '
+                    'db_url. A loopback address gets data with no other check. Any other host gets data only over Tailscale')
+    on.add_argument('--otlp-url', metavar='URL', help='OpenTelemetry HTTP URL for Claude Code and Codex telemetry, for example '
+                    'http://127.0.0.1:4318. Default: client.json otlp_url. Without it, telemetry settings do not change')
+    on.add_argument('--no-telemetry', action='store_true', help='do not change the Claude Code or Codex telemetry settings')
+    on.add_argument('--ingest-password-stdin', action='store_true', help='read the ingest password from the first line of standard input')
+    on.set_defaults(func=capture_on)
+    cap_sub.add_parser('off').set_defaults(func=capture_off)
+    cap_sub.add_parser('status').set_defaults(func=capture_status)
+    sub.add_parser('sweep').set_defaults(func=lambda a: sweep())
+    sub.add_parser('backfill').set_defaults(func=lambda a: sweep(max_age_days=0, wait=True))
+    sub.add_parser('kick').set_defaults(func=kick)
+    sub.add_parser('media-backfill', help='queue the attachments and cut-line images of every stored line, then send them').set_defaults(
+        func=lambda a: sweep(wait=True, prepare=lambda state: print('idb media-backfill: queued', queue_media_history(state, float(load_json(CONFIG / 'client.json', {}).get('codex_since') or 0)))))
+    rec = sub.add_parser('reconcile')
+    rec.add_argument('--fix', action='store_true', help='resend each file with a gap from offset 0, then check again')
+    rec.add_argument('--stored', action='store_true', help='check that every file the hub stores for this host still exists here (run before a clear)')
+    rec.set_defaults(func=reconcile)
+    rs = sub.add_parser('resend', help='reset stored offsets, so the next sweep sends those files again from offset 0')
+    which = rs.add_mutually_exclusive_group(required=True)
+    which.add_argument('--path-contains', metavar='TEXT', help='only files whose path contains TEXT, for example one session id. When the new client '
+                       'reads those files with other context columns, run ./intelligents rebuild after the sweep: parts and usage keep the old rows')
+    which.add_argument('--all', action='store_true', help='every file, and the metadata and link records (re-sync into cleared tables)')
+    rs.set_defaults(func=resend)
+    en = sub.add_parser('enroll', help='Tailscale installs only: install on another computer over SSH and turn capture on there')
+    en.add_argument('host', metavar='ssh-host')
+    en.set_defaults(func=enroll)
+    sub.add_parser('doctor').set_defaults(func=doctor)
+    args = parser.parse_args()
+    sys.exit(args.func(args) or 0)
+
+
+if __name__ == '__main__':
+    main()

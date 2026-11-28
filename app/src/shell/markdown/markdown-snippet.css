@@ -1,0 +1,85 @@
+/*
+ * The compact Markdown look (MarkdownSnippet.tsx): one text size, no space between blocks, for a few lines in a list.
+ * - The text size, color and line height come from the caller (`.sr-desc`). Every line is the caller's line height, also a heading or a code line, so a 3-line limit holds.
+ */
+.md-snippet {
+  font: inherit;
+  line-height: inherit;
+}
+
+.md-snippet :is(p, ul, ol, blockquote, pre, h1, h2, h3, h4, h5, h6, dl, figure) {
+  margin: 0;
+}
+
+/* A heading is bold text of the same size. */
+.md-snippet :is(h1, h2, h3, h4, h5, h6) {
+  color: var(--fg);
+  font-size: inherit;
+  font-weight: var(--weight-semibold);
+  line-height: inherit;
+}
+
+.md-snippet :is(strong, b, [data-streamdown='strong']) {
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
+}
+
+.md-snippet :not(pre) > code {
+  padding: 0 var(--space-0_5);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.md-snippet a {
+  color: var(--accent);
+}
+
+/* A list keeps its markers, with a small indent, and 2 px after a paragraph. */
+.md-snippet :is(ul, ol) {
+  padding-inline-start: var(--space-4);
+}
+
+.md-snippet ul {
+  list-style: disc;
+}
+
+.md-snippet ol {
+  list-style: decimal;
+}
+
+.md-snippet li {
+  margin: 0;
+  padding: 0;
+}
+
+.md-snippet p + :is(ul, ol) {
+  margin-block-start: var(--space-0_5);
+}
+
+.md-snippet blockquote {
+  padding-inline-start: var(--space-2);
+  border-inline-start: 2px solid var(--border-strong);
+}
+
+/* A code block: mono text on one background, no border and no header bar. */
+.md-snippet-pre {
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.md-snippet-alt {
+  color: var(--fg-subtle);
+}
+
+.md-snippet hr {
+  display: none;
+}

@@ -1,0 +1,173 @@
+.linear-ticket {
+  display: inline;
+}
+
+.linear-ticket-plain {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.linear-ticket-card {
+  /* Keep a preview readable when the pointer moves from its link onto the card. */
+  pointer-events: auto;
+  text-align: start;
+  white-space: normal;
+  font-family: var(--font-sans);
+}
+
+.linear-ticket-card .hc-card {
+  padding: var(--space-4);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.linear-ticket-content,
+.linear-ticket-details {
+  display: grid;
+}
+
+.linear-ticket-content {
+  gap: var(--space-3);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-regular);
+  line-height: var(--leading-normal);
+}
+
+.linear-ticket-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+.linear-ticket-eyebrow > svg,
+.linear-ticket-detail > svg,
+.linear-ticket-open > svg,
+.linear-ticket-foot > svg {
+  flex: none;
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+.linear-ticket-identifier {
+  margin-inline-start: auto;
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.linear-ticket-title {
+  display: block;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  overflow-wrap: anywhere;
+}
+
+.linear-ticket-card .linear-ticket-title,
+.linear-ticket-card .linear-ticket-detail > span:last-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+.linear-ticket-details {
+  gap: var(--space-2);
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--border);
+}
+
+.linear-ticket-detail {
+  display: grid;
+  grid-template-columns: 0.875rem minmax(4.75rem, auto) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.linear-ticket-detail > svg,
+.linear-ticket-detail-label {
+  color: var(--fg-subtle);
+}
+
+.linear-ticket-detail > svg {
+  align-self: center;
+}
+
+.linear-ticket-message {
+  display: block;
+  padding-block: var(--space-1);
+  color: var(--fg-subtle);
+}
+
+.linear-ticket-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-block-start: var(--space-3);
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--border);
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+}
+
+.linear-ticket-open {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-2);
+}
+
+.linear-ticket-sheet {
+  display: block;
+  padding: var(--space-4);
+}
+
+.linear-ticket-info {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-subtle);
+  vertical-align: middle;
+}
+
+.linear-ticket-info > svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+.linear-ticket-info:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+
+.linear-ticket :is(a, button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+@supports not (position-area: block-end) {
+  .linear-ticket-card[popover] {
+    inset: 0;
+    margin: auto;
+    max-block-size: 80dvh;
+  }
+}

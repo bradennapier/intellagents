@@ -1,0 +1,62 @@
+[
+  {
+    "threadId": "demo-ask",
+    "title": "Tool calls per project, last 7 days",
+    "model": "claude-opus-5-5",
+    "archived": false,
+    "createdAt": "2026-11-16T14:02:11.000Z",
+    "updatedAt": "2026-11-16T14:19:40.000Z",
+    "scope": "private",
+    "ownership": "mine"
+  },
+  {
+    "threadId": "demo-cache",
+    "title": "Why did cache reads drop on Thursday?",
+    "model": "claude-sonnet-5-5",
+    "archived": false,
+    "createdAt": "2026-11-16T09:12:00.000Z",
+    "updatedAt": "2026-11-16T09:30:00.000Z",
+    "scope": "shared",
+    "ownership": "mine"
+  },
+  {
+    "threadId": "demo-shell",
+    "title": "Shell commands that fail most often",
+    "model": "gpt-6.1-sol",
+    "archived": false,
+    "createdAt": "2026-11-15T18:40:00.000Z",
+    "updatedAt": "2026-11-15T19:05:00.000Z",
+    "scope": "shared",
+    "ownership": "other"
+  },
+  {
+    "threadId": "demo-cost",
+    "title": "Cost per session tree by origin",
+    "model": "claude-opus-5-5",
+    "archived": false,
+    "createdAt": "2026-11-12T10:00:00.000Z",
+    "updatedAt": "2026-11-12T10:44:00.000Z",
+    "scope": "private",
+    "ownership": "mine"
+  },
+  {
+    "threadId": "demo-tags",
+    "title": "Tag the long debugging sessions",
+    "model": "claude-haiku-5-5",
+    "archived": false,
+    "createdAt": "2026-11-09T16:20:00.000Z",
+    "updatedAt": "2026-11-09T16:31:00.000Z",
+    "scope": "shared",
+    "ownership": "none"
+  },
+  {
+    "threadId": "demo-old",
+    "title": "Old scratch questions",
+    "model": "claude-haiku-5-5",
+    "archived": true,
+    "createdAt": "2026-10-28T08:00:00.000Z",
+    "updatedAt": "2026-10-28T08:10:00.000Z",
+    "scope": "shared",
+    "ownership": "none"
+  }
+]

@@ -1,0 +1,148 @@
+/*
+ * Saved page styles that Tailwind classes cannot express: the selected tab and the note clamp. Dashboards have their own file (`views/dashboards/dashboards.css`).
+ */
+
+/* The selected tab: an underline from a border on a pseudo-element, so forced colors mode keeps it. It changes no tab dimension. */
+.saved-tab {
+  position: relative;
+}
+
+.saved-tab[aria-selected='true'] {
+  color: var(--fg);
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: auto var(--space-1) -1px;
+    border-block-end: 2px solid var(--accent);
+  }
+}
+
+.saved-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.saved-tablist {
+  scrollbar-width: none;
+}
+
+/* A note body shows 3 lines until "Show more". */
+.saved-note-body:not([data-open]) {
+  max-block-size: calc(3lh);
+  overflow: clip;
+}
+
+.saved-note-body .ask-markdown > :first-child {
+  margin-block-start: 0;
+}
+
+/* The gallery table turns `table` into a block below 480px, and a table-caption in a block shrinks to its longest word. A panel is often that narrow. */
+@container (width < 480px) {
+  .saved-stage .table-wrapper caption {
+    display: block;
+  }
+}
+
+/* ---------- Phone (under 720px) and touch. The desktop rules above stay as they are. ---------- */
+
+@media (width < 720px) {
+  /* Tags: the search field takes the row, the count and the "Sort" button share the next row. */
+  .saved-tag-search {
+    inline-size: 100%;
+  }
+
+  .saved-sort-button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    margin-inline-start: auto;
+    white-space: nowrap;
+  }
+
+  /* The list form of the tag table: the tag, then its counts with short labels. The whole row is the tap target. */
+  .saved-tag-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .saved-tag-list > li + li {
+    border-block-start: 1px solid var(--border);
+  }
+
+  .saved-tag-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    inline-size: 100%;
+    min-block-size: 44px;
+    padding: var(--space-2) var(--space-3);
+    border: 0;
+    background: none;
+    color: var(--fg);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .saved-tag-row[aria-pressed='true'] {
+    background: var(--accent-wash);
+  }
+
+  .saved-tag-row:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  .saved-tag-name {
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono);
+    font-size: var(--text-md);
+    font-variant-ligatures: none;
+  }
+
+  .saved-tag-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+    color: var(--fg);
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .saved-tag-label {
+    color: var(--fg-muted);
+  }
+}
+
+@media (pointer: coarse) {
+  .saved-tab {
+    block-size: 44px;
+  }
+
+  .saved-tag-search input {
+    block-size: 44px;
+  }
+
+  .saved-sort-button {
+    min-block-size: 44px;
+  }
+
+  /* The tag table on a touch tablet (720px and wider): the sort headers and the tag buttons. */
+  .saved-tag-table :is(th, td) > button {
+    block-size: 44px;
+  }
+
+  /* Links and buttons in a note and a tag's sessions: 44px high, the text stays in place. */
+  .saved-note-meta a,
+  .saved-note-more,
+  .saved-tag-sessions :is(a, button) {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 44px;
+  }
+}
+.saved-stage {
+  view-transition-scope: all;
+}

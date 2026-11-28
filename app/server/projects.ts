@@ -1,0 +1,334 @@
+import { z } from 'zod'
+import {
+  PROJECT_NAME_MAX,
+  type ProjectAgent,
+  type ProjectHost,
+  ProjectKey,
+  projectItemSchema,
+  type ProjectItem,
+  type ProjectList,
+  type ProjectSettingsInput,
+  type TicketSettings,
+} from '../shared/contract'
+import type { ClickHouseClient, ClickHouseClients } from './clickhouse'
+import { AiTable, HttpStatus } from './constants'
+import { RequestError } from './errors'
+import { nextTimestamp } from './store'
+
+const settingsRowSchema = z.object({
+  project: z.string(),
+  repo_url: z.string(),
+  ticket_prefixes: z.array(z.string()),
+  ticket_url: z.string(),
+  deleted: z.number(),
+  created_at: z.string(),
+  updated_at: z.string(),
+})
+type SettingsRow = z.infer<typeof settingsRowSchema>
+
+const activityRowSchema = z.object({
+  project: z.string(),
+  host: z.string(),
+  harness: z.string(),
+  repo: z.string(),
+  sessions: z.number(),
+  first_ts: z.string(),
+  last_ts: z.string(),
+})
+type ActivityRow = z.infer<typeof activityRowSchema>
+
+const folderRowSchema = z.object({
+  project: z.string(),
+  host: z.string(),
+  cwd: z.string(),
+  in_worktree: z.coerce.number(),
+  sessions: z.number(),
+  worktrees: z.array(z.string()),
+  branches: z.array(z.string()),
+})
+type FolderRow = z.infer<typeof folderRowSchema>
+
+/** Repository names that can safely become a GitHub URL. `bin/idb` stores a bare folder name when a repository has no remote. */
+const OWNER_REPO = /^[\w.-]+\/[\w.-]+$/
+
+/** Folders of linked worktrees that the `worktree` column does not always mark (an agent that changed into one, a T3 Code worktree). */
+const WORKTREE_PATH = /\/\.(?:claude\/worktrees|t3\/worktrees|worktrees)\//
+
+/**
+ * Top-level sessions per project, machine, agent program and repository, with their first and last activity.
+ * - A flat grouping (about 40 rows): the server sums it per project and per machine. About 25 ms for all time.
+ * <agent>Reads `idb.parts` (no FINAL: count, min, max and any are safe with unmerged duplicates). Keep it this cheap: a `cwd` or `git_branch` read here doubled the time (they are plain strings of 115 MB and 42 MB), so those come from {@link FOLDERS_SQL}.</agent>
+ */
+const ACTIVITY_SQL = `SELECT project, host, harness, repo, count() AS sessions, min(first_ts) AS first_ts, max(last_ts) AS last_ts
+FROM (
+  SELECT session_id, anyIf(project, project != '') AS project, any(host) AS host, any(harness) AS harness, anyIf(repo, repo != '') AS repo,
+    min(ts) AS first_ts, max(ts) AS last_ts
+  FROM idb.parts WHERE session_id = root_session_id GROUP BY session_id
+)
+GROUP BY project, host, harness, repo`
+
+/**
+ * Top-level sessions per project, machine, folder and "in a worktree", with their worktree and branch names.
+ * - `idb.agents` holds one row per session and machine with its last `cwd`, `worktree` and `git_branch` (about 9,000 rows, about 6 ms).
+ * - Its `project` comes from the same `idb_project_of` as `idb.parts`.
+ */
+const FOLDERS_SQL = `SELECT project, host, cwd, toUInt8(worktree != '') AS in_worktree, count() AS sessions,
+  groupUniqArrayIf(toString(worktree), worktree != '') AS worktrees, groupUniqArrayIf(git_branch, git_branch NOT IN ('', 'HEAD')) AS branches
+FROM idb.agents FINAL WHERE session_id = root_session_id
+GROUP BY project, host, cwd, in_worktree`
+
+/** The last part of a folder path, in lower case. */
+const lastPathPart = (path: string): string => path.replace(/\/+$/, '').split('/').pop()?.toLowerCase() ?? ''
+
+/**
+ * The folder of the main checkout of `project` on one machine, with its session count, from the {@link FOLDERS_SQL} rows of that machine.
+ * - Candidates: folders of sessions with no worktree, not under a worktree folder ({@link WORKTREE_PATH}).
+ * - A folder whose last path part equals the project name wins (the project name comes from the repository name), then the most sessions, then the shorter path.
+ * - `''` for the "no project" row: its sessions share no checkout.
+ */
+export function projectFolder(
+  project: string,
+  rows: readonly Pick<FolderRow, 'cwd' | 'in_worktree' | 'sessions'>[],
+): { folder: string; sessions: number } {
+  if (project === ProjectKey.None) return { folder: '', sessions: 0 }
+  const name = project.toLowerCase()
+  const best = rows
+    .filter((row) => row.in_worktree === 0 && row.cwd !== '' && !WORKTREE_PATH.test(row.cwd))
+    .sort(
+      (a, b) =>
+        Number(lastPathPart(b.cwd) === name) - Number(lastPathPart(a.cwd) === name) ||
+        b.sessions - a.sessions ||
+        a.cwd.length - b.cwd.length ||
+        a.cwd.localeCompare(b.cwd),
+    )[0]
+  return best ? { folder: best.cwd, sessions: best.sessions } : { folder: '', sessions: 0 }
+}
+
+/** The facts of one project from the {@link ACTIVITY_SQL} and {@link FOLDERS_SQL} rows. */
+interface ProjectActivity {
+  sessions: number
+  first_ts: string
+  last_ts: string
+  detected_repo: string
+  hosts: ProjectHost[]
+  agents: ProjectAgent[]
+  worktrees: number
+  branches: number
+}
+
+const add = (map: Map<string, number>, key: string, value: number) => map.set(key, (map.get(key) ?? 0) + value)
+const minTime = (a: string, b: string) => (a === '' || (b !== '' && b < a) ? b : a)
+const maxTime = (a: string, b: string) => (b > a ? b : a)
+/** Keys by count, largest first, then by name. */
+const ranked = (map: Map<string, number>) => [...map].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+
+/** Folds the flat rows of both queries into one {@link ProjectActivity} per project. */
+export function projectActivity(
+  activity: readonly ActivityRow[],
+  folders: readonly FolderRow[],
+): Map<string, ProjectActivity> {
+  const result = new Map<string, ProjectActivity>()
+  const projects = new Set(activity.map((row) => row.project))
+  for (const project of projects) {
+    const rows = activity.filter((row) => row.project === project)
+    const folderRows = folders.filter((row) => row.project === project)
+    const repos = new Map<string, number>()
+    const harnesses = new Map<string, number>()
+    const hosts = new Map<string, { sessions: number; first_ts: string; last_ts: string }>()
+    for (const row of rows) {
+      if (row.repo.includes('/')) add(repos, row.repo, row.sessions)
+      add(harnesses, row.harness, row.sessions)
+      const host = hosts.get(row.host) ?? { sessions: 0, first_ts: '', last_ts: '' }
+      hosts.set(row.host, {
+        sessions: host.sessions + row.sessions,
+        first_ts: minTime(host.first_ts, row.first_ts),
+        last_ts: maxTime(host.last_ts, row.last_ts),
+      })
+    }
+    const hostList = [...hosts]
+      .map(([host, stats]): ProjectHost => {
+        const own = folderRows.filter((row) => row.host === host)
+        const chosen = projectFolder(project, own)
+        return {
+          host,
+          ...stats,
+          folder: chosen.folder,
+          folder_sessions: chosen.sessions,
+          folders: new Set(own.map((row) => row.cwd).filter((cwd) => cwd !== '')).size,
+          worktree_sessions: own.filter((row) => row.in_worktree !== 0).reduce((sum, row) => sum + row.sessions, 0),
+        }
+      })
+      .sort((a, b) => b.sessions - a.sessions || a.host.localeCompare(b.host))
+    /** The old rule: the most sessions, then the larger name (`argMaxIf(repo, (sessions, repo))`). */
+    const detected = [...repos].sort((a, b) => b[1] - a[1] || b[0].localeCompare(a[0]))[0]?.[0] ?? ''
+    result.set(project, {
+      sessions: rows.reduce((sum, row) => sum + row.sessions, 0),
+      first_ts: rows.reduce((time, row) => minTime(time, row.first_ts), ''),
+      last_ts: rows.reduce((time, row) => maxTime(time, row.last_ts), ''),
+      detected_repo: detected,
+      hosts: hostList,
+      agents: ranked(harnesses).map(([harness, sessions]) => ({ harness, sessions })),
+      worktrees: new Set(folderRows.flatMap((row) => row.worktrees)).size,
+      branches: new Set(folderRows.flatMap((row) => row.branches)).size,
+    })
+  }
+  return result
+}
+
+/** `https://github.com/<owner>/<name>` for an `owner/name` value, else `''`. */
+export function githubUrl(repo: string): string {
+  return OWNER_REPO.test(repo) ? `https://github.com/${repo}` : ''
+}
+
+/**
+ * Reads the `/api/ai/projects/<project>` path segment. `(none)` is the "no project" row.
+ * @throws RequestError when the segment is not valid percent-encoding, is empty, or is longer than {@link PROJECT_NAME_MAX} characters.
+ */
+export function projectFromPath(segment: string): string {
+  let name: string
+  try {
+    name = decodeURIComponent(segment)
+  } catch {
+    throw new RequestError('The project name is not a valid URL value.')
+  }
+  if (name === ProjectKey.NonePath) return ProjectKey.None
+  if (name.trim() === '') throw new RequestError(`Use ${ProjectKey.NonePath} for the sessions with no project.`)
+  if (name.length > PROJECT_NAME_MAX)
+    throw new RequestError(`A project name must have ${PROJECT_NAME_MAX} characters or fewer.`)
+  return name
+}
+
+function defaultsOf(rows: SettingsRow[]): TicketSettings {
+  const row = rows.find((item) => item.project === ProjectKey.Defaults)
+  return { ticket_prefixes: row?.ticket_prefixes ?? [], ticket_url: row?.ticket_url ?? '' }
+}
+
+function itemOf(
+  project: string,
+  activity: ProjectActivity | undefined,
+  own: SettingsRow | undefined,
+  defaults: TicketSettings,
+): ProjectItem {
+  const detectedRepo = activity?.detected_repo ?? ''
+  const detectedUrl = githubUrl(detectedRepo)
+  const repoUrl = own?.repo_url ?? ''
+  const prefixes = own?.ticket_prefixes ?? []
+  const ticketUrl = own?.ticket_url ?? ''
+  return projectItemSchema.parse({
+    project,
+    sessions: activity?.sessions ?? 0,
+    last_ts: activity?.last_ts ?? '',
+    first_ts: activity?.first_ts ?? '',
+    hosts: activity?.hosts ?? [],
+    agents: activity?.agents ?? [],
+    worktrees: activity?.worktrees ?? 0,
+    branches: activity?.branches ?? 0,
+    detected_repo: detectedRepo,
+    detected_repo_url: detectedUrl,
+    repo_url: repoUrl,
+    ticket_prefixes: prefixes,
+    ticket_url: ticketUrl,
+    configured: own !== undefined,
+    effective: {
+      repo_url: repoUrl || detectedUrl,
+      ticket_prefixes: prefixes.length ? prefixes : defaults.ticket_prefixes,
+      ticket_url: ticketUrl || defaults.ticket_url,
+    },
+  })
+}
+
+/**
+ * The project settings of `GET`, `PUT` and `DELETE /api/ai/projects`. Reads as `reader`, writes as `agent`.
+ * <agent>
+ * - The SQL ticket rule (`idb_project_tickets` in `stack/sql/097-projects.sql`) reads the same rows on each query, so a write here changes the tickets of every query at once.
+ * - The UI reads the effective values through `app/src/data/project-links.ts`.
+ * </agent>
+ */
+export class ProjectStore {
+  /**
+   * @param clients The Ask state database: `ai.projects` reads and writes.
+   * @param telemetry The telemetry reader for `idb.*` ({@link ACTIVITY_SQL}, {@link FOLDERS_SQL}). It differs from `clients.reader` when Ask state has its own database (`AiStore.telemetryReader`, the combined preview).
+   */
+  constructor(
+    private readonly clients: ClickHouseClients,
+    private readonly telemetry: ClickHouseClient = clients.reader,
+  ) {}
+
+  private async settingsRows(): Promise<SettingsRow[]> {
+    const result = await this.clients.reader.query(
+      `SELECT * FROM ${AiTable.Projects} FINAL WHERE deleted = 0 ORDER BY project`,
+    )
+    return result.rows.map((row) => settingsRowSchema.parse(row))
+  }
+
+  private async activityRows(): Promise<ActivityRow[]> {
+    const result = await this.telemetry.query(ACTIVITY_SQL)
+    return result.rows.map((row) => activityRowSchema.parse(row))
+  }
+
+  private async folderRows(): Promise<FolderRow[]> {
+    const result = await this.telemetry.query(FOLDERS_SQL)
+    return result.rows.map((row) => folderRowSchema.parse(row))
+  }
+
+  /** The 3 reads run at the same time: the answer waits for the slowest one ({@link ACTIVITY_SQL}). */
+  async list(): Promise<ProjectList> {
+    const [settings, activity, folders] = await Promise.all([
+      this.settingsRows(),
+      this.activityRows(),
+      this.folderRows(),
+    ])
+    const defaults = defaultsOf(settings)
+    const own = new Map(settings.filter((row) => row.project !== ProjectKey.Defaults).map((row) => [row.project, row]))
+    const byProject = projectActivity(activity, folders)
+    const names = new Set([...byProject.keys(), ...own.keys()])
+    const projects = [...names]
+      .map((name) => itemOf(name, byProject.get(name), own.get(name), defaults))
+      .sort((a, b) => b.last_ts.localeCompare(a.last_ts) || a.project.localeCompare(b.project))
+    return { defaults, projects }
+  }
+
+  private async item(project: string): Promise<ProjectItem> {
+    const list = await this.list()
+    if (project === ProjectKey.Defaults)
+      return itemOf(
+        project,
+        undefined,
+        { project, repo_url: '', ...list.defaults, deleted: 0, created_at: '', updated_at: '' },
+        list.defaults,
+      )
+    const found = list.projects.find((item) => item.project === project)
+    if (!found) throw new RequestError('This project does not exist.', HttpStatus.NotFound)
+    return found
+  }
+
+  /** The newest row of one project, also a deleted one: a new version must have a higher `updated_at` than a delete. */
+  private async newestRow(project: string): Promise<SettingsRow | undefined> {
+    const result = await this.clients.reader.query(
+      `SELECT * FROM ${AiTable.Projects} FINAL WHERE project = {project:String}`,
+      { params: { project } },
+    )
+    return result.rows[0] === undefined ? undefined : settingsRowSchema.parse(result.rows[0])
+  }
+
+  async put(project: string, input: ProjectSettingsInput): Promise<ProjectItem> {
+    if (project === ProjectKey.Defaults && input.repo_url !== '')
+      throw new RequestError('The defaults cannot hold a repository URL.')
+    const previous = await this.newestRow(project)
+    const now = nextTimestamp(previous ? [previous.updated_at] : [])
+    const createdAt = previous && previous.deleted === 0 ? previous.created_at : now
+    await this.clients.agent.insert(AiTable.Projects, [
+      { project, ...input, deleted: 0, created_at: createdAt, updated_at: now },
+    ])
+    return this.item(project)
+  }
+
+  async remove(project: string): Promise<void> {
+    if (project === ProjectKey.Defaults) throw new RequestError('The defaults cannot be deleted. Change them with PUT.')
+    const previous = (await this.settingsRows()).find((row) => row.project === project)
+    if (!previous) throw new RequestError('This project has no own settings.', HttpStatus.NotFound)
+    await this.clients.agent.insert(AiTable.Projects, [
+      { ...previous, deleted: 1, updated_at: nextTimestamp([previous.updated_at]) },
+    ])
+  }
+}

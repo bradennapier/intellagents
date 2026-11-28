@@ -1,0 +1,24 @@
+# Developer tasks. Users only need ./intelligents (see README.md).
+[tasks.up]
+description = "Start the local install and import this computer's history"
+run = "./intelligents up"
+
+[tasks.demo]
+description = "Start a separate install with invented sessions"
+run = "./intelligents demo"
+
+[tasks.test]
+description = "Collector and schema unit tests"
+run = "python3 -m unittest discover -s tests -v"
+
+[tasks.app-test]
+description = "App unit tests and type check"
+run = ["pnpm -C app install --frozen-lockfile", "pnpm -C app typecheck", "pnpm -C app test"]
+
+[tasks.dev]
+description = "Explorer server from this checkout on 127.0.0.1:8099, against the local database"
+run = "scripts/dev-explorer.sh"
+
+[tasks.app-dev]
+description = "Vite dev server on localhost:5199. Add IDB_DEV_ORIGINS=http://localhost:5199 to .env and run ./intelligents up first"
+run = ["pnpm -C app install --frozen-lockfile", "app/scripts/dev.sh"]

@@ -1,0 +1,9 @@
+# Written by ./intelligents: passwords, ports, the Ask key and the demo files.
+.env
+.env.demo
+.secrets/
+.demo/
+docs/specs/
+__pycache__/
+*.pyc
+node_modules/

@@ -1,0 +1,71 @@
+/* Agent tokens (AgentTokens.tsx): the create form, the one-time delivery step, and one row for each token. */
+.agent-tokens ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-tokens form {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.agent-token-controls input {
+  flex: 1 1 14rem;
+  max-inline-size: 26rem;
+}
+
+.agent-tokens small {
+  display: block;
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+/* The new token: a well with its own text and actions, shown one time. */
+.agent-token-delivery {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--inset);
+  box-shadow: var(--shadow-inset);
+  overflow-wrap: anywhere;
+}
+
+.agent-token-list {
+  view-transition-scope: all;
+}
+
+.agent-token-list:empty {
+  display: none;
+}
+
+.agent-token-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.agent-token-list strong {
+  display: block;
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-normal);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agent-token-list li {
+    view-transition-name: match-element;
+    view-transition-class: token-row;
+  }
+
+  .agent-token-list::view-transition-group(.token-row) {
+    animation-duration: var(--duration-fast);
+  }
+}

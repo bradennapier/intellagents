@@ -1,0 +1,623 @@
+/* The result table (ResultTable.tsx): the old `table.js` look on the app tokens. */
+
+.result-table {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+/*
+ * The own scroll area of a table: both axes, at most the window height below the top bar.
+ * A flex row, so that the sticky `::after` hint can sit at the inline end (modern-web-guidance "scrollability-affordance-hints").
+ * The hints are flat 2 px lines, not shadows: the token set has no shadow or gradient on a flat surface.
+ */
+.result-table-scroll {
+  /* Two lines: Safari 27.2 drops a whole `container` shorthand that holds `scroll-state`, and with it the name and the size type that the card layout needs (mobile/compat/COMPAT.md, fault 2). Only the second line is lost there. */
+  container: result-table / inline-size;
+  container-type: inline-size scroll-state;
+  display: flex;
+  inline-size: 100%;
+  max-block-size: calc(100dvh - var(--topbar-h) - var(--space-8));
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  /* Route transitions capture the table as one image, never its rows. */
+  view-transition-scope: all;
+}
+
+.result-table-scroll::after {
+  content: '';
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 4;
+  flex: none;
+  inline-size: 2px;
+  margin-inline-start: -2px;
+  background: var(--border-strong);
+  pointer-events: none;
+  opacity: 0;
+}
+
+@container scroll-state(scrollable: inline-end) {
+  .result-table-scroll::after {
+    opacity: 1;
+  }
+}
+
+.result-table table {
+  flex: 1 0 auto;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.result-table :is(th, td) {
+  padding: 0 var(--space-4);
+  border-block-end: 1px solid var(--border);
+  text-align: start;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+/* Rows have room above and below the text, so a table of words is easy to read. */
+.result-table tbody :is(th, td) {
+  block-size: calc(var(--control-h) + var(--space-2));
+}
+
+/* Compact density (the Ask dock, STYLE.md "Containers"): shorter rows and narrower cells, so more of a result fits the narrow column. */
+@container style(--density: compact) {
+  .result-table tbody :is(th, td) {
+    block-size: var(--control-h);
+  }
+
+  .result-table :is(th, td) {
+    padding-inline: var(--space-3);
+  }
+}
+
+/* Rows alternate: every second row is one step lighter. The fills are opaque, because the first column stays in place over the cells that scroll under it. */
+.result-table tbody tr:nth-child(even) > * {
+  background: color-mix(in oklab, var(--surface-2) 45%, var(--surface));
+}
+
+.result-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  block-size: calc(var(--control-h) + var(--space-1));
+  background: var(--surface-2);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+/* The first column stays at the inline start, with a 1 px line. */
+.result-table tr > :first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  border-inline-end: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.result-table thead tr > :first-child {
+  z-index: 3;
+  background: var(--surface-2);
+}
+
+@container scroll-state(scrollable: block-start) {
+  .result-table thead th {
+    border-block-end-color: var(--border-strong);
+  }
+}
+
+@container scroll-state(scrollable: inline-start) {
+  .result-table tr > :first-child {
+    border-inline-end-color: var(--border-strong);
+  }
+}
+
+/* The content of a header supplies its padding: the sort button (sortable-table guide) or the plain label (`.th-text`). The header cell adds none, so each label starts where the cells below it start. */
+.result-table thead th:has(.th-sort) {
+  padding-inline: 0;
+}
+
+.th-sort {
+  display: flex;
+  align-items: center;
+  padding-inline-end: var(--space-1);
+}
+
+th.num .th-sort {
+  justify-content: flex-end;
+}
+
+.result-table tbody th {
+  font-weight: var(--weight-medium);
+}
+
+.result-table .num {
+  text-align: end;
+}
+
+/* Text cuts at about 48 characters. The full text is in the `title` of the span. */
+.result-table .cell-clip {
+  display: block;
+  max-inline-size: 48ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.result-table .cell-clip:has(.session-preview-info) {
+  display: flex;
+  align-items: center;
+}
+
+.result-table .cell-clip:has(.session-preview-info) a {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.result-table .cell-clip .chip {
+  margin-block: 0;
+}
+
+.result-table .mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.result-table .none {
+  color: var(--fg-subtle);
+}
+
+.result-table tr.click {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .result-table tbody tr:hover > * {
+    background: var(--surface-2);
+  }
+}
+
+/* The icon takes no width: it sits in the padding beside the label (after text, before numbers), so a header is as narrow as its label. */
+.sort-button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-block-size: var(--control-h);
+  padding: 0 var(--space-4) 0 var(--space-2);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+th.num .sort-button {
+  justify-content: flex-end;
+  padding-inline: var(--space-4) var(--space-1);
+}
+
+@media (hover: hover) {
+  .sort-button:hover {
+    color: var(--fg);
+  }
+}
+
+.sort-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sort-text {
+  position: relative;
+}
+
+.sort-icon {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: calc(100% + var(--space-0_5));
+  translate: 0 -50%;
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+  color: var(--fg-subtle);
+}
+
+/* With a mouse, the icon of a column that is not the sort column shows on hover or focus only. Without hover (touch), it always shows, so the sort control is visible. */
+@media (hover: hover) and (pointer: fine) {
+  .sort-icon {
+    opacity: 0;
+  }
+}
+
+.sort-button:focus-visible .sort-icon {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .sort-button:hover .sort-icon {
+    opacity: 1;
+  }
+}
+
+th.num .sort-icon {
+  inset-inline: auto calc(100% + var(--space-0_5));
+}
+
+th:is([aria-sort='ascending'], [aria-sort='descending']) .sort-icon {
+  color: var(--accent);
+  opacity: 1;
+}
+
+th:is([aria-sort='ascending'], [aria-sort='descending']) .sort-button {
+  color: var(--fg);
+}
+
+/* A header with help: the name (TermName) and a separate icon button that sorts. */
+.th-text {
+  padding-inline: var(--space-4) var(--space-1);
+  white-space: nowrap;
+}
+
+.th-sort-split .th-text {
+  padding-inline-end: 0;
+}
+
+.sort-icon-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--control-h-sm);
+  block-size: var(--control-h-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.sort-icon-button .sort-icon {
+  position: static;
+  translate: none;
+}
+
+@media (hover: hover) {
+  .sort-icon-button:hover {
+    background: var(--surface-3);
+  }
+}
+
+.sort-icon-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sort-icon-button:focus-visible .sort-icon {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  thead th:hover .sort-icon-button .sort-icon {
+    opacity: 1;
+  }
+}
+
+/*
+ * Phone forms (under 720 px, mobile/MOBILE.md "Tables" item 1). From 720 px nothing here applies.
+ * - Scroll form (default): the real table. It scrolls sideways in its own box, the first column stays, rows stay 28 px with 13 px text. The page scrolls the rows, so the box has no inner vertical scroll and the header does not stick.
+ * - List form (`data-list` on `.result-table`, the `list` prop of ResultTable.tsx): one block per row. Line 1 is the first cell, line 2 the cells with `data-list-key`, in `--list-order`.
+ */
+@media (width < 720px) {
+  .result-table {
+    /* The desktop row height (`--control-h` outside the phone token block). The phone tokens make `--control-h` 44 px. */
+    --table-row-h: 1.75rem;
+  }
+
+  .result-table:not([data-list]) .result-table-scroll {
+    max-block-size: none;
+    /* Room for the invisible upper part of the 44 px header hit area: a scroll box clips what is outside its padding box. */
+    padding-block-start: var(--space-2);
+  }
+
+  .result-table:not([data-list]) table {
+    font-size: var(--text-sm);
+  }
+
+  .result-table:not([data-list]) :is(tbody :is(th, td), thead th) {
+    block-size: var(--table-row-h);
+  }
+
+  .result-table:not([data-list]) thead th {
+    position: static;
+    font-size: var(--text-xs);
+  }
+
+  /* Above the body rows, so the lower part of the header hit area wins over the first row. */
+  .result-table:not([data-list]) thead {
+    position: relative;
+    z-index: 3;
+  }
+
+  .result-table:not([data-list]) thead tr > :first-child {
+    position: sticky;
+  }
+
+  .result-table:not([data-list]) .mono {
+    font-size: var(--text-xs);
+  }
+
+  /* A 28 px header keeps a 44 px hit area: the invisible `::after` reaches 8 px above (the box padding) and 8 px below. */
+  .result-table:not([data-list]) .sort-button {
+    min-block-size: var(--table-row-h);
+  }
+
+  .result-table:not([data-list]) .sort-icon-button {
+    position: relative;
+    inline-size: var(--control-h);
+    block-size: var(--table-row-h);
+  }
+
+  .result-table:not([data-list]) .th-text .term-name {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    block-size: var(--table-row-h);
+  }
+
+  .result-table:not([data-list]) :is(.sort-button, .sort-icon-button, .th-text .term-name)::after {
+    content: '';
+    position: absolute;
+    inset: calc(var(--space-2) * -1) 0;
+  }
+
+  /*
+   * Touch (review m8): a row that opens something on a tap keeps a 44 px target. A row that opens nothing stays 28 px.
+   * - The header hit area reaches 16 px up and none down, so it never covers a 44 px first row. The box padding makes room for it.
+   */
+  @media (pointer: coarse) {
+    .result-table:not([data-list]) tbody tr.click > :is(th, td) {
+      block-size: 2.75rem;
+    }
+
+    .result-table:not([data-list]) .result-table-scroll {
+      padding-block-start: var(--space-4);
+    }
+
+    .result-table:not([data-list]) :is(.sort-button, .sort-icon-button, .th-text .term-name)::after {
+      inset: calc(var(--space-4) * -1) 0 0;
+    }
+  }
+
+  .result-table[data-list] .result-table-scroll {
+    display: block;
+    max-block-size: none;
+    overflow: visible;
+  }
+
+  .result-table[data-list] .result-table-scroll::after {
+    display: none;
+  }
+
+  .result-table[data-list] :is(table, thead, tbody) {
+    display: block;
+  }
+
+  .result-table[data-list] thead {
+    display: none;
+  }
+
+  .result-table[data-list] tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-3);
+    min-block-size: var(--control-h);
+    padding: var(--space-2) var(--space-3);
+    border-block-end: 1px solid var(--border);
+  }
+
+  .result-table[data-list] tbody tr:last-child {
+    border-block-end: 0;
+  }
+
+  .result-table[data-list] tbody :is(th, td) {
+    display: none;
+    position: static;
+    block-size: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    text-align: start;
+    white-space: nowrap;
+  }
+
+  .result-table[data-list] tbody tr > :first-child {
+    display: block;
+    flex: 1 0 100%;
+    min-inline-size: 0;
+    font-size: var(--text-md);
+    white-space: normal;
+  }
+
+  .result-table[data-list] tbody tr > :first-child .cell-clip {
+    display: -webkit-box;
+    max-inline-size: none;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow-wrap: anywhere;
+  }
+
+  .result-table[data-list] tbody [data-list-key] {
+    display: block;
+    order: var(--list-order);
+    min-inline-size: 0;
+    color: var(--fg);
+    font-size: var(--text-sm);
+  }
+
+  .result-table[data-list] :where(tbody [data-list-key] .cell-clip) {
+    max-inline-size: 20ch;
+  }
+
+  .result-table[data-list] [data-list-label]::before {
+    content: attr(data-list-label) ' ';
+    color: var(--fg-subtle);
+    font-weight: var(--weight-regular);
+  }
+}
+
+/*
+ * Edge lines without scroll-state queries (iOS Safari 27.2, mobile/compat/COMPAT.md): a scroll-driven animation on the sideways scroll of the box.
+ * - Not scrollable: the timeline is inactive, so no line shows. Chrome has scroll-state, so this block does not apply there.
+ */
+@supports (animation-timeline: scroll()) and (not (container-type: scroll-state)) {
+  .result-table-scroll {
+    scroll-timeline: --result-table-x inline;
+  }
+
+  .result-table-scroll::after {
+    animation: result-table-end-line linear both;
+    animation-timeline: --result-table-x;
+  }
+
+  .result-table tr > :first-child {
+    animation: result-table-start-line linear both;
+    animation-timeline: --result-table-x;
+  }
+}
+
+@keyframes result-table-end-line {
+  from,
+  98% {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes result-table-start-line {
+  from {
+    border-inline-end-color: var(--border);
+  }
+
+  2%,
+  to {
+    border-inline-end-color: var(--border-strong);
+  }
+}
+
+.result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+}
+
+.result-meta strong {
+  color: var(--error);
+}
+
+.csv-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.csv-button svg {
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .result-table table[data-sorting] tbody tr {
+    view-transition-name: match-element;
+    view-transition-class: table-row;
+  }
+
+  ::view-transition-group(.table-row) {
+    animation-duration: var(--duration-base);
+    animation-timing-function: var(--ease-out);
+  }
+}
+
+/*
+ * A touch screen from 720 px (review M2 and m8): the touch tokens make `--control-h` 44 px, so the header and the rows would all grow.
+ * - A row that opens nothing keeps the 28 px desktop height. A row that opens something (`tr.click`) and the header keep 44 px.
+ * - The 36 px sort icon button gets an invisible 44 px area. Help terms get theirs from tip.css.
+ */
+@media (pointer: coarse) and (width >= 720px) {
+  .result-table tbody :is(th, td) {
+    block-size: 1.75rem;
+  }
+
+  .result-table tbody tr.click > :is(th, td) {
+    block-size: var(--control-h);
+  }
+
+  .sort-icon-button {
+    position: relative;
+  }
+
+  .sort-icon-button::after {
+    content: '';
+    position: absolute;
+    inset: calc((100% - 2.75rem) / 2) 0;
+  }
+}
+
+/* The shared sort sheet (SortSheet.tsx): radio rows under a visible group heading. It renders only in a sheet. */
+.sort-sheet-button svg {
+  flex: none;
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+}
+
+.sort-choices {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  border: 0;
+}
+
+.sort-choices legend {
+  margin-block-end: var(--space-1);
+  padding: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.sort-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: var(--control-h);
+  border-block-end: 1px solid var(--border);
+  font-size: var(--text-md);
+  cursor: pointer;
+}
+
+.sort-choice input {
+  inline-size: var(--icon);
+  block-size: var(--icon);
+  margin: 0;
+  accent-color: var(--accent);
+}

@@ -1,0 +1,198 @@
+<div align="center">
+
+<img src="docs/images/logo.svg" width="64" height="64" alt="">
+
+# intelligents
+
+**Every Claude Code and Codex session you ever ran, searchable and charted, on your own computer.**
+
+[![Mac and Linux](https://img.shields.io/badge/runs_on-Mac_%7C_Linux-1f6feb)](#-quick-start)
+[![Docker](https://img.shields.io/badge/needs-Docker-2496ed)](docs/setup.md#requirements)
+[![Local only](https://img.shields.io/badge/data-stays_on_your_computer-2ea043)](#-privacy)
+[![Agents](https://img.shields.io/badge/reads-Claude_Code_%C2%B7_Codex_%C2%B7_T3_Code-8957e5)](docs/collector.md)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
+<img src="docs/images/home.png" alt="The Home screen with totals for 30 days (29 sessions, 262 tool calls, 7.68 dollars of cost), fresh tokens per day split by model, and the cache hit rate." width="900">
+
+</div>
+
+intelligents reads the history files that your coding agents already write, keeps every message, thought and tool call in a local database, and gives you an app to find, read, compare and chart all of it. Setup is one command.
+
+## 🚀 Quick start
+
+```sh
+git clone https://github.com/bradennapier/ai.intelligents.git
+cd ai.intelligents
+./intelligents up
+```
+
+Your browser opens. Choose a password, and your history starts to appear. Nothing leaves your computer.
+
+- **Want to look first?** Run `./intelligents demo` to open a separate copy with invented sessions.
+- **Prefer an agent?** Tell Claude Code or Codex: *"Read AGENTS.md and set up intelligents for me."*
+- **Needs:** Docker (Docker Desktop or OrbStack on a Mac), Python 3.9 or later, and Git.
+
+## ✨ What you get
+
+| | |
+| --- | --- |
+| 🔎 **Find anything** | Search every prompt, reply, thought, tool call and shell command, across every project. |
+| 📖 **Read any session** | A clean transcript with tool results, diffs, errors and thinking in line, and links to each turn. |
+| 🌳 **See the whole run** | Subagents and Workflow agents as a tree and a timeline: who did what, for how long, at what cost. |
+| 📈 **Chart your work** | Tokens, cost, requests, tool errors and sessions per day or week, split by model, project, agent or machine, against the previous period. |
+| ⚖️ **Compare** | Any metric grouped by project, model, tool, branch, ticket and more, and split by a second dimension. |
+| 🤖 **Ask** | An agent that answers questions about your history with SQL and builds dashboards for you. |
+| 📊 **Dashboards and SQL** | Save charts, write your own ClickHouse SQL, and share links to any view. |
+| 🔒 **Private by default** | One local account, ports on `127.0.0.1` only, and no outside service unless you connect one. |
+
+## 🖼️ Gallery
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/session.png" alt="A transcript where a command fails with exit code 1 and a Python traceback, followed by the next command."><br><b>Read a session.</b> Each tool call shows its input, output, exit code and run time. Failed commands stand out.</td>
+<td width="50%"><img src="docs/images/tree.png" alt="A session tree with a main session, a subagent and a nested subagent, each with a bar on a shared timeline."><br><b>Follow the agents.</b> The tree and timeline show each subagent, how long it ran and what it cost.</td>
+</tr>
+<tr>
+<td><img src="docs/images/trends.png" alt="Charts of four token types per day, each split by model, with totals for the period."><br><b>Spot trends.</b> Pick a metric, day or week, and a split.</td>
+<td><img src="docs/images/compare.png" alt="A bar chart of cost by project, split by model, above a table of cost, requests and tokens."><br><b>Compare slices.</b> Group by one dimension and split by another.</td>
+</tr>
+<tr>
+<td><img src="docs/images/search.png" alt="Search results for dark mode, grouped by session, with the match highlighted in a prompt and in a tool input."><br><b>Search everything.</b> Prompts, replies, thinking and tool input and output, grouped by session.</td>
+<td><img src="docs/images/sessions.png" alt="The session list with titles, summaries, tickets, pull request links and token columns."><br><b>Browse sessions.</b> Each row has its summary, ticket, PR, machine and token use. Sort by any column.</td>
+</tr>
+</table>
+
+<details>
+<summary><b>🧭 A tour of every screen</b></summary>
+
+| Screen | What it shows |
+| --- | --- |
+| **Home** | Totals for the period against the period before, usage per day, cache use, the top models, agents, projects and tools, a weekday-by-hour heatmap, and recent sessions. |
+| **Sessions** | Every session with its title, project, branch, models, subagent count, tokens and cost. Sort, filter, tag and group subagents under their parent. |
+| **Session** | The transcript, the session tree, a timeline of each agent, requests and token use per turn, shell commands, images and attachments. |
+| **Search** | Full-text search over prompts, replies, thinking, tool input and tool output. |
+| **Trends** | Any of 17 metrics per day or week, split by model, project, agent, machine and more, with the biggest movers. |
+| **Compare** | Any metric grouped by one of 16 dimensions and split by another, with distributions. |
+| **Projects** | Each repository with its sessions and its ticket and pull request links. |
+| **Queries and SQL** | More than 40 saved queries with charts, and a SQL editor with automatic charts. |
+| **Dashboards** | Panels from your own SQL, with time and filter variables. Ask can build them for you. |
+| **Ask** | A chat agent with read access to your history. It can save tags, notes and dashboards. |
+
+The filter bar at the top applies to every screen: time range, project, machine, agent, client, model, ticket and pull request.
+
+</details>
+
+<details>
+<summary><b>⚙️ What <code>./intelligents up</code> does</b></summary>
+
+1. Checks Docker, then writes `.env` with free ports, random passwords and your time zone.
+2. Builds the app and starts three containers: ClickHouse, an OpenTelemetry collector and the app.
+3. Applies the database schema.
+4. Installs the collector, a small Python script that runs every 60 seconds and reads new lines from your agents' history files.
+5. Imports all your existing history in the background.
+6. Prints a one-time setup link and opens your browser.
+
+Run it again any time. It keeps your settings and data. Details: [setup and management](docs/setup.md).
+
+</details>
+
+<details>
+<summary><b>📥 What it collects, and what it never touches</b></summary>
+
+It reads:
+
+- **Claude Code** transcripts in `~/.claude/projects`, including subagents and Workflow runs.
+- **Codex** sessions in `~/.codex/sessions` and `~/.codex/archived_sessions`.
+- **T3 Code** and **Claude Desktop** titles and links, read-only.
+- **Telemetry** from Claude Code and Codex (cost, permission decisions, API errors), if you allow it.
+
+It never:
+
+- Changes or deletes a history file.
+- Runs inside a session or slows one down.
+- Sends data to any address other than your local database.
+
+To collect telemetry, it adds settings to `~/.claude/settings.json` and `~/.codex/config.toml`. `./intelligents up --no-telemetry` skips this. Details: [the collector](docs/collector.md).
+
+</details>
+
+<details>
+<summary><b>🤖 Connect Ask to a model</b></summary>
+
+Ask needs a model API that speaks the OpenAI format. Run `./intelligents ask` and enter the address and key.
+
+| Provider | Address |
+| --- | --- |
+| [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (uses your Claude or ChatGPT subscription) | `http://localhost:8317` |
+| [OpenRouter](https://openrouter.ai) | `https://openrouter.ai/api` |
+| [Ollama](https://ollama.com) (local models) | `http://localhost:11434` |
+
+Then ask things like *"Which project had the most failed tests last week?"* or *"Make a dashboard of daily cost by model."* Details: [Connect Ask](docs/setup.md#connect-ask).
+
+</details>
+
+<details>
+<summary><b>🔐 Privacy</b></summary>
+
+- Your sessions can hold passwords, keys and private code. intelligents keeps them on your computer.
+- All ports listen on `127.0.0.1`. Other computers on your network cannot connect.
+- The app has one account. You set its password with a one-time link. Add a passkey in **Settings**.
+- The collector sends lines only to the local database, with a password that can insert but cannot read.
+- Ask sends your question and the query results it needs to the model provider that you choose. Ask is off until you connect one.
+
+</details>
+
+<details>
+<summary><b>🧰 Commands</b></summary>
+
+| Command | What it does |
+| --- | --- |
+| `./intelligents up` | Start everything and import your history |
+| `./intelligents demo` | Start a separate copy with invented sessions (`--remove` deletes it) |
+| `./intelligents status` | Show the containers and the collector |
+| `./intelligents open` | Open the app in your browser |
+| `./intelligents ask` | Connect Ask to a model provider |
+| `./intelligents reset-password` | Print a new one-time link to set a new password |
+| `./intelligents logs [app\|db\|ingest]` | Follow the logs |
+| `./intelligents update` | Get the latest version and restart |
+| `./intelligents stop` | Stop the containers. Your data stays. |
+| `./intelligents uninstall` | Remove the collector and the containers (`--delete-data` also deletes your data) |
+
+</details>
+
+<details>
+<summary><b>🏗️ How it works</b></summary>
+
+```mermaid
+flowchart LR
+    files["History files of Claude Code, Codex and T3 Code"] --> collector["Collector (bin/idb), every 60 seconds"]
+    agents["Claude Code and Codex telemetry"] --> otel["OpenTelemetry collector"]
+    collector --> db[("ClickHouse")]
+    otel --> db
+    db --> app["intelligents app"]
+    app --> browser["Your browser"]
+    app -. "optional" .-> model["Model provider for Ask"]
+```
+
+- **Collector** (`bin/idb`): standard-library Python. It reads new lines and keeps an offset per file, so nothing is lost when the database is down.
+- **ClickHouse** keeps every original line in `idb.raw_lines`. Materialized views split the lines into parts, requests, agents, links and shell commands.
+- **The app** is a Node server (`explorer/`) and a React app (`app/`). Saved queries live in `queries/` as plain SQL.
+
+</details>
+
+<details>
+<summary><b>🗺️ Roadmap</b></summary>
+
+- **More computers.** Send the history of a laptop and a desktop to one install over Tailscale. The collector already refuses any address that is not local or on your tailnet.
+- **Deeper charts.** Split, group and metric choices on every chart, including dashboards.
+- **Ready-made images**, so the first start takes seconds instead of a build.
+
+</details>
+
+## 🤝 Contribute
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md). Use invented data in every issue, test and screenshot. `./intelligents demo` gives you some.
+
+## 📄 License
+
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

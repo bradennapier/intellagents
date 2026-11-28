@@ -1,0 +1,8 @@
+* text=auto
+*.sh text eol=lf
+*.py text eol=lf
+*.sql text eol=lf
+*.png binary
+*.woff2 binary
+# Keep the exact line endings of the upstream license texts.
+channel/notices/crates.txt -text

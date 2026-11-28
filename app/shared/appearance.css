@@ -1,0 +1,79 @@
+/* Shared by the signed-in app and the standalone sign-in documents. */
+:root {
+  color-scheme: dark;
+  /*
+   * Blue-black charcoal in four depths. A surface shows its depth with its fill, its edge and its shadow together:
+   * - `--inset`: a well below the page (code, text fields, chart tracks, a nested transcript). Darkest, with an inner shadow.
+   * - `--bg`: the page canvas. Empty space is this color.
+   * - `--surface`: a raised panel, card or list. `--surface-2`: a control, a header band or a hovered row on a panel.
+   * - `--surface-3`: a pressed or selected control.
+   */
+  --inset: #06080c;
+  --bg: #0a0d12;
+  --surface: #121821;
+  --surface-2: #1a222e;
+  --surface-3: #27323f;
+  --fg: #f5f8fc;
+  --fg-muted: #c2cbd8;
+  --fg-subtle: #8e9bad;
+  /* `--border`: the edge of a panel. `--border-control`: the edge of a button or select. `--border-strong`: the edge of a text field, 3:1 on every surface. */
+  --border: #222b38;
+  --border-control: #3a4759;
+  --border-strong: #6c7b90;
+  /*
+   * Blue is the one interaction color.
+   * - `--accent`: text, icons and lines on a dark surface (7:1 on `--surface`).
+   * - `--accent-solid` with `--accent-fg`: the fill and the text of a primary action (4.6:1).
+   * - `--accent-wash`: the fill of the current page, a selected row or an active filter. `--accent-line`: the bar beside it.
+   */
+  --accent: #5aa7ff;
+  --accent-solid: #1f6feb;
+  --accent-fg: #ffffff;
+  --accent-wash: #10274a;
+  --accent-line: #2f81f7;
+  /* The bar beside a selected item in the components from the Astra design: the same blue as `--accent-line`. */
+  --selection-line: var(--accent-line);
+  --ok: #3fd68b;
+  --warn: #f2b84b;
+  --error: #ff7b72;
+  --neutral: var(--fg-subtle);
+  --rail-bg: #07090d;
+  --panel-radius: 0.375rem;
+  --title-size: clamp(1.75rem, 1.45rem + 1vw, 2.375rem);
+  --interface-font: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  accent-color: var(--accent-line);
+}
+
+/* Three offset strokes form the same mark on the rail, phone bar and sign-in pages. */
+.signal-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 2rem;
+  block-size: 2rem;
+  border-radius: 0.3125rem;
+  background: linear-gradient(150deg, #58a6ff, #1f6feb);
+  color: #ffffff;
+}
+
+.signal-mark::before {
+  content: '';
+  inline-size: 89%;
+  block-size: 76%;
+  transform: skewX(-13deg);
+  background:
+    linear-gradient(currentColor 0 0) left bottom / 28% 42%,
+    linear-gradient(currentColor 0 0) center / 28% 78%,
+    linear-gradient(currentColor 0 0) right top / 28% 64%;
+  background-repeat: no-repeat;
+}
+
+@media (forced-colors: active) {
+  .signal-mark {
+    border: 1px solid ButtonText;
+  }
+  .signal-mark::before {
+    color: ButtonText;
+    forced-color-adjust: none;
+  }
+}

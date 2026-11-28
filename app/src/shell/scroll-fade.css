@@ -1,0 +1,144 @@
+/*
+ * Scroll fades (modern-web-guidance "scrollability-affordance-hints", the "Fades" form).
+ * - A box that scrolls fades its content at each edge that has more content beyond it. At the start or the end of the content, that edge has no fade. A box whose content fits has no fade: its scroll timeline is inactive.
+ * - The fade is a mask on the scroller: an opaque layer minus one gradient band per edge. Each band's size is a registered custom property, driven by the scroller's own scroll position. No script and no extra element.
+ * - Fades, not shadows: the surfaces are translucent glass, and a shadow needs a solid fill to paint over.
+ * - `--fade-inset` keeps a bordered box's 1 px edge out of the fade, so the edge stays crisp.
+ * - Without scroll-driven animations (before Firefox 159) there is no fade. The scrollbar stays visible in each of these boxes, so the fade is an addition, never the only cue. The filter row hides its scrollbar and keeps its own fixed fade as the fallback (shell.css `.filters-row`).
+ * <agent>
+ * - To add a box, add its selector to one of the three lists: both axes, the block axis only, or the inline axis only.
+ * - Never add a box with a `position: sticky` header or column (a result table, the session tree chart): the fade would cover the sticky part. Those use scroll-state shadows (shell/table/table.css).
+ * - Never add a top-layer popover that scrolls as a whole: the mask would cut its shadow.
+ * </agent>
+ */
+
+@property --fade-bs {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-be {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-is {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-ie {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes fade-grow-bs {
+  to {
+    --fade-bs: var(--fade-size);
+  }
+}
+
+@keyframes fade-shrink-be {
+  from {
+    --fade-be: var(--fade-size);
+  }
+}
+
+@keyframes fade-grow-is {
+  to {
+    --fade-is: var(--fade-size);
+  }
+}
+
+@keyframes fade-shrink-ie {
+  from {
+    --fade-ie: var(--fade-size);
+  }
+}
+
+@supports (animation-timeline: scroll()) {
+  /* `:where()`: no specificity, so a box can set `--fade-size` or `--fade-inset` with a plain class rule. */
+  :where(
+    /* Both axes: code, output, files and diffs. */
+    .session-view pre.code:not(.numbered > pre.code),
+    .session-view .numbered,
+    .session-view .diff table,
+    .run-inspector pre,
+    .tool-card pre,
+    .query-sql pre,
+    .sql-error-more pre,
+    .ask-history-detail pre,
+    /* The block axis only: lists and panes. */
+    .rail > nav,
+    .run-trace-list,
+    .palette-list,
+    .ask-viewport,
+    .ask-dock-threads,
+    .ask-settings-body,
+    .ask-history-scroll,
+    .sheet-body,
+    .projects-dialog-body,
+    .schema-sidebar,
+    .schema-inspector,
+    /* The inline axis only: rows and wide content. */
+    .filters-row,
+    .chart-scroll,
+    .katex-display
+  ) {
+    --fade-size: 1.75rem;
+    --fade-inset: 0px;
+    /* Gradient directions and mask positions are physical: `:dir(rtl)` below swaps the inline pair. */
+    --fade-is-side: left;
+    --fade-ie-side: right;
+    mask:
+      linear-gradient(#000, #000) no-clip subtract,
+      linear-gradient(to bottom, #000, transparent) left var(--fade-inset) top var(--fade-inset) /
+        calc(100% - 2 * var(--fade-inset)) var(--fade-bs) no-repeat no-clip,
+      linear-gradient(to top, #000, transparent) left var(--fade-inset) bottom var(--fade-inset) /
+        calc(100% - 2 * var(--fade-inset)) var(--fade-be) no-repeat no-clip,
+      linear-gradient(to var(--fade-ie-side), #000, transparent) var(--fade-is-side) var(--fade-inset) top
+        var(--fade-inset) / var(--fade-is) calc(100% - 2 * var(--fade-inset)) no-repeat no-clip,
+      linear-gradient(to var(--fade-is-side), #000, transparent) var(--fade-ie-side) var(--fade-inset) top
+        var(--fade-inset) / var(--fade-ie) calc(100% - 2 * var(--fade-inset)) no-repeat no-clip;
+    animation:
+      fade-grow-bs linear both,
+      fade-shrink-be linear both,
+      fade-grow-is linear both,
+      fade-shrink-ie linear both;
+    animation-timeline: scroll(self block), scroll(self block), scroll(self inline), scroll(self inline);
+    /* Each fade grows over the first `--fade-size` of scrolling away from its edge, and shrinks over the last. */
+    animation-range:
+      0 var(--fade-size),
+      calc(100% - var(--fade-size)) 100%,
+      0 var(--fade-size),
+      calc(100% - var(--fade-size)) 100%;
+
+    &:dir(rtl) {
+      --fade-is-side: right;
+      --fade-ie-side: left;
+    }
+  }
+
+  /* A bordered well keeps its 1 px edge out of the fade. */
+  :where(
+    .session-view pre.code:not(.numbered > pre.code),
+    .session-view .numbered,
+    .session-view .diff table,
+    .run-inspector pre,
+    .tool-card pre,
+    .query-sql pre,
+    .sql-error-more pre,
+    .ask-history-detail pre
+  ) {
+    --fade-inset: 1px;
+  }
+
+  /* A row of controls: a shorter fade, so a control at the edge stays readable. */
+  .filters-row {
+    --fade-size: 1.5rem;
+  }
+}

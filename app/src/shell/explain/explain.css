@@ -1,0 +1,199 @@
+/* The "why" panel: a modal side sheet at the inline end. U7a owns this file. */
+
+.explain-panel {
+  --overlay-shadow: var(--shadow-overlay);
+  box-sizing: border-box;
+  inline-size: min(560px, 100vw);
+  max-inline-size: 100vw;
+  block-size: 100dvh;
+  max-block-size: 100dvh;
+  margin: 0 0 0 auto;
+  padding: var(--space-4) var(--space-5) var(--space-6);
+  overflow: auto;
+  /* A side sheet at the inline end: only its start side has the overlay edge (`shell/overlay.css`). */
+  border-block-width: 0;
+  border-inline-end-width: 0;
+  color: var(--fg);
+}
+
+/* modern-web-guidance "dialog": both rules, or a scroll over the backdrop or inside the panel scrolls the page behind it. */
+.explain-panel:modal {
+  overscroll-behavior: contain;
+}
+
+.explain-panel::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.explain-head {
+  position: sticky;
+  inset-block-start: -18px;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: calc(var(--space-4) * -1) calc(var(--space-5) * -1) 0;
+  padding: var(--space-4) var(--space-5) var(--space-2);
+  /* The panel text scrolls under the head: the overlay fill and blur, so the head reads as part of the panel. */
+  background: var(--overlay-fill);
+  -webkit-backdrop-filter: var(--overlay-blur);
+  backdrop-filter: var(--overlay-blur);
+}
+
+.explain-head h2 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.explain-when,
+.explain-sum,
+.explain-foot,
+.explain-none,
+.explain-loading,
+.explain-error {
+  margin: var(--space-2) 0 0;
+  color: var(--fg-muted);
+  font-size: var(--text-md);
+}
+
+.explain-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.explain-error {
+  padding-inline-start: var(--space-2);
+  border-inline-start: 3px solid var(--error);
+  color: var(--fg);
+}
+
+.explain-sum {
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
+}
+
+.explain-foot {
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+}
+
+.explain-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.explain-sec {
+  margin-block-start: var(--space-3);
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--border);
+}
+
+.explain-sec h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.explain-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.explain-list li {
+  min-inline-size: 0;
+}
+
+.explain-link {
+  overflow-wrap: anywhere;
+  font-weight: var(--weight-medium);
+}
+
+.explain-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin: var(--space-0_5) 0 0;
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+}
+
+.explain-list .flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-block-start: var(--space-1);
+}
+
+/* Top-layer entry and exit (modern-web-guidance "animate-to-from-top-layer"): the sheet slides in from its edge; reduced motion keeps a short fade. */
+.explain-panel {
+  opacity: 0;
+  transition-property: opacity, translate, display, overlay;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+
+  @media (prefers-reduced-motion: no-preference) {
+    translate: 8% 0;
+  }
+}
+
+.explain-panel[open] {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    translate: 0 0;
+
+    @starting-style {
+      translate: 8% 0;
+    }
+  }
+}
+
+.explain-panel::backdrop {
+  background-color: rgb(0 0 0 / 0);
+  transition-property: background-color, display, overlay;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+}
+
+.explain-panel[open]::backdrop {
+  background-color: rgb(0 0 0 / 0.35);
+
+  @starting-style {
+    background-color: rgb(0 0 0 / 0);
+  }
+}
+
+/* The loaded body fades in over the loading line. */
+@media (prefers-reduced-motion: no-preference) {
+  .explain-body {
+    transition: opacity var(--duration-base) var(--ease-out);
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .explain-panel,
+  .explain-panel::backdrop {
+    transition-duration: var(--duration-fast);
+  }
+}

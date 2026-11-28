@@ -1,0 +1,5 @@
+node_modules/
+dist/
+dist-server/
+# Exported query results. They hold prompt text and session titles.
+src/gallery/data/

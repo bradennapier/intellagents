@@ -1,0 +1,422 @@
+/*
+ * The result list form of the Sessions and Projects pages (U20 design v01 to v03; modern-web-guidance "responsive-table", "sortable-table", "card").
+ * - A tool line, a table with a sticky column header row, one `<tbody>` per item with a body row and a footer row, stripes by item and a strong line between items.
+ * - A footer row holds a band of property cells (`.results-props`), each with its label above its value. Each page sets its own columns of the band.
+ * - Page rules: `views/sessions/sessions.css` and `session-result.css`, `views/projects/projects.css`.
+ * <agent>Both pages use these rules. Measure the Sessions rows (159 px with one description line at 1,440 px) after a change here.</agent>
+ */
+
+/* ---------- The tool line above the list ---------- */
+
+.results-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-block-size: var(--control-h);
+  margin-block-end: var(--space-2);
+}
+
+.results-count {
+  flex: 1 1 auto;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.results-count strong {
+  color: var(--fg);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+}
+
+.results-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+}
+
+.results-sort select {
+  min-block-size: var(--control-h);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  box-shadow: var(--edge-light);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+/* ---------- The list ---------- */
+
+/*
+ * Each row is a flex line: the main cell takes the free width, each stat cell has a fixed width (`--results-stat-w`), so the values line up across items.
+ * - The header sticks under the top bar. `overflow: clip` rounds the corners and, unlike `hidden`, does not make a scroll container, so the sticky header still sticks to the page (modern-web-guidance "state-aware-sticky-headers").
+ */
+.results-list {
+  container: results-list / inline-size;
+  overflow: clip;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--panel-radius);
+  background: var(--glass-panel);
+  box-shadow: var(--glass-shine), var(--shadow-raised);
+  /* Route transitions capture the list as one image, never its rows. */
+  view-transition-scope: all;
+}
+
+.results-list table {
+  display: block;
+  inline-size: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.results-list :is(thead, tbody) {
+  display: block;
+}
+
+.results-list tr {
+  display: flex;
+  align-items: flex-start;
+}
+
+.results-list :is(th, td) {
+  display: block;
+  padding: 0;
+  text-align: start;
+}
+
+.results-list thead {
+  position: sticky;
+  inset-block-start: var(--topbar-h);
+  z-index: var(--z-sticky);
+  /* The header is a band one step above the rows: it names the columns once for the whole list. */
+  border-block-end: 1px solid var(--border-control);
+  /* Glass: the rows scroll under the sticky header. */
+  background: var(--glass-control);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shine);
+}
+
+/* The inline padding equals the margin and the border of an item tile below, so each header stands over its column. */
+.results-list thead tr {
+  align-items: center;
+  min-block-size: 2.75rem;
+  padding-inline: calc(var(--space-3) + 1px);
+}
+
+.results-list thead th {
+  padding-inline: var(--space-4);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.results-list thead th.results-main {
+  padding-inline-start: var(--space-5);
+}
+
+/* A sortable stat header is its sort button, full cell size, with the text on the cell's inline padding (the arrow sits before the text, table.css). */
+.results-list thead th.results-stat:has(.sort-button) {
+  padding-inline: 0;
+}
+
+.results-list thead .results-stat .th-sort {
+  justify-content: flex-end;
+  padding: 0;
+}
+
+.results-list thead .results-stat .sort-button {
+  justify-content: flex-end;
+  min-block-size: 2.75rem;
+  padding-inline: var(--space-4);
+}
+
+/* A header with help (a name and a separate sort button): the button stands in the cell padding, so the name ends over the values of its column. */
+.results-list thead .th-sort-split .sort-icon-button {
+  margin-inline-end: calc(var(--space-1) - var(--control-h-sm));
+}
+
+.results-list .results-main {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
+/*
+ * The title of an item (spec v05 section 1): the first line of the row, `--text-xl`, weight 600, 24 px, one line with an ellipsis.
+ * - The stat values stand on the same line with the same line height (`--results-title-h`).
+ */
+.results-list {
+  --results-title-h: 1.75rem;
+}
+
+.results-title {
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--fg);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.015em;
+  line-height: var(--results-title-h, 1.75rem);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.results-list .results-stat {
+  flex: none;
+  inline-size: var(--results-stat-w, 6.25rem);
+  text-align: end;
+  white-space: nowrap;
+}
+
+/*
+ * Items: one `<tbody>` each, with a body row and a footer row.
+ * - A 1 px --border-strong line between items (transparent on the first, so every item has one height), stripes and the hover step by item.
+ * - Body cells: --space-4 at the top and the sides, --space-3 at the bottom. The footer cell has no padding: its band runs from edge to edge.
+ */
+/*
+ * Each item is one tile, as a result in a list of search results: its own outline and corners, with a gap to the next tile.
+ * - So it is clear where one item starts and where it ends, also in a list of 100 items.
+ * - Tiles alternate between two fills. Every second tile is one step lighter.
+ * - The tile under the pointer, and the tile with keyboard focus, get the accent outline and a soft ring: the same outline language as the event cards of the reader.
+ */
+.results-list tbody.results-item {
+  margin: var(--space-3);
+  overflow: clip;
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklab, var(--surface-2) 26%, transparent);
+  box-shadow: var(--glass-shine);
+  transition:
+    background-color var(--duration-fast) ease-out,
+    border-color var(--duration-fast) ease-out,
+    box-shadow var(--duration-base) ease-out;
+}
+
+.results-list tbody.results-item + tbody.results-item {
+  margin-block-start: 0;
+}
+
+.results-list tbody.results-item:nth-of-type(even) {
+  background: color-mix(in oklab, var(--surface-2) 64%, transparent);
+}
+
+.results-list tbody.results-item:focus-within {
+  border-color: color-mix(in oklab, var(--accent-line) 70%, var(--glass-edge));
+  background: color-mix(in oklab, var(--accent-wash) 55%, var(--surface));
+  box-shadow: var(--glass-shine), var(--ring-accent);
+}
+
+@media (hover: hover) {
+  .results-list tbody.results-item:hover {
+    border-color: color-mix(in oklab, var(--accent-line) 55%, var(--glass-edge));
+    background: color-mix(in oklab, var(--surface-3) 55%, transparent);
+    box-shadow:
+      var(--glass-shine),
+      0 0 0 3px color-mix(in oklab, var(--accent-line) 12%, transparent);
+  }
+}
+
+.results-list .results-body {
+  position: relative;
+}
+
+.results-list .results-body > :is(th, td) {
+  padding: var(--space-5) var(--space-4) var(--space-2);
+}
+
+.results-list .results-body > .results-main {
+  padding-inline-start: var(--space-5);
+}
+
+.results-list .results-foot > td {
+  flex: 1 1 100%;
+  min-inline-size: 0;
+  padding: 0;
+}
+
+/* A stat value stands on the title line, the first line of the row, with the title's line height. */
+.results-list .results-body .results-stat {
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  line-height: var(--results-title-h);
+}
+
+.results-list tbody .results-stat[data-zero] {
+  color: var(--fg-subtle);
+}
+
+/* Plain blocks while the first page loads, in the places of a loaded item. */
+.results-block {
+  display: block;
+  inline-size: 40%;
+  block-size: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+}
+
+.results-block-stat {
+  inline-size: 3rem;
+  margin-block-start: calc((var(--results-title-h) - var(--space-2)) / 2);
+  margin-inline-start: auto;
+}
+
+/* The stats of a phone item: label and value pairs under the main cell. From 720 px the stat cells show them. */
+.results-phone-stats {
+  display: none;
+}
+
+/* ---------- The footer band of property cells ---------- */
+
+/*
+ * A 1 px line above, and a veil from the border token: it darkens a light row and lightens a dark row by one step, on both stripes and on hover.
+ * - Each page sets `grid-template-columns`. A cell is 12 + 14 + 4 + 20 + 12 px = 62 px with a one-line value (spec v05 section 3).
+ */
+.results-props {
+  display: grid;
+  margin: 0;
+  border-block-start: 1px solid var(--glass-edge);
+  font-weight: var(--weight-regular);
+  text-align: start;
+}
+
+.results-prop {
+  display: grid;
+  align-content: start;
+  row-gap: var(--space-1);
+  min-inline-size: 0;
+  padding: var(--space-3) var(--space-4);
+}
+
+@media (width >= 720px) {
+  .results-prop:first-child {
+    padding-inline-start: var(--space-5);
+  }
+}
+
+/* The label reads as a label (spec v05 section 3): small, upper case through CSS (the text in the code stays in sentence case), spaced. The one place where the app uses upper case. */
+.results-prop dt {
+  color: var(--fg-subtle);
+  font-size: var(--text-label);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.06em;
+  line-height: 0.875rem;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.results-prop dd {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  block-size: 1.25rem;
+  min-inline-size: 0;
+  margin: 0;
+  /* `clip` with a margin keeps the 44 px touch layers and the focus rings of the links. A value never wraps. */
+  overflow: clip;
+  overflow-clip-margin: 12px;
+  color: var(--fg);
+  font-size: var(--text-md);
+  white-space: nowrap;
+}
+
+.results-prop dd > * {
+  flex: none;
+}
+
+/* An empty value: an em dash with the accessible name "None" (EmptyValue.tsx). */
+.results-empty {
+  color: var(--fg-subtle);
+}
+
+/* Ticket and pull request chips: one quiet border, no fill. */
+.results-props .chip {
+  gap: var(--space-0_5);
+  block-size: 1.125rem;
+  margin: 0;
+  padding: 0 var(--space-1);
+  border-color: color-mix(in oklab, var(--accent) 38%, var(--border));
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--accent-line) 14%, transparent);
+  color: var(--accent);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+}
+
+/* Touch: links and buttons of a value reach 44 px through an invisible layer above and below. */
+@media (pointer: coarse) {
+  .results-prop dd :is(a, button) {
+    position: relative;
+  }
+
+  .results-prop dd :is(a, button)::after {
+    content: '';
+    position: absolute;
+    inset: calc((1.25rem - 44px) / 2) 0;
+  }
+}
+
+/*
+ * Phone: no header row and no stat columns. Each item is a block with the same stripes, line and padding; the stats show as `.results-phone-stats`.
+ */
+@media (width < 720px) {
+  .results-list {
+    margin-inline: calc(var(--page-gutter) * -1);
+    border-inline: 0;
+    border-radius: 0;
+  }
+
+  .results-list thead,
+  .results-list .results-body .results-stat {
+    display: none;
+  }
+
+  .results-list tbody.results-item {
+    margin: var(--space-2);
+  }
+
+  .results-list .results-body .results-main {
+    flex-basis: 100%;
+    padding-inline: var(--page-gutter);
+  }
+
+  .results-prop {
+    padding-inline: var(--space-3);
+  }
+
+  .results-phone-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+    margin: var(--space-3) 0 0;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-regular);
+    line-height: var(--leading-prose);
+  }
+
+  .results-phone-stats > div {
+    display: flex;
+    gap: var(--space-2);
+  }
+
+  .results-phone-stats dt {
+    color: var(--fg-subtle);
+    white-space: nowrap;
+  }
+
+  .results-phone-stats dd {
+    margin: 0;
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+}

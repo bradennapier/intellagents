@@ -1,0 +1,63 @@
+/* Match-based jumps open at their final position. */
+.turns details[data-instant-disclosure]::details-content {
+  transition: none;
+}
+
+/* The reader holds the visibility of the active collapse control. */
+:root[data-reader-collapse-anchor] {
+  overflow-anchor: none;
+}
+
+.reader-fold-label {
+  display: inline-block;
+}
+
+/* Keep code and diffs searchable while folded. A search match opens at its final position. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (interpolate-size: allow-keywords) and (transition-behavior: allow-discrete) {
+    .turns .fold-rest[data-animate-fold] {
+      interpolate-size: allow-keywords;
+      block-size: auto;
+      overflow: clip;
+      transition:
+        block-size var(--duration-layout) var(--ease-layout),
+        content-visibility var(--duration-layout) allow-discrete;
+    }
+
+    .turns .fold-rest[hidden='until-found'] {
+      block-size: 0;
+    }
+
+    /* Let the space above a nested transcript open and close with the transcript. */
+    .turns .agent-controls {
+      row-gap: 0;
+    }
+
+    .agent-controls > .nested {
+      margin-block-start: var(--space-2);
+      interpolate-size: allow-keywords;
+      block-size: auto;
+      overflow: clip;
+      overflow-clip-margin: var(--space-1);
+      transition:
+        block-size var(--duration-layout) var(--ease-layout),
+        margin-block-start var(--duration-layout) var(--ease-layout),
+        padding-block-start var(--duration-layout) var(--ease-layout),
+        display var(--duration-layout) allow-discrete;
+    }
+
+    .agent-controls > .nested[hidden] {
+      block-size: 0;
+      margin-block-start: 0;
+      padding-block-start: 0;
+    }
+
+    @starting-style {
+      .agent-controls > .nested:not([hidden]) {
+        block-size: 0;
+        margin-block-start: 0;
+        padding-block-start: 0;
+      }
+    }
+  }
+}

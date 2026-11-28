@@ -1,0 +1,14 @@
+**/node_modules
+app/dist
+app/dist-server
+.git
+.env
+.env.*
+.secrets
+.demo
+docs
+tests
+**/*.test.ts
+**/*.test.mjs
+explorer/tests
+explorer/test.mjs

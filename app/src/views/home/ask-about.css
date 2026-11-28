@@ -1,0 +1,34 @@
+/* "Ask" (AskAboutButton.tsx), at the end of each Home card header and on Search. */
+.ask-about {
+  block-size: var(--control-h-sm);
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .ask-about:hover:not(:disabled) {
+    background: var(--surface-2);
+    color: var(--fg);
+  }
+}
+
+/* Disabled while the card loads. */
+.ask-about:disabled {
+  color: var(--fg-subtle);
+  cursor: default;
+}
+
+/* Touch: a 44 px hit area. The text stays quiet. */
+@media (pointer: coarse) {
+  .ask-about {
+    block-size: 44px;
+    min-inline-size: 44px;
+  }
+}

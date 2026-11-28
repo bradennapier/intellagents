@@ -1,0 +1,207 @@
+import { formatCompact, formatNumber, formatRate, formatUsd, toNumber } from '../../data/format'
+import { GlossaryTerm } from '../../data/glossary'
+import { cachedInputShare, sumTokenParts, TOKEN_PARTS, type TokenParts } from '../../data/token-parts'
+import { FilterOrigin } from '../../shell/filters'
+import { SessionOrigin } from '../../shell/tokens/tokens'
+
+type Row = Readonly<Record<string, unknown>>
+
+const num = (row: Row, key: string) => toNumber(row[key]) ?? 0
+const total = (rows: readonly Row[], key: string) => rows.reduce((sum, row) => sum + num(row, key), 0)
+
+/** The Home tiles: `overview_totals` (one row per harness) summed over the range. */
+export interface HomeTotals {
+  sessions: number
+  subagents: number
+  prompts: number
+  toolCalls: number
+  toolErrors: number
+  requests: number
+  /** All input per request: (uncached input + cache writes + cache reads) ÷ requests. 0 without requests. */
+  avgContext: number
+  parts: TokenParts
+  /** Cache reads ÷ all input, or null without input. */
+  cachedShare: number | null
+  /** The query's own `fresh_tokens` column, summed. */
+  freshTokens: number
+}
+
+export function homeTotals(rows: readonly Row[]): HomeTotals {
+  const parts = sumTokenParts(rows)
+  const requests = total(rows, 'requests')
+  const input = parts.input_tokens + parts.cache_write_tokens + parts.cache_read_tokens
+  return {
+    sessions: total(rows, 'sessions'),
+    subagents: total(rows, 'subagents'),
+    prompts: total(rows, 'prompts'),
+    toolCalls: total(rows, 'tool_calls'),
+    toolErrors: total(rows, 'tool_errors'),
+    requests,
+    avgContext: requests ? input / requests : 0,
+    parts,
+    cachedShare: cachedInputShare(parts),
+    freshTokens: total(rows, 'fresh_tokens'),
+  }
+}
+
+/** The "Origin filter hides N … sessions" note, or null when the filter hides nothing. */
+export interface HiddenSessions {
+  count: number
+  /** The origin the filter hides. */
+  hidden: SessionOrigin
+  /** Automated kinds when automated sessions are hidden: "3 scripts, 2 security reviews". Empty otherwise. */
+  kinds: string
+}
+
+/**
+ * How many sessions the origin filter hides, from `session_origins` (which ignores the origin filter). The old logic: `explorer/public/pages.js:76-85`.
+ * Returns null for "All sessions", and when nothing is hidden.
+ */
+export function hiddenSessions(rows: readonly Row[], origin: FilterOrigin): HiddenSessions | null {
+  if (origin === FilterOrigin.All) return null
+  const automated = rows.filter((row) => row.origin === SessionOrigin.Automated)
+  if (origin === FilterOrigin.Automated) {
+    const count = total(
+      rows.filter((row) => row.origin === SessionOrigin.Interactive),
+      'sessions',
+    )
+    return count ? { count, hidden: SessionOrigin.Interactive, kinds: '' } : null
+  }
+  const count = total(automated, 'sessions')
+  if (!count) return null
+  const kinds = automated
+    .map(
+      (row) =>
+        `${formatNumber(num(row, 'sessions'))} ${row.automation === 'security-review' ? 'security reviews' : 'scripts'}`,
+    )
+    .join(', ')
+  return { count, hidden: SessionOrigin.Automated, kinds }
+}
+
+/** One line per token part: "Cache reads 1.2B", for the "Ask about this" summary of the totals. */
+const partsLine = (parts: TokenParts): string =>
+  TOKEN_PARTS.map((part) => `${part.text} ${formatCompact(parts[part.key])}`).join(', ')
+
+/** The "Ask about this" summary of the tiles. Kept short: the whole agent context is capped at 8 KB. */
+export function totalsSummary(totals: HomeTotals, cost: number | null = null): string {
+  return [
+    ...(cost ? [`cost ${formatUsd(cost)} (Claude Code sessions with telemetry only)`] : []),
+    `${formatNumber(totals.sessions)} sessions with ${formatNumber(totals.subagents)} subagents`,
+    `${formatNumber(totals.prompts)} prompts`,
+    `${formatNumber(totals.toolCalls)} tool calls with ${formatNumber(totals.toolErrors)} errors`,
+    `${formatNumber(totals.requests)} requests, average context ${formatCompact(totals.avgContext)} tokens`,
+    `tokens: ${partsLine(totals.parts)}`,
+    `cached input ${totals.cachedShare === null ? 'unknown' : formatRate(totals.cachedShare)}, fresh tokens ${formatCompact(totals.freshTokens)}`,
+  ].join('. ')
+}
+
+/** The first `limit` rows as "key (metric value)" items, largest first by `metric`. */
+export function topRows(rows: readonly Row[], metric: string, limit = 8, key = 'key'): string {
+  return rows
+    .slice()
+    .sort((a, b) => num(b, metric) - num(a, metric))
+    .slice(0, limit)
+    .map((row) => `${String(row[key] ?? '') || 'None'} (${formatCompact(num(row, metric))})`)
+    .join(', ')
+}
+
+/** A glossary entry name. */
+type GlossaryName = (typeof GlossaryTerm)[keyof typeof GlossaryTerm]
+
+/** How a cell of the Home totals strip formats its value and its change. */
+export const TotalKind = {
+  /** A count: compact value ("13.5K"), change in percent of the previous value. */
+  Count: 'count',
+  /** US dollars: "$41.20", change in percent of the previous value. */
+  Usd: 'usd',
+} as const
+export type TotalKind = (typeof TotalKind)[keyof typeof TotalKind]
+
+/** One cell of the Home totals strip. */
+export interface TotalCell {
+  label: string
+  /** The glossary entry that the label opens. */
+  term?: GlossaryName
+  kind: TotalKind
+  value: number | null
+  /** The value as the cell shows it. */
+  display: string
+  /** The exact value, for the tooltip. */
+  exact: string
+  /** The change against the previous period: "+12%", "No change" or "From 0". The strip heading names the period. Null when the range has no previous period or the previous totals have not loaded. */
+  change: string | null
+}
+
+const changeLine = (current: number, before: number | null): string | null => {
+  if (before === null) return null
+  const difference = current - before
+  if (Math.abs(difference) < 1e-9) return 'No change'
+  if (before === 0) return 'From 0'
+  return `${difference > 0 ? '+' : '−'}${Math.round((Math.abs(difference) / before) * 100)}%`
+}
+
+/** The cost of the range and of the previous period, from `compare_cost` (Claude Code telemetry only). */
+export interface CostTotals {
+  now: number
+  /** Null when the range has no previous period or it has not loaded. */
+  before: number | null
+}
+
+/**
+ * The cells of the Home totals strip, each with its change against the previous period of the same length (audit S10).
+ * - The order answers "how much": sessions, the token amounts, then the activity counts, then cost.
+ * - Cost shows only when the range has a cost (`cost.now > 0`): only Claude Code sessions with telemetry have one.
+ * - Cached input and average context are in the "Cache and context" card, prompts and subagents in the exact-value tooltip of Sessions.
+ * @param before the totals of the previous period (`QueryPeriod.Previous`), or null.
+ * @param period "previous 30 days" (`previousRangeText`), or null when the range has no previous period: then no cell has a change.
+ */
+export function totalCells(
+  totals: HomeTotals,
+  before: HomeTotals | null,
+  period: string | null,
+  cost: CostTotals | null = null,
+): TotalCell[] {
+  const count = (label: string, pick: (entry: HomeTotals) => number, term?: GlossaryName, extra = ''): TotalCell => {
+    const value = pick(totals)
+    return {
+      label,
+      kind: TotalKind.Count,
+      value,
+      display: formatCompact(value),
+      exact: `${formatNumber(value)}${extra}`,
+      change: period && before ? changeLine(value, pick(before)) : null,
+      ...(term ? { term } : {}),
+    }
+  }
+  const cells = [
+    count(
+      'Sessions',
+      (entry) => entry.sessions,
+      GlossaryTerm.Session,
+      ` sessions, ${formatNumber(totals.subagents)} subagents, ${formatNumber(totals.prompts)} prompts`,
+    ),
+    count('Fresh tokens', (entry) => entry.freshTokens, GlossaryTerm.FreshTokens),
+    count('Output tokens', (entry) => entry.parts.output_tokens, GlossaryTerm.OutputTokens),
+    count('Cache reads', (entry) => entry.parts.cache_read_tokens, GlossaryTerm.CacheReadTokens),
+    count('Requests', (entry) => entry.requests, GlossaryTerm.Requests),
+    count('Tool calls', (entry) => entry.toolCalls, GlossaryTerm.ToolCalls),
+    count(
+      'Tool errors',
+      (entry) => entry.toolErrors,
+      GlossaryTerm.ToolCalls,
+      ` of ${formatNumber(totals.toolCalls)} tool calls`,
+    ),
+  ]
+  if (cost && cost.now > 0) {
+    cells.push({
+      label: 'Cost',
+      term: GlossaryTerm.CostUsd,
+      kind: TotalKind.Usd,
+      value: cost.now,
+      display: cost.now >= 10_000 ? `$${formatCompact(cost.now)}` : formatUsd(cost.now),
+      exact: `${formatUsd(cost.now)}, Claude Code sessions with telemetry only`,
+      change: period ? (cost.before === 0 ? 'None before' : changeLine(cost.now, cost.before)) : null,
+    })
+  }
+  return cells
+}

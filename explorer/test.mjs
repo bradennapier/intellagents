@@ -1,0 +1,10 @@
+// Entry for `node --test explorer/`: Node 24 runs the folder's package.json "main", so this file imports every test file.
+import './tests/auth.mjs'
+import './tests/agent-tokens.mjs'
+import './tests/queries.mjs'
+import './tests/params.mjs'
+import './tests/group.mjs'
+import './tests/identifiers.mjs'
+import './tests/api.mjs'
+import './tests/ask-routes.mjs'
+import './tests/media.mjs'

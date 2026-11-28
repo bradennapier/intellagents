@@ -1,0 +1,302 @@
+import './explain.css'
+import { Link } from '@tanstack/react-router'
+import { XIcon } from 'lucide-react'
+import { type MouseEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useSavedQuery } from '../../data/client'
+import { SessionLink } from '../../data/session-links'
+import { formatCompact, formatNumber, toNumber } from '../../data/format'
+import { GROUP_LABELS } from '../../data/labels'
+import { Dimension, Metric } from '../../data/metrics'
+import { SearchKind } from '../../views/search/search'
+import { useLightDismiss, usePhone } from '../phone'
+import { Sheet, SheetSize } from '../sheet/Sheet'
+import { Tip } from '../tip/Tip'
+import { FlagChips, OriginChip, TokenBar } from '../tokens/tokens'
+import { IgnoresNote, Spinner } from '../View'
+import { closeExplain, type ExplainSlice, useExplainSlice } from './explain'
+import { EXPLAIN_LIST_MAX, ExplainSection, groupPrompts, promptQuery, rankTrees, sectionRows } from './explain-model'
+
+type Row = Readonly<Record<string, unknown>>
+
+const EXPLAIN_QUERY = 'explain_slice'
+/** The saved query that a shell program row opens, with `?p.program=`. */
+const SHELL_COMMANDS_QUERY = 'shell_commands'
+
+const num = (row: Row, key: string) => toNumber(row[key]) ?? 0
+const plural = (count: number, one: string, many: string) => `${formatNumber(count)} ${count === 1 ? one : many}`
+
+/** A plain left click on a link: the page navigates here, so the panel closes. A modified click opens a new tab and keeps the panel. */
+const isPlainLinkClick = (event: MouseEvent) =>
+  event.button === 0 &&
+  !event.metaKey &&
+  !event.ctrlKey &&
+  !event.shiftKey &&
+  !event.altKey &&
+  event.target instanceof Element &&
+  event.target.closest('a[href]') !== null
+
+/**
+ * The "why" panel: what happened in one slice (the old `openExplain`, `explorer/public/explain.js`).
+ * - A modal `<dialog>` opened with `showModal()`: Escape, the back gesture and a backdrop click ({@link useLightDismiss}) close it, and the browser returns focus to the bar or row.
+ * - It keeps the last slice while it closes, so the exit animation does not show an empty panel.
+ * - `AppShell` mounts it once. Callers open it with `useExplain()`.
+ * - On a phone the same content opens in the shared {@link Sheet} ({@link ExplainSheet}), not in this side panel.
+ */
+export function ExplainPanel() {
+  const slice = useExplainSlice()
+  const [shown, setShown] = useState<ExplainSlice | null>(slice)
+  if (slice && slice !== shown) setShown(slice)
+  if (usePhone()) return <ExplainSheet slice={slice} shown={shown} />
+  return <ExplainDialog slice={slice} shown={shown} />
+}
+
+const sliceTitle = (shown: ExplainSlice | null) =>
+  shown ? `${GROUP_LABELS[shown.dim] ?? shown.dim}: ${shown.value === '' ? 'None' : shown.value}` : 'Details'
+const sliceKey = (shown: ExplainSlice) => `${shown.dim}\u0000${shown.value}\u0000${JSON.stringify(shown.extra ?? {})}`
+
+/**
+ * The phone form of the "why" panel: the same body in the shared bottom sheet (mobile/MOBILE.md, lane `m-charts`, item 2).
+ * - `shown` keeps the last slice while the sheet closes, so the exit motion does not show an empty sheet.
+ * - The sheet closes itself when a link changes the page path. A link that keeps the path (Compare to Compare) closes it here.
+ */
+function ExplainSheet({ slice, shown }: { slice: ExplainSlice | null; shown: ExplainSlice | null }) {
+  return (
+    <Sheet
+      open={slice !== null}
+      onClose={closeExplain}
+      title={sliceTitle(shown)}
+      size={SheetSize.Content}
+      className="explain-sheet"
+    >
+      <div
+        className="sheet-pad explain-sheet-body"
+        onClick={(event) => {
+          if (isPlainLinkClick(event)) closeExplain()
+        }}
+      >
+        {shown?.when ? <p className="explain-when">{shown.when}</p> : null}
+        {shown ? <ExplainBody key={sliceKey(shown)} slice={shown} /> : null}
+      </div>
+    </Sheet>
+  )
+}
+
+function ExplainDialog({ slice, shown }: { slice: ExplainSlice | null; shown: ExplainSlice | null }) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  const dismiss = useLightDismiss()
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    if (slice && !dialog.open) dialog.showModal()
+    if (!slice && dialog.open) dialog.close()
+  }, [slice])
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="explain-panel"
+      aria-labelledby={titleId}
+      onClose={closeExplain}
+      onPointerDown={dismiss.onPointerDown}
+      onClick={(event) => {
+        dismiss.onClick(event)
+        if (isPlainLinkClick(event)) closeExplain()
+      }}
+    >
+      <header className="explain-head">
+        <h2 id={titleId}>{sliceTitle(shown)}</h2>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Close the panel"
+          onClick={() => dialogRef.current?.close()}
+        >
+          <XIcon aria-hidden />
+        </button>
+      </header>
+      {shown?.when ? <p className="explain-when">{shown.when}</p> : null}
+      {shown ? <ExplainBody key={sliceKey(shown)} slice={shown} /> : null}
+    </dialog>
+  )
+}
+
+function ExplainBody({ slice }: { slice: ExplainSlice }) {
+  const params = useMemo(() => ({ group: slice.dim, value: slice.value, ...slice.extra }), [slice])
+  const result = useSavedQuery(EXPLAIN_QUERY, { params })
+  const error = result.error ?? result.catalogError
+  if (error) {
+    return (
+      <p role="alert" className="explain-error">
+        {error.message}
+      </p>
+    )
+  }
+  if (!result.data || result.isPlaceholderData) {
+    return (
+      <p className="explain-loading">
+        <Spinner label="Loading the details" />
+        Loading the details.
+      </p>
+    )
+  }
+  const { rows, elapsedMs } = result.data
+  return (
+    <div className="explain-body">
+      <IgnoresNote filters={result.ignored} />
+      <ExplainSections rows={rows} />
+      {elapsedMs !== undefined ? (
+        <p className="explain-foot">{(elapsedMs / 1000).toFixed(1)} s in ClickHouse.</p>
+      ) : null}
+    </div>
+  )
+}
+
+function Section({ title, term, children }: { title: string; term?: string; children: ReactNode }) {
+  const id = useId()
+  return (
+    <section className="explain-sec" aria-labelledby={id}>
+      <h3 id={id}>
+        {title}
+        {term ? (
+          <>
+            {' '}
+            <Tip term={term} />
+          </>
+        ) : null}
+      </h3>
+      {children}
+    </section>
+  )
+}
+
+function ExplainSections({ rows }: { rows: readonly Row[] }) {
+  const trees = rankTrees(rows)
+  const prompts = groupPrompts(trees)
+  return (
+    <>
+      <p className="explain-sum">{plural(trees.length, 'session tree', 'session trees')} in this slice.</p>
+      <Section title="Top sessions by fresh tokens" term="fresh_tokens">
+        {trees.length ? (
+          <ol className="explain-list">
+            {trees.slice(0, EXPLAIN_LIST_MAX).map((tree) => {
+              const id = String(tree.key ?? '')
+              return (
+                <li key={id}>
+                  <SessionLink
+                    className="explain-link"
+                    sessionId={id}
+                    title={typeof tree.label === 'string' ? tree.label : undefined}
+                  />
+                  <p className="explain-meta">
+                    <OriginChip origin={tree.origin} automation={tree.automation} />
+                    {`${plural(num(tree, 'requests'), 'request', 'requests')}, ${formatCompact(num(tree, 'avg_context_tokens'))} average context, ${plural(num(tree, 'calls'), 'tool call', 'tool calls')}, ${plural(num(tree, 'errors'), 'error', 'errors')}`}
+                  </p>
+                  <FlagChips row={tree} sessionId={id} />
+                  <TokenBar row={tree} compact />
+                </li>
+              )
+            })}
+          </ol>
+        ) : (
+          <p className="explain-none">No sessions.</p>
+        )}
+      </Section>
+      <Section title="Most common first prompts">
+        {prompts.length ? (
+          <ol className="explain-list">
+            {prompts.map((prompt) => (
+              <li key={prompt.text}>
+                <Link
+                  className="explain-link"
+                  to="/search"
+                  search={{ q: promptQuery(prompt.text), kind: SearchKind.Prompt }}
+                >
+                  {prompt.text}
+                </Link>
+                <p className="explain-meta">{`${plural(prompt.trees, 'tree', 'trees')}, ${formatCompact(prompt.fresh)} fresh tokens, ${formatCompact(prompt.cacheReads)} cache reads`}</p>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="explain-none">No prompts.</p>
+        )}
+      </Section>
+      <CallSection
+        title="Top tools"
+        term="tool_calls"
+        rows={sectionRows(rows, ExplainSection.Tool)}
+        link={(key) => (
+          <Link className="explain-link" to="/search" search={{ q: key, kind: SearchKind.ToolInput }}>
+            {key}
+          </Link>
+        )}
+      />
+      <CallSection
+        title="Top shell programs"
+        term="program"
+        rows={sectionRows(rows, ExplainSection.Program)}
+        link={(key) => (
+          <Link
+            className="explain-link"
+            to="/query/$name"
+            params={{ name: SHELL_COMMANDS_QUERY }}
+            search={{ 'p.program': key }}
+          >
+            {key}
+          </Link>
+        )}
+      />
+      <CallSection
+        title="Top subagent types"
+        term="subagents"
+        subagents
+        rows={sectionRows(rows, ExplainSection.AgentType)}
+        link={(key) => (
+          <Link className="explain-link" to="/compare" search={{ metric: Metric.Subagents, dim: Dimension.AgentType }}>
+            {key}
+          </Link>
+        )}
+      />
+    </>
+  )
+}
+
+/** Tools, shell programs or subagent types: a link per row, with its calls and trees (the old `simple()` section). */
+function CallSection({
+  title,
+  term,
+  rows,
+  link,
+  subagents = false,
+}: {
+  title: string
+  term: string
+  rows: readonly Row[]
+  link: (key: string) => ReactNode
+  subagents?: boolean
+}) {
+  return (
+    <Section title={title} term={term}>
+      {rows.length ? (
+        <ol className="explain-list">
+          {rows.map((row) => {
+            const key = String(row.key ?? '')
+            const extra = subagents
+              ? `, ${formatCompact(num(row, 'cache_read_tokens'))} cache reads, ${formatCompact(num(row, 'avg_context_tokens'))} average context`
+              : ''
+            return (
+              <li key={key}>
+                {key ? link(key) : <span className="explain-link">None</span>}
+                <p className="explain-meta">{`${plural(num(row, 'calls'), subagents ? 'subagent' : 'call', subagents ? 'subagents' : 'calls')} in ${plural(num(row, 'sessions'), 'tree', 'trees')}${extra}`}</p>
+              </li>
+            )
+          })}
+        </ol>
+      ) : (
+        <p className="explain-none">No items for this selection.</p>
+      )}
+    </Section>
+  )
+}

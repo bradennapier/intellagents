@@ -1,0 +1,199 @@
+.ask-settings-dialog {
+  position: fixed;
+  inset: 0;
+  inline-size: min(34rem, calc(100% - 1.5rem));
+  max-block-size: calc(100dvh - 1.5rem);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+  color: var(--fg);
+  font-size: var(--text-md);
+}
+
+.ask-settings-dialog::backdrop {
+  background: rgb(4 6 10 / 0.52);
+}
+
+.ask-settings-form {
+  display: flex;
+  flex-direction: column;
+  max-block-size: calc(100dvh - 1.5rem - 2px);
+}
+
+.ask-settings-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-block-end: 1px solid var(--border);
+}
+
+.ask-settings-head h2 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+}
+
+.ask-settings-head p {
+  margin: var(--space-1) 0 0;
+  color: var(--fg-muted);
+}
+
+.ask-settings-body {
+  min-block-size: 0;
+  padding: var(--space-4) var(--space-5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.ask-settings-body fieldset {
+  margin: 0 0 var(--space-5);
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ask-settings-body legend,
+.ask-settings-limits summary {
+  padding: 0;
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
+  font-size: var(--text-lg);
+}
+
+.ask-setting-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(10.5rem, 42%);
+  align-items: start;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  border-block-end: 1px solid var(--border);
+}
+
+.ask-setting-label label {
+  display: block;
+  color: var(--fg);
+  font-weight: var(--weight-medium);
+}
+
+.ask-setting-label p {
+  margin: var(--space-0_5) 0 0;
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+}
+
+.ask-setting-row select,
+.ask-setting-row input[type='number'] {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 2rem;
+  padding-inline: var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+
+.ask-setting-row input[type='checkbox'] {
+  inline-size: 1.15rem;
+  block-size: 1.15rem;
+  justify-self: end;
+  margin: var(--space-1) 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ask-settings-limits summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-block-size: 2rem;
+  cursor: pointer;
+  list-style: none;
+}
+
+.ask-settings-limits summary::-webkit-details-marker {
+  display: none;
+}
+
+.ask-settings-limits summary svg {
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+}
+
+.ask-settings-limits[open] summary svg {
+  rotate: 90deg;
+}
+
+.ask-settings-error,
+.ask-settings-status:not(:empty) {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-sm);
+}
+
+.ask-settings-error {
+  color: var(--warn);
+}
+
+.ask-settings-status:empty {
+  margin: 0;
+}
+
+.ask-settings-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+  border-block-start: 1px solid var(--border);
+}
+
+.ask-settings-actions button {
+  min-block-size: 2rem;
+  padding-inline: var(--space-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.ask-settings-actions .ask-settings-reset {
+  margin-inline-end: auto;
+  padding-inline: var(--space-1);
+  border-color: transparent;
+  color: var(--fg-muted);
+}
+
+.ask-settings-actions .ask-settings-save {
+  border-color: var(--accent);
+  background: var(--accent-solid);
+  color: var(--accent-fg);
+}
+
+@media (width < 32rem) {
+  .ask-settings-head,
+  .ask-settings-body,
+  .ask-settings-actions {
+    padding-inline: var(--space-3);
+  }
+
+  .ask-setting-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+
+  .ask-setting-row:has(input[type='checkbox']) {
+    grid-template-columns: 1fr auto;
+  }
+}

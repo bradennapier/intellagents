@@ -1,0 +1,37 @@
+# Claude Code and Codex send OTLP/HTTP here. compose.yaml publishes port 4318 on 127.0.0.1 only.
+# This file is mounted read-only, so ${env:...} is safe here (it is not Compose text).
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+        # Clients send "Authorization: Bearer <ingest password>" (idb capture on writes it).
+        auth:
+          authenticator: bearertokenauth
+processors:
+  # Codex writes one record per stream event. Advisor round 2 tested this exact path.
+  filter/codex_sse:
+    error_mode: ignore
+    logs:
+      log_record:
+        - 'attributes["event.name"] == "codex.sse_event"'
+exporters:
+  clickhouse:
+    endpoint: tcp://db:9000?dial_timeout=10s
+    database: otel
+    username: otel
+    password: ${env:IDB_OTEL_PASSWORD}
+    create_schema: true
+    sending_queue:
+      batch:
+        flush_timeout: 5s
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+  bearertokenauth:
+    token: ${env:IDB_OTLP_TOKEN}
+service:
+  extensions: [health_check, bearertokenauth]
+  pipelines:
+    logs: { receivers: [otlp], processors: [filter/codex_sse], exporters: [clickhouse] }
+    metrics: { receivers: [otlp], exporters: [clickhouse] }

@@ -1,0 +1,294 @@
+/* The Queries index and the saved-query runner (QueriesPage.tsx). */
+
+.queries,
+.query-runner,
+.query-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+:is(.queries, .query-runner) .view-header {
+  margin-block-end: 0;
+}
+
+/* Index: a table of name and one-line summary on the shared result-table look. The summary takes the free width and cuts with an ellipsis. */
+.query-index .result-table-scroll {
+  max-block-size: none;
+}
+
+.query-index table {
+  inline-size: 100%;
+}
+
+.query-index tbody th a {
+  color: var(--fg);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .query-index tbody th a:hover {
+    text-decoration: underline;
+  }
+}
+
+.query-index-summary {
+  inline-size: 100%;
+  color: var(--fg-muted);
+}
+
+.query-index-summary .cell-clip {
+  inline-size: 0;
+  min-inline-size: 100%;
+  max-inline-size: none;
+}
+
+.query-index-bad {
+  margin-inline-start: var(--space-2);
+  color: var(--error);
+  font-size: var(--text-sm);
+}
+
+/* Runner: the result, then the list. The list moves to the end of the row when the view is wide; its DOM order stays after the runner. */
+.queries-view {
+  container: queries / inline-size;
+}
+
+.query-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+@container queries (width >= 1000px) {
+  .query-layout {
+    grid-template-columns: minmax(0, 1fr) 17rem;
+    align-items: start;
+  }
+
+  .query-list {
+    position: sticky;
+    inset-block-start: calc(var(--topbar-h) + 16px);
+    max-block-size: calc(100dvh - var(--topbar-h) - 32px);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+.query-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.query-list h2 {
+  margin: 0;
+  padding-inline: var(--space-2);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.query-list ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0_5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.query-list a {
+  display: flex;
+  flex-direction: column;
+  min-block-size: var(--control-h);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  font-size: var(--text-md);
+  text-decoration: none;
+}
+
+.query-list a small {
+  color: var(--fg-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+@media (hover: hover) {
+  .query-list a:hover {
+    background: var(--surface-2);
+  }
+}
+
+.query-list a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.query-list a[aria-current='page'] {
+  background: var(--accent-wash);
+  box-shadow: inset 3px 0 0 var(--accent);
+  font-weight: var(--weight-semibold);
+}
+
+/* Parameter form: labels stay on one line, so every control in a row sits on one baseline. */
+.query-form {
+  align-items: flex-end;
+}
+
+.query-form .view-field > label {
+  white-space: nowrap;
+}
+
+.query-check {
+  min-block-size: var(--control-h);
+}
+
+.query-check input {
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+  min-block-size: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.query-check label {
+  color: var(--fg);
+  font-size: var(--text-md);
+}
+
+.query-limits {
+  flex-basis: 100%;
+  order: 1;
+}
+
+.query-limits summary {
+  inline-size: fit-content;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+.query-limits[open] summary {
+  margin-block-end: var(--space-2);
+}
+
+.query-limits .view-field-hint {
+  margin: 0 0 var(--space-2);
+}
+
+.query-result-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+/* The SQL text opens to its natural height (`details.disclose`, shell/motion.css). */
+.query-sql {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.query-sql summary {
+  min-block-size: var(--control-h-sm);
+  padding: var(--space-2) var(--space-3);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.query-sql summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-md);
+}
+
+.query-sql pre {
+  max-block-size: 60vh;
+  margin: 0;
+  padding: var(--space-3) var(--space-3);
+  overflow: auto;
+  border-block-start: 1px solid var(--border);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  tab-size: 2;
+}
+
+/*
+ * Phone (mobile/MOBILE.md "Tables" item 3): the index rows are blocks (the list form of table.css) with the summary on 2 lines, and the parameter form is one column.
+ * - The "Limits" group stays closed unless a limit differs from its default (QueryRunner).
+ */
+@media (width < 720px) {
+  .query-index tbody tr > [data-list-key] {
+    flex: 1 0 100%;
+    color: var(--fg-muted);
+    white-space: normal;
+  }
+
+  .query-index[data-list] .query-index-summary .cell-clip {
+    display: -webkit-box;
+    inline-size: auto;
+    min-inline-size: 0;
+    max-inline-size: none;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+  }
+
+  .query-form {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+  }
+
+  .query-limits {
+    flex-basis: auto;
+  }
+
+  .query-form > .view-field:not(.view-field-inline),
+  .query-form .query-limits .view-field:not(.view-field-inline) {
+    inline-size: 100%;
+  }
+
+  .query-form .view-field > label {
+    white-space: normal;
+  }
+
+  .query-form .query-limits .view-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .query-limits summary {
+    inline-size: auto;
+    min-block-size: var(--control-h);
+    padding-block: var(--space-3);
+  }
+
+  .query-form > .view-button {
+    justify-content: center;
+    order: 2;
+  }
+
+  .query-sql summary {
+    min-block-size: var(--control-h);
+    padding-block: var(--space-3);
+  }
+
+  .query-sql pre {
+    max-block-size: 60dvh;
+  }
+}

@@ -1,0 +1,176 @@
+/* Compare and Distributions (U7a). */
+
+.compare-view > :is(.compare-controls, .compare-note, .compare-card-frame) {
+  margin-block-end: var(--space-4);
+}
+
+.compare-controls select {
+  max-inline-size: 100%;
+}
+
+.compare-note {
+  margin: 0;
+  max-inline-size: 80ch;
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+  text-wrap: pretty;
+}
+
+.compare-result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.compare-result h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.compare-loading,
+.compare-empty {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--fg-subtle);
+}
+
+/* Distributions per session tree. */
+
+.dists {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-block-start: var(--space-8);
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--border);
+}
+
+.dists-head h2 {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+}
+
+.dists-head p {
+  margin: var(--space-1) 0 0;
+  max-inline-size: 80ch;
+  color: var(--fg-muted);
+  font-size: var(--text-md);
+}
+
+/* 4 histograms: 1, 2 or 4 columns, never 3, so the last row has no hole. */
+.dist-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+@container analytics (width >= 48rem) {
+  .dist-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container analytics (width >= 90rem) {
+  .dist-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.dist-card h3 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.dist-switch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.dist-list {
+  display: grid;
+  gap: var(--space-0_5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dist-row {
+  display: grid;
+  grid-template-columns: 9.5em minmax(0, 1fr) 4.5em 3.8em;
+  gap: var(--space-2);
+  align-items: center;
+  min-block-size: var(--control-h);
+  padding: var(--space-1) var(--space-1);
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  a.dist-row:hover {
+    background: var(--accent-wash);
+  }
+}
+
+.dist-row[data-empty] {
+  color: var(--fg-subtle);
+}
+
+.dist-track {
+  block-size: 12px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+
+/* `--l` is the bar length, 0 to 1. A clip, not a width, so a length change repaints the bar and never lays out the card. */
+.dist-fill {
+  display: block;
+  block-size: 100%;
+  background: var(--c, var(--accent));
+  clip-path: inset(0 calc((1 - var(--l, 0)) * 100%) 0 0 round 0 3px 3px 0);
+}
+
+.dist-value,
+.dist-share {
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.dist-share {
+  color: var(--fg-subtle);
+}
+
+@container card (width < 380px) {
+  .dist-row {
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+    row-gap: var(--space-1);
+  }
+
+  .dist-track {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    block-size: 6px;
+  }
+}
+
+/* Bars grow from the baseline when they enter and move to a new length after a "Count by" switch (modern-web-guidance "animate-element-entry-exit"). */
+@media (prefers-reduced-motion: no-preference) {
+  .dist-fill {
+    transition: clip-path var(--duration-base) var(--ease-out);
+
+    @starting-style {
+      clip-path: inset(0 100% 0 0 round 0 3px 3px 0);
+    }
+  }
+}

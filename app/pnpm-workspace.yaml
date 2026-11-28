@@ -1,0 +1,7 @@
+minimumReleaseAgeExclude:
+  - '@tanstack/ai-anthropic@1.2.0'
+  - '@tanstack/ai-client@1.1.1'
+  - '@tanstack/ai@1.5.0'
+overrides:
+  '@tanstack/ai': '1.5.0'
+  '@tanstack/ai-client': '1.1.1'

@@ -1,0 +1,20 @@
+.shell-failure-controls {
+  margin-block: var(--space-4);
+}
+.shell-failure-controls label {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.shell-failure-controls select {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin-block-start: var(--space-2);
+  min-block-size: var(--control-h);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  color: var(--fg);
+  background: var(--surface);
+  font: inherit;
+}

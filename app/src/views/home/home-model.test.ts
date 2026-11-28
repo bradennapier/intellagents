@@ -1,0 +1,139 @@
+import { describe, expect, it } from 'vitest'
+import { FilterOrigin } from '../../shell/filters'
+import { hiddenSessions, homeTotals, type TotalCell, totalCells } from './home-model'
+
+const parts = (input: number, cacheWrite: number, cacheRead: number, output: number) => ({
+  input_tokens: input,
+  cache_write_tokens: cacheWrite,
+  cache_read_tokens: cacheRead,
+  output_tokens: output,
+})
+
+describe('homeTotals', () => {
+  it('sums the harness rows and keeps the four parts apart', () => {
+    const totals = homeTotals([
+      {
+        sessions: 2,
+        subagents: 1,
+        prompts: 5,
+        tool_calls: 10,
+        tool_errors: 1,
+        requests: 4,
+        fresh_tokens: 30,
+        ...parts(10, 10, 80, 10),
+      },
+      {
+        sessions: 1,
+        subagents: 0,
+        prompts: 2,
+        tool_calls: 3,
+        tool_errors: 0,
+        requests: 1,
+        fresh_tokens: 5,
+        ...parts(0, 0, 100, 5),
+      },
+    ])
+    expect(totals.sessions).toBe(3)
+    expect(totals.parts).toEqual(parts(10, 10, 180, 15))
+    expect(totals.avgContext).toBe(200 / 5)
+    expect(totals.cachedShare).toBeCloseTo(180 / 200)
+    expect(totals.freshTokens).toBe(35)
+  })
+
+  it('has no average context and no share without requests or input', () => {
+    const totals = homeTotals([])
+    expect(totals.avgContext).toBe(0)
+    expect(totals.cachedShare).toBeNull()
+  })
+})
+
+describe('hiddenSessions', () => {
+  const rows = [
+    { origin: 'interactive', automation: '', sessions: 40 },
+    { origin: 'automated', automation: 'script', sessions: 3 },
+    { origin: 'automated', automation: 'security-review', sessions: 2 },
+  ]
+
+  it('counts the automated sessions behind the default filter, with their kinds', () => {
+    expect(hiddenSessions(rows, FilterOrigin.Interactive)).toEqual({
+      count: 5,
+      hidden: 'automated',
+      kinds: '3 scripts, 2 security reviews',
+    })
+  })
+
+  it('counts the interactive sessions behind the automated filter', () => {
+    expect(hiddenSessions(rows, FilterOrigin.Automated)).toEqual({ count: 40, hidden: 'interactive', kinds: '' })
+  })
+
+  it('hides nothing for all sessions, or when the other origin is empty', () => {
+    expect(hiddenSessions(rows, FilterOrigin.All)).toBeNull()
+    expect(hiddenSessions(rows.slice(0, 1), FilterOrigin.Interactive)).toBeNull()
+  })
+})
+
+describe(totalCells.name, () => {
+  const row = (sessions: number, cacheRead: number) => ({
+    sessions,
+    subagents: 0,
+    prompts: 0,
+    tool_calls: 0,
+    tool_errors: 0,
+    requests: 1,
+    fresh_tokens: 0,
+    ...parts(100 - cacheRead, 0, cacheRead, 0),
+  })
+  const cell = (cells: TotalCell[], label: string) => cells.find((entry) => entry.label === label)
+
+  it('compares each count with the previous period of the same length', () => {
+    const cells = totalCells(homeTotals([row(112, 50)]), homeTotals([row(100, 40)]), 'previous 30 days')
+    expect(cell(cells, 'Sessions')).toMatchObject({
+      display: '112',
+      exact: '112 sessions, 0 subagents, 0 prompts',
+      change: '+12%',
+    })
+    expect(cell(cells, 'Cache reads')?.change).toBe('+25%')
+  })
+
+  it('has no change line without a previous period', () => {
+    expect(totalCells(homeTotals([row(5, 0)]), null, null).every((entry) => entry.change === null)).toBe(true)
+  })
+
+  it('says when the previous period had none', () => {
+    expect(
+      cell(totalCells(homeTotals([row(5, 0)]), homeTotals([row(0, 0)]), 'previous 7 days'), 'Sessions')?.change,
+    ).toBe('From 0')
+  })
+})
+
+describe('totalCells cost', () => {
+  const totals = homeTotals([])
+  it('adds a cost cell only when the range has a cost', () => {
+    expect(totalCells(totals, null, null, { now: 0, before: null }).some((entry) => entry.label === 'Cost')).toBe(false)
+    expect(
+      totalCells(totals, totals, 'previous 7 days', { now: 41.2, before: 20.6 }).find(
+        (entry) => entry.label === 'Cost',
+      ),
+    ).toMatchObject({ display: '$41.20', change: '+100%' })
+  })
+
+  it('says when the previous period had no cost: telemetry started later', () => {
+    expect(
+      totalCells(totals, totals, 'previous 7 days', { now: 3, before: 0 }).find((entry) => entry.label === 'Cost')
+        ?.change,
+    ).toBe('None before')
+  })
+
+  it('shows the 8 cells that answer "how much"', () => {
+    expect(totalCells(totals, null, null, { now: 1, before: null }).map((entry) => entry.label)).toEqual([
+      'Sessions',
+      'Fresh tokens',
+      'Output tokens',
+      'Cache reads',
+      'Requests',
+      'Tool calls',
+      'Tool errors',
+      'Cost',
+    ])
+  })
+})

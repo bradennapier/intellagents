@@ -1,0 +1,442 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import '../shared/appearance.css';
+
+@source '../node_modules/streamdown/dist/*.js';
+@source '../node_modules/@streamdown/code/dist/*.js';
+@source '../node_modules/@streamdown/mermaid/dist/*.js';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Inter, self-hosted, so private workspaces load the interface font without a font service.
+ * - The family name is the first name of `--interface-font` (`shared/appearance.css`), so this file wins over a copy of Inter installed on the device.
+ * - The production CSP allows it (`font-src 'self'`): `vite.config.ts` never inlines a font as a `data:` URL.
+ */
+@font-face {
+  font-family: 'Inter Variable';
+  src: url('./fonts/inter/inter-latin-wght-normal.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  /*
+   * Depth. A layer shows its height with a 1 px top highlight (`--edge-light`) and a shadow, never with a lighter fill alone.
+   * - `--shadow-card`: an event card in a list of many: 2 soft layers, just enough to lift the card off the page (owner request, 2026-11-19).
+   * - `--shadow-raised`: a panel, an open event card or a sticky bar above the page.
+   * - `--shadow-popover`: a tooltip, a menu or a hover card.
+   * - `--shadow-overlay`: a dialog, the dock or a sheet.
+   */
+  --edge-light: inset 0 1px 0 rgb(255 255 255 / 0.07);
+  /* The inner shadow of a well (`--inset`): the top edge falls into shade. */
+  --shadow-inset: inset 0 1px 3px rgb(0 0 0 / 0.55);
+  --shadow-card: 0 1px 1px rgb(0 0 0 / 0.3), 0 6px 14px -8px rgb(0 0 0 / 0.45);
+  --shadow-raised: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 28px -14px rgb(0 0 0 / 0.6);
+  --shadow-popover: 0 0 0 1px rgb(0 0 0 / 0.4), 0 12px 32px -8px rgb(0 0 0 / 0.62);
+  --shadow-overlay: 0 0 0 1px rgb(0 0 0 / 0.5), 0 28px 72px -16px rgb(0 0 0 / 0.78);
+  --scrim: rgb(4 6 9 / 0.62);
+  /*
+   * Glass. A glass surface is a translucent fill with a light edge and a top highlight. It takes its tone from what is behind it.
+   * - `--glass-panel`: a panel, a card or an event row on the page canvas. No blur: only the page backdrop is behind it.
+   * - `--glass-bar`: a sticky bar that content scrolls under (top bar, reader bar, turn header, list header). Used with `--glass-blur`.
+   * - `--glass-pop`: a popover, a hover card or the dock above the page. Used with `--glass-blur`.
+   * - The values here are the opaque form. The `@supports` block below makes them translucent where `backdrop-filter` exists.
+   * <agent>Blur only a surface that other content can be behind. A blurred element is a containing block for `position: fixed` descendants, so never blur an ancestor of a fixed element that is not in the top layer.</agent>
+   */
+  --glass-panel: var(--surface);
+  --glass-control: var(--surface-2);
+  --glass-bar: var(--bg);
+  --glass-pop: var(--surface-2);
+  /* The edge of a glass surface: one step lighter than `--border`, so it reads as a soft line, not as a frame (owner request, 2026-11-19). */
+  --glass-edge: color-mix(in oklab, #ffffff 4%, var(--border));
+  --glass-shine: inset 0 1px 0 rgb(255 255 255 / 0.05);
+  /* The top highlight of a solid accent control (the primary action). */
+  --shine-strong: inset 0 1px 0 rgb(255 255 255 / 0.18);
+  --glass-blur: none;
+  /*
+   * One overlay surface for every tooltip, hover card, popover, palette and sheet (`shell/overlay.css`, owner rule of 2026-11-19).
+   * - The fill is translucent only together with the blur: the `@supports` block below sets both. Overlays use 86 %, so text behind them never competes with their own text.
+   */
+  --overlay-fill: var(--surface-2);
+  --overlay-blur: var(--glass-blur);
+  --overlay-edge: var(--glass-edge);
+  --overlay-shadow: var(--glass-shine), var(--shadow-popover);
+  /*
+   * A soft rule: a 1 px divider that is clear at the start side and fades out toward the end side. Use it between the parts of one item (a header and its details, one turn and the next).
+   * - Use it as a `background` on a 1 px box, or as a `border-image` with `1` as the slice. In forced colors, set a plain border: gradients are removed there.
+   */
+  --rule-fade: linear-gradient(
+    to right,
+    var(--border-control),
+    color-mix(in oklab, var(--border-control) 35%, transparent) 62%,
+    transparent
+  );
+  /* The ring around the focused or selected item of a list. */
+  --ring-accent: 0 0 0 3px color-mix(in oklab, var(--accent-line) 32%, transparent);
+
+  /*
+   * ---- The scales ----
+   * Every size in the app is a step of one of these scales. A rule never sets a size, a gap, a radius or a text size as a plain number.
+   * - Space (4 px grid): `--space-0_5` 2, `--space-1` 4, `--space-2` 8, `--space-3` 12, `--space-4` 16, `--space-5` 20, `--space-6` 24, `--space-8` 32.
+   *   - 4 or 8 between the parts of one item. 12 or 16 inside a card. 24 or 32 between sections of a page.
+   * - Text (`@theme static` below): `--text-label` 11 (upper case labels), `--text-xs` 12 (times, badges), `--text-sm` 13 (secondary text, code), `--text-md` 15 (body, names), `--text-lg` 16 (prose that is read: prompts, replies, answers), `--text-xl` 18 (the title of a card or an item), `--text-2xl` 24 (figures and small page titles), `--title-size` (page titles).
+   *   - Weight carries the order of importance before size does: bold for a name or a title, semibold for a label or a control, regular for body text.
+   * - Heights: `--control-h` 36 (a button, a field, a select), `--control-h-sm` 28 (a small control), `--row-h` 40 (the head row of an event and every closed row), `--badge-h` 24 (a chip or a badge).
+   * - Icons: `--icon` 16, `--icon-sm` 14, `--icon-chip` 28 (an icon on its tinted chip).
+   * - Radius: `--radius-sm` 3 (a badge, a chip, a bar), `--radius-md` 4 (a control), `--radius-lg` 6 (a card), `--panel-radius` 6 (a panel), `--radius-full` (a dot, an avatar, the ends of a thin bar: never a badge or a chip).
+   *   The corners are small on purpose (owner feedback, 2026-11-19): large corners and pill badges made every card look alike and soft.
+   * <agent>Before you write a number with a unit, look for the step here. If no step fits, the design is off the grid: change the design, not the scale.</agent>
+   */
+
+  /*
+   * ---- Reading ----
+   * Text that a person reads always has room around it and a line length that the eye can follow.
+   * - `--measure`: the longest line of prose (a prompt, a reply, an answer, a description). 45 to 75 characters is the range that reads well.
+   * - `--text-pad`: the least space between a block of text and the edge of the box that holds it (a card, a well, a hover card). Never less.
+   * - `--text-pad-tight`: the same for a box inside a card (a code well, a snippet, a table cell): the card already gives the outer room.
+   * - `--leading-prose` (1.6, in the theme below) is the line height of every text of 2 lines or more.
+   */
+  --measure: 72ch;
+  --text-pad: var(--space-5);
+  --text-pad-tight: var(--space-4);
+  /* The inner padding of a reading block in the components that came from the Astra design (Ask, tree time controls): the same step as `--text-pad-tight`. The phone block below makes it `--space-3`. */
+  --prose-pad: var(--text-pad-tight);
+
+  --space-0_5: calc(var(--spacing) * 0.5);
+  --space-1: var(--spacing);
+  --space-1_5: calc(var(--spacing) * 1.5);
+  --space-2: calc(var(--spacing) * 2);
+  --space-2_5: calc(var(--spacing) * 2.5);
+  --space-3: calc(var(--spacing) * 3);
+  --space-4: calc(var(--spacing) * 4);
+  --space-5: calc(var(--spacing) * 5);
+  --space-6: calc(var(--spacing) * 6);
+  --space-8: calc(var(--spacing) * 8);
+
+  /* ---- Controls ---- */
+  --control-h: 2.25rem;
+  --control-h-sm: 1.75rem;
+  --row-h: 2.5rem;
+  --badge-h: 1.5rem;
+  --icon: 1rem;
+  --icon-sm: 0.875rem;
+  --icon-chip: 1.75rem;
+
+  /* ---- Type weights ---- */
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* ---- Motion: state changes take `--duration-fast`, opening a surface takes `--duration-base`. ---- */
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 320ms;
+  /* A local layout change (a card that grows, a list that reflows). `shell/motion.css` and `ask.css` use it with `--ease-layout`. */
+  --duration-layout: 260ms;
+  --ease-layout: cubic-bezier(0.35, 0, 0.25, 1);
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* ---- Stacking. Popovers and dialogs use the top layer and need no z-index. ---- */
+  --z-sticky: 10;
+  --z-rail: 20;
+  --z-overlay: 30;
+  --z-skip: 100;
+
+  /* ---- Shell geometry (shell/shell.css). ---- */
+  /* The full height of the top bar: the phone block adds the top safe area. Use it for sticky offsets and scroll margins. */
+  --topbar-h: 3.75rem;
+  /* The full height of the phone tab bar with the bottom safe area. 0 from 720 px, where there is no tab bar. */
+  --tabbar-h: 0px;
+  /* The inline padding of a page (`.view`) and of the top bar. */
+  --page-gutter: clamp(1.5rem, 2.6vw, 3.25rem);
+
+  /*
+   * ---- Brand colors of the agent marks. ----
+   * - Only for the Claude and OpenAI marks (`shell/agents/AgentMarks.tsx`), never for text, chrome or data.
+   * - A mark is a graphic: it needs 3:1 on --surface, --surface-2 and --surface-3.
+   */
+  --brand-claude: #e8825f;
+  --brand-openai: var(--fg);
+
+  /*
+   * The small upper case label (a property cell, a stat, a rail section, a column name): 11 px, with letter spacing. The upper case comes from CSS: the text in the code stays in sentence case.
+   * - Touch and phone get 12 px (the touch blocks below): no text under 12 px on touch (review M2).
+   */
+  --text-label: 0.6875rem;
+
+  /* Chart colors keep the same meaning across the dashboard, tables and session reader. */
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+  --series-5: #d55181;
+  --series-6: #0ca30c;
+  --series-7: #9085e9;
+  --series-8: #e66767;
+  --series-other: #898781;
+
+  --family-opus-1: #4593f2;
+  --family-opus-2: #015eb9;
+  --family-gpt-1: #e66534;
+  --family-gpt-2: #a43701;
+  --family-fable-1: #2eaa7b;
+  --family-fable-2: #05724f;
+  --family-sonnet-1: #8f84e7;
+  --family-sonnet-2: #5f50af;
+  --family-haiku-1: #e25d8c;
+  --family-haiku-2: #a7245b;
+
+  /* Low values recede into the panel. */
+  --seq-0: #1a222e;
+  --seq-1: #0d366b;
+  --seq-2: #184f95;
+  --seq-3: #256abf;
+  --seq-4: #3987e5;
+  --seq-5: #6da7ec;
+  --seq-6: #9ec5f4;
+  --seq-7: #cde2fb;
+
+  /* Cache reads are most of every token bar, so they take the accent hue (blue). Uncached input takes aqua. Stack order: aqua, orange, blue, amber. */
+  --tok-input: var(--series-3);
+  --tok-cwrite: var(--series-2);
+  --tok-cread: var(--series-1);
+  --tok-output: var(--series-4);
+
+  --ts-chart-1: var(--series-1);
+  --ts-chart-2: var(--series-2);
+  --ts-chart-3: var(--series-3);
+  --ts-chart-4: var(--series-4);
+  --ts-chart-5: var(--series-5);
+  --ts-chart-6: var(--series-6);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --glass-panel: color-mix(in oklab, var(--surface) 74%, transparent);
+    --glass-control: color-mix(in oklab, var(--surface-2) 78%, transparent);
+    --glass-bar: color-mix(in oklab, var(--bg) 62%, transparent);
+    --glass-pop: color-mix(in oklab, var(--surface-2) 80%, transparent);
+    --glass-blur: blur(18px) saturate(170%);
+    --overlay-fill: color-mix(in oklab, var(--surface-2) 86%, transparent);
+  }
+}
+
+/* A reader who asks for less transparency, or for forced colors, gets the opaque surfaces and no blur. */
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  :root {
+    --glass-panel: var(--surface);
+    --glass-control: var(--surface-2);
+    --glass-bar: var(--bg);
+    --glass-pop: var(--surface-2);
+    --glass-blur: none;
+    --overlay-fill: var(--surface-2);
+  }
+}
+
+/*
+ * Phone tokens: the one block of phone sizes (mobile/MOBILE.md "Shell" item 1, mobile/SHELL-API.md).
+ * - Phone means a viewport narrower than 720 px (`PHONE_QUERY` in shell/phone.ts). Components that use the tokens scale with no rule of their own.
+ * - The text steps are one step larger, controls reach a 44 px target, and the bars include the safe areas (`viewport-fit=cover` in index.html).
+ * - Unlayered: they win over the `--text-*` values of `@theme static`, which Tailwind emits in its `theme` layer, and they come after the :root block above.
+ */
+@media (width < 720px) {
+  :root {
+    --text-xs: 0.75rem;
+    --text-sm: 0.8125rem;
+    --text-md: 0.9375rem;
+    --text-lg: 1rem;
+    --text-xl: 1.125rem;
+    --text-2xl: 1.375rem;
+    --text-label: 0.75rem;
+
+    --row-h: calc(var(--spacing) * 11);
+    --control-h: var(--row-h);
+    --control-h-sm: 2.25rem;
+    --prose-pad: var(--space-3);
+    --page-gutter: var(--space-4);
+
+    --topbar-h: calc(2.75rem + env(safe-area-inset-top, 0px));
+    /* 56 px of tabs. */
+    --tabbar-h: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/*
+ * Touch tokens from 720 px (review M2): a touch screen at tablet or landscape width keeps the tablet or desktop layout, but gets the phone control heights and no text under 12 px.
+ * - The phone block above already sets these values under 720 px.
+ */
+@media (pointer: coarse) {
+  :root {
+    --text-xs: 0.75rem;
+    --text-label: 0.75rem;
+    --row-h: calc(var(--spacing) * 11);
+    --control-h: var(--row-h);
+    --control-h-sm: 2.25rem;
+  }
+}
+
+/*
+ * iOS Safari zooms the page when a focused field has a font size under 16 px (mobile/compat/COMPAT.md, fault 5).
+ * - `!important`, because many components set the field font with a class. Under 720 px or on a touch screen only: the desktop keeps its sizes.
+ * - A field that needs a larger size sets it with `!important` in its own phone rule.
+ */
+@media (width < 720px), (pointer: coarse) {
+  input:not(
+    [type='checkbox'],
+    [type='radio'],
+    [type='range'],
+    [type='color'],
+    [type='file'],
+    [type='button'],
+    [type='submit'],
+    [type='reset'],
+    [type='image']
+  ),
+  select,
+  textarea,
+  [contenteditable]:not([contenteditable='false']) {
+    font-size: max(16px, 1rem) !important;
+  }
+}
+
+/* Forced colors drop shadows: give lines system colors so every edge stays visible. */
+@media (forced-colors: active) {
+  :root {
+    --border: GrayText;
+    --border-strong: ButtonText;
+  }
+}
+
+/*
+ * Size scales. `static` makes Tailwind emit every variable on :root, because the plain CSS files read them and Tailwind does not scan those files.
+ * `initial` removes Tailwind's default steps, so a `text-*`, `rounded-*` or `leading-*` class can only produce a step of this scale.
+ */
+@theme static {
+  --spacing: 0.25rem;
+  --text-*: initial;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1rem;
+  --text-xl: 1.125rem;
+  --text-2xl: 1.5rem;
+
+  --leading-*: initial;
+  --leading-tight: 1.25;
+  --leading-normal: 1.45;
+  --leading-prose: 1.6;
+
+  --radius-*: initial;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-full: 9999px;
+
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --blur-*: initial;
+
+  --font-sans: var(--interface-font);
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Menlo, monospace;
+}
+
+@theme inline {
+  /* The app names: use these in new Tailwind classes. */
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-wash: var(--accent-wash);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-error: var(--error);
+
+  /*
+   * Aliases only. shadcn names (components/ui, Ask, Saved and the Streamdown classes in node_modules) and two older names (`text-ink-2`, `text-text-3`, `text-brand`).
+   * `accent` in shadcn means the hover fill, so `bg-accent` is `--surface-2`. For the app `--accent` in a class, use `text-brand` or `bg-primary`.
+   */
+  --color-background: var(--bg);
+  --color-foreground: var(--fg);
+  --color-card: var(--surface);
+  --color-card-foreground: var(--fg);
+  --color-popover: var(--surface);
+  --color-popover-foreground: var(--fg);
+  --color-primary: var(--accent-solid);
+  --color-primary-foreground: var(--accent-fg);
+  --color-secondary: var(--surface-2);
+  --color-secondary-foreground: var(--fg);
+  --color-muted: var(--surface-2);
+  --color-muted-foreground: var(--fg-subtle);
+  --color-accent: var(--surface-2);
+  --color-accent-foreground: var(--fg);
+  --color-destructive: var(--error);
+  --color-destructive-foreground: #ffffff;
+  --color-input: var(--border-strong);
+  --color-ring: var(--accent);
+  --color-sidebar: var(--surface);
+  --color-code: var(--surface-2);
+  --color-approve: var(--warn);
+  --color-approve-surface: color-mix(in oklab, var(--warn) 12%, var(--surface));
+  --color-ink-2: var(--fg-muted);
+  --color-text-3: var(--fg-subtle);
+  --color-brand: var(--accent);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+    outline-color: color-mix(in oklab, var(--accent) 50%, transparent);
+  }
+
+  html {
+    accent-color: var(--accent);
+    scrollbar-color: color-mix(in oklab, var(--fg-subtle) 60%, transparent) transparent;
+    scrollbar-width: thin;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--accent) 30%, transparent);
+  }
+
+  a:where(:not([class])) {
+    color: var(--accent);
+    text-underline-offset: 0.15em;
+  }
+
+  /* Component styles can add their own motion. Keep the keyboard focus outline immediate. */
+  @media (prefers-reduced-motion: no-preference) {
+    :where(a[href], button, summary, select, input, textarea, [role='tab']) {
+      transition-property: color, background-color, border-color;
+      transition-duration: var(--duration-fast);
+      transition-timing-function: var(--ease-out);
+    }
+  }
+}
+
+/*
+ * Streamdown tables (reader replies, Ask answers, Saved notes) scroll inside a box of at most 300 px.
+ * The header row sticks to the top of that box with an opaque fill, so scrolled rows never slide it under the toolbar.
+ * Unlayered, so it wins over Streamdown's `bg-muted/80` utility.
+ */
+[data-streamdown='table-wrapper'] thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background-color: var(--surface-2);
+}
+
+/* KaTeX sets `white-space: nowrap` on display math, so a long `$$…$$` formula scrolls in its own box instead of running past the card (reader replies, Ask answers). */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+}

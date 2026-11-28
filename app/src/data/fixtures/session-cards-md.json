@@ -1,0 +1,567 @@
+[
+ {
+  "session_id": "7fe8d8c8-fcb4-4433-bd3d-8687ed54eeb5",
+  "main": {
+   "harness": "claude-code",
+   "provider": "anthropic",
+   "models": [
+    {
+     "model": "claude-opus-5-5",
+     "requests": 464,
+     "fresh_tokens": 4184688
+    }
+   ]
+  },
+  "agents": [
+   {
+    "kind": "workflow_agent",
+    "harness": "claude-code",
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "agent_type": "workflow-subagent",
+    "nodes": 66,
+    "fresh_tokens": 21919001
+   },
+   {
+    "kind": "subagent",
+    "harness": "claude-code",
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "agent_type": "general-purpose",
+    "nodes": 6,
+    "fresh_tokens": 2289159
+   }
+  ],
+  "workflows": [
+   {
+    "run_id": "wf_76086a40-a03",
+    "name": "shop142-post-merge-check",
+    "summary": "Check that the new commits on main still work with PR #126, then try to disprove each finding",
+    "agents": 4,
+    "phases": [
+     "Review"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 4
+     }
+    ],
+    "fresh_tokens": 577356,
+    "first_ts": "2026-11-04T22:48:34.244Z",
+    "last_ts": "2026-11-04T22:53:18.457Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_f03b7f63-1c8",
+    "name": "shop142-final-review",
+    "summary": "Run the checks on the SHOP-142 branch, then review the whole change and fix each blocking finding",
+    "agents": 4,
+    "phases": [
+     "Checks",
+     "Review"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 4
+     }
+    ],
+    "fresh_tokens": 1417229,
+    "first_ts": "2026-11-04T16:18:44.119Z",
+    "last_ts": "2026-11-04T16:42:52.342Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_480fcc26-b1c",
+    "name": "shop142-build-banner",
+    "summary": "Build the checkout banner and the admin list for incomplete orders, review the change, fix it, then test the checkout in the local app",
+    "agents": 7,
+    "phases": [
+     "Build API",
+     "Build UI",
+     "Review",
+     "Fix",
+     "Smoke test"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 7
+     }
+    ],
+    "fresh_tokens": 2803512,
+    "first_ts": "2026-11-04T14:24:00.312Z",
+    "last_ts": "2026-11-04T16:13:58.476Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_048f8321-dd3",
+    "name": "shop142-build-order-check",
+    "summary": "Check the spec once more, then build the order check with its migration and tests, review it and fix the findings",
+    "agents": 8,
+    "phases": [
+     "Verify",
+     "Build",
+     "Review",
+     "Fix"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 8
+     }
+    ],
+    "fresh_tokens": 3054884,
+    "first_ts": "2026-11-04T12:09:47.984Z",
+    "last_ts": "2026-11-04T14:16:15.339Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_3379bf2f-ace",
+    "name": "shop142-spec-check",
+    "summary": "Check that the spec answers each open question before the build starts",
+    "agents": 1,
+    "phases": [
+     "Verify"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 1
+     }
+    ],
+    "fresh_tokens": 257235,
+    "first_ts": "2026-11-04T11:57:37.202Z",
+    "last_ts": "2026-11-04T12:08:07.795Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_d473014e-ada",
+    "name": "shop142-spec-review",
+    "summary": "Three reviewers read the spec and list each part that is unclear or wrong",
+    "agents": 3,
+    "phases": [
+     "Review"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 3
+     }
+    ],
+    "fresh_tokens": 1019004,
+    "first_ts": "2026-11-04T11:36:10.507Z",
+    "last_ts": "2026-11-04T11:53:39.260Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_7e726b75-c5a",
+    "name": "shop142-migration-draft",
+    "summary": "Draft the database migration that adds the incomplete flag to orders",
+    "agents": 1,
+    "phases": [
+     "Build"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 1
+     }
+    ],
+    "fresh_tokens": 177655,
+    "first_ts": "2026-11-04T11:30:08.139Z",
+    "last_ts": "2026-11-04T11:32:01.853Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_284bce6a-0de",
+    "name": "shop142-test-plan",
+    "summary": "Write the test plan for the order check: valid, incomplete and unknown addresses",
+    "agents": 1,
+    "phases": [
+     "Build"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 1
+     }
+    ],
+    "fresh_tokens": 227055,
+    "first_ts": "2026-11-04T11:23:12.127Z",
+    "last_ts": "2026-11-04T11:24:52.731Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_4aabef08-009",
+    "name": "shop142-large-orders",
+    "summary": "Find why some business orders have many line items, and test whether one VAT lookup for each order is fast enough",
+    "agents": 5,
+    "phases": [
+     "Gather",
+     "Verify"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 5
+     }
+    ],
+    "fresh_tokens": 1433101,
+    "first_ts": "2026-11-04T10:19:44.434Z",
+    "last_ts": "2026-11-04T10:45:54.271Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_e1af6b27-353",
+    "name": "shop142-api-review",
+    "summary": "Three reviewers check the API contract of the order check",
+    "agents": 3,
+    "phases": [
+     "Reviewers"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 3
+     }
+    ],
+    "fresh_tokens": 626128,
+    "first_ts": "2026-11-04T09:44:32.358Z",
+    "last_ts": "2026-11-04T09:48:46.449Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_f58833f9-e7f",
+    "name": "shop142-ui-review",
+    "summary": "Three reviewers check the banner text and the admin list layout",
+    "agents": 3,
+    "phases": [
+     "Reviewers"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 3
+     }
+    ],
+    "fresh_tokens": 1262530,
+    "first_ts": "2026-11-04T09:18:29.397Z",
+    "last_ts": "2026-11-04T09:40:20.918Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_f4c618b6-72c",
+    "name": "shop142-admin-pages",
+    "summary": "Map the admin pages where the order check and its result must show",
+    "agents": 1,
+    "phases": [
+     "Discover"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 1
+     }
+    ],
+    "fresh_tokens": 417652,
+    "first_ts": "2026-11-04T08:55:25.512Z",
+    "last_ts": "2026-11-04T09:15:01.451Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_865b85c4-30f",
+    "name": "shop142-data-review",
+    "summary": "Three reviewers check which order fields the check reads",
+    "agents": 3,
+    "phases": [
+     "Reviewers"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 3
+     }
+    ],
+    "fresh_tokens": 1115371,
+    "first_ts": "2026-11-04T04:38:12.181Z",
+    "last_ts": "2026-11-04T04:55:15.748Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_388c2a13-468",
+    "name": "shop142-scope-review",
+    "summary": "Three reviewers agree on the scope of the first pull request",
+    "agents": 3,
+    "phases": [
+     "Reviewers"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 3
+     }
+    ],
+    "fresh_tokens": 1091753,
+    "first_ts": "2026-11-04T04:16:37.735Z",
+    "last_ts": "2026-11-04T04:32:10.862Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_d70d1f60-b0c",
+    "name": "shop142-citation-check",
+    "summary": "Check each code reference in the design notes before the spec uses it",
+    "agents": 3,
+    "phases": [
+     "Audit"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 3
+     }
+    ],
+    "fresh_tokens": 1020358,
+    "first_ts": "2026-11-04T03:49:22.406Z",
+    "last_ts": "2026-11-04T04:03:53.065Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_f32f9eba-2ed",
+    "name": "shop142-routing-design",
+    "summary": "Decide which orders get the check, and test the design against unusual addresses",
+    "agents": 4,
+    "phases": [
+     "Design",
+     "Challenge",
+     "Merge"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 4
+     }
+    ],
+    "fresh_tokens": 1120550,
+    "first_ts": "2026-11-04T03:37:46.956Z",
+    "last_ts": "2026-11-04T04:09:49.702Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_9ed41a8f-85d",
+    "name": "shop142-design-options",
+    "summary": "Draft three checkout designs, compare them, and merge the best parts",
+    "agents": 6,
+    "phases": [
+     "Design",
+     "Compare",
+     "Merge"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 6
+     }
+    ],
+    "fresh_tokens": 1976953,
+    "first_ts": "2026-11-04T03:11:54.201Z",
+    "last_ts": "2026-11-04T03:48:19.187Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_47956088-e08",
+    "name": "shop142-vat-api-notes",
+    "summary": "Summarize the VAT lookup API: its limits, its errors and its test numbers",
+    "agents": 2,
+    "phases": [
+     "Read"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 2
+     }
+    ],
+    "fresh_tokens": 784757,
+    "first_ts": "2026-11-04T02:54:57.007Z",
+    "last_ts": "2026-11-04T03:10:37.222Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_39908beb-453",
+    "name": "shop142-research",
+    "summary": "Research how other shops find a missing VAT number or a missing address",
+    "agents": 4,
+    "phases": [
+     "Research"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 4
+     }
+    ],
+    "fresh_tokens": 1535918,
+    "first_ts": "2026-11-04T02:44:04.452Z",
+    "last_ts": "2026-11-04T03:06:20.992Z",
+    "failed_agents": 0
+   }
+  ],
+  "snippet": "Ran 2026-11-04 02:35 to 13:16 UTC. 94 prompts, 1,870 tool calls (37 errors), 1,642 requests. Goal: research and spec Linear SHOP-142. The checkout must flag business orders that have no VAT number or no shipping address. The user started it with /spec-lite, and it moved up to a full /spec because the change adds a dat",
+  "snippet_source": "summary",
+  "snippet_md": "Ran 2026-11-04 02:35 to 13:16 UTC. 94 prompts, 1,870 tool calls (37 errors), 1,642 requests.\n\nGoal: research and spec Linear SHOP-142. The checkout must flag business orders that have no VAT number or no shipping address. The user started it with /spec-lite, and it moved up to a full /spec because the change adds a database column.\n\nResearch\n- Started a new spec folder docs/specs/SHOP-142-incomplete-orders/.\n- Read-only admin queries with no customer data: a small share of business orders has a gap, and most of those orders come from one checkout form.\n- Dry run of the address check on a small hand-labeled sample: the check agreed with each label. Most gaps are a missing VAT number, not a",
+  "tags": [
+   "address-check",
+   "advisor-review",
+   "checkout-flow",
+   "order-pipeline",
+   "shop-142",
+   "spec-research",
+   "vat-lookup"
+  ],
+  "tickets": [
+   "SHOP-142"
+  ],
+  "tickets_source": "branch",
+  "pr_refs": [
+   "acme/storefront#126",
+   "acme/storefront#101"
+  ],
+  "pr_count": 2,
+  "other_pr_refs": [
+   "tinyshop/vat-check#91",
+   "parcelkit/address-kit#4298",
+   "geodata-oss/geo-kit#45214"
+  ],
+  "other_pr_count": 3,
+  "repo": "acme/storefront",
+  "started_by": {
+   "session_id": "",
+   "root_session_id": "",
+   "title": "",
+   "kind": ""
+  }
+ },
+ {
+  "session_id": "c667907c-7404-4319-9194-d365033a37de",
+  "main": {
+   "harness": "claude-code",
+   "provider": "anthropic",
+   "models": [
+    {
+     "model": "claude-opus-5-5",
+     "requests": 241,
+     "fresh_tokens": 876531
+    }
+   ]
+  },
+  "agents": [],
+  "workflows": [],
+  "snippet": "Act as the implementation sub-agent for this task. Build lane U16 in /home/alex/projects/docs-site (a Markdown docs site with a React 19 + Vite search app in app/). Work in this checkout. Do not commit. No other lane is running. When you finish, report what changed, the checks you ran with their results, and screenshot",
+  "snippet_source": "prompt",
+  "snippet_md": "Act as the implementation sub-agent for this task.\n\nBuild lane U16 in /home/alex/projects/docs-site (a Markdown docs site with a React 19 + Vite search app in app/). Work in this checkout. Do not commit. No other lane is running. When you finish, report what changed, the checks you ran with their results, and screenshots.\n\nSource of truth: docs/specs/docs-search/04-SPEC.md, sections U12 to U15, and the dated notes at the end of docs/specs/docs-search/00-INITIAL_PROMPT.md. The index rebuild is done, so real search data exists now.\n\nThe user's words:\n- \"results as in grouped by section? those probably should have their own special layout\"\n- \"show the page title first, then the matched line\"",
+  "tags": [],
+  "tickets": [
+   "SHOP-142"
+  ],
+  "tickets_source": "prompt",
+  "pr_refs": [],
+  "pr_count": 0,
+  "other_pr_refs": [],
+  "other_pr_count": 0,
+  "repo": "",
+  "started_by": {
+   "session_id": "69ba96d7-ba5c-4714-b578-16328f5b375e",
+   "root_session_id": "69ba96d7-ba5c-4714-b578-16328f5b375e",
+   "title": "Docs Search Rebuild",
+   "kind": "delegated"
+  }
+ },
+ {
+  "session_id": "06d548fb-3f2d-406d-82ba-f62fcfd2e05b",
+  "main": {
+   "harness": "claude-code",
+   "provider": "anthropic",
+   "models": [
+    {
+     "model": "claude-fable-5-2",
+     "requests": 114,
+     "fresh_tokens": 699923
+    }
+   ]
+  },
+  "agents": [
+   {
+    "kind": "subagent",
+    "harness": "claude-code",
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "agent_type": "general-purpose",
+    "nodes": 12,
+    "fresh_tokens": 3293104
+   }
+  ],
+  "workflows": [],
+  "snippet": "We recently made a lot of changes and my other agent reviewed it and wants us to make sure we are doing this right: Yes. I\u2019d address the gift-card coverage and stale-price-after-item-removal gaps before a full rollout. They undermine the core promise and can leave the cart with an unsupported total. I\u2019d also fix the pe",
+  "snippet_source": "prompt",
+  "snippet_md": "We recently made a lot of changes and my other agent reviewed it and wants us to make sure we are doing this right:\n\n```\nYes. I\u2019d address the gift-card coverage and stale-price-after-item-removal gaps before a full rollout. They undermine the core promise and can leave the cart with an unsupported total. I\u2019d also fix the pending-order freshness issue and coupon-merge loss before broad enablement, unless we explicitly accept and track them for a limited pilot.\n\nI\u2019d validate each finding against current code before changing it. In particular, the gift-card issue is source-based, not a reproduced customer case. I would not add unreviewed tax rulings to the cart notes just to satisfy the",
+  "tags": [],
+  "tickets": [
+   "SHOP-153"
+  ],
+  "tickets_source": "branch",
+  "pr_refs": [
+   "acme/storefront#124",
+   "acme/storefront#123",
+   "acme/storefront#112",
+   "acme/storefront#118",
+   "acme/storefront#113"
+  ],
+  "pr_count": 10,
+  "other_pr_refs": [],
+  "other_pr_count": 0,
+  "repo": "acme/storefront",
+  "started_by": {
+   "session_id": "",
+   "root_session_id": "",
+   "title": "",
+   "kind": ""
+  }
+ },
+ {
+  "session_id": "fe76b305-9355-78e0-9886-4c973e345f4c",
+  "main": {
+   "harness": "codex",
+   "provider": "openai",
+   "models": [
+    {
+     "model": "gpt-6-astra",
+     "requests": 84,
+     "fresh_tokens": 374742
+    }
+   ]
+  },
+  "agents": [],
+  "workflows": [],
+  "snippet": "take a look at the PR we have open for https://github.com/acme/storefront/pull/103\u00a0 I want you to create clear visualizations for how the parts of this system now work! Don't make one complex diagram that nobody can read , split it up into the main architecture",
+  "snippet_source": "prompt",
+  "snippet_md": "take a look at the PR we have open for [https://github.com/acme/storefront/pull/103](https://github.com/acme/storefront/pull/103)\u00a0\n\nI want you to create clear visualizations for how the parts of this system now work!  Don't make one complex diagram that nobody can read , split it up into the main architecture pieces and how they work / decide / run",
+  "tags": [],
+  "tickets": [],
+  "tickets_source": "",
+  "pr_refs": [
+   "acme/storefront#103"
+  ],
+  "pr_count": 1,
+  "other_pr_refs": [],
+  "other_pr_count": 0,
+  "repo": "acme/storefront",
+  "started_by": {
+   "session_id": "",
+   "root_session_id": "",
+   "title": "",
+   "kind": ""
+  }
+ }
+]

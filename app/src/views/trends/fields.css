@@ -1,0 +1,199 @@
+/*
+ * Settings rows and form fields of the Trends, Queries and SQL pages (U7b).
+ * Labels sit above their control: 12 px, muted, the same on Compare (`.chart-select`), Trends and Charts (`.segmented legend`).
+ */
+
+.view-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3) var(--space-5);
+  margin: 0;
+}
+
+:is(.trends, .compare-view) {
+  container: analytics / inline-size;
+}
+
+.analytics-controls {
+  padding-block: var(--space-3);
+  border-block: 1px solid var(--chart-edge);
+}
+
+/*
+ * A wide page: the settings of Compare and Trends are a level-1 sticky bar (`.sticky-bar` in `shell/shell.css`), so the reader sees which settings drew the result under them.
+ * - Only while the settings fit one row. A narrow page shows them as a 2-column grid (below), which would cover too much of the screen.
+ * - A glass bar from edge to edge: it looks like the page until content scrolls under it.
+ */
+@container analytics (width >= 48rem) {
+  .analytics-controls {
+    position: sticky;
+    inset-block-start: var(--sticky-top, var(--topbar-h));
+    z-index: var(--z-sticky);
+    margin-inline: calc(var(--page-gutter) * -1);
+    padding-inline: var(--page-gutter);
+    background: var(--glass-bar);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+  }
+}
+
+.analytics-controls :is(.view-field, .chart-select) select,
+.home-controls .chart-select select {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  font-weight: var(--weight-medium);
+}
+
+@container analytics (width < 40rem) {
+  .analytics-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  .analytics-controls .segmented:has(.options > label:nth-of-type(3)) {
+    grid-column: 1 / -1;
+  }
+
+  .analytics-controls :is(select, .segmented, .segmented .options) {
+    inline-size: 100%;
+  }
+
+  .analytics-controls > .chart-select {
+    align-self: end;
+  }
+
+  .analytics-controls select {
+    font-size: max(1rem, var(--text-md));
+  }
+
+  .analytics-controls .segmented label {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}
+
+.view-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.view-field > label,
+.view-controls .segmented legend {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.view-field-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.view-field-hint {
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+}
+
+.view-field :is(select, input, textarea) {
+  min-block-size: var(--control-h);
+  max-inline-size: 100%;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-md);
+}
+
+.view-field :is(select, input, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.view-field :is(input, textarea):user-invalid {
+  border-color: var(--error);
+}
+
+/* The gallery's segmented control, with its legend above the options like the other labels. */
+.view-controls .segmented {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.view-controls .segmented legend {
+  float: none;
+  margin: 0 0 var(--space-1);
+  padding: 0;
+}
+
+/* The primary button. The row form (icon and label on one line, no wrap) is the shared button rule in `shell/shell.css` "Buttons". */
+.view-button {
+  min-block-size: var(--control-h);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--accent-solid);
+  color: var(--accent-fg);
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.view-button:disabled {
+  border-style: dashed;
+  background: var(--surface-2);
+  color: var(--fg-subtle);
+  cursor: progress;
+}
+
+.view-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.view-button svg {
+  inline-size: var(--icon);
+  block-size: var(--icon);
+}
+
+@media (hover: hover) {
+  .view-button:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--accent) 85%, var(--fg));
+  }
+}
+
+@media (pointer: coarse) {
+  .view-field :is(select, input),
+  .view-button,
+  .view-controls .segmented label {
+    min-block-size: 44px;
+  }
+}
+
+.view-alert {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--error);
+  border-radius: var(--radius-md);
+  background: color-mix(in oklab, var(--error) 7%, var(--surface));
+  color: var(--fg);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.view-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--fg-subtle);
+}

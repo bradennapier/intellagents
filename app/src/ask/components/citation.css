@@ -1,0 +1,70 @@
+.ask-citation,
+.ask-citation-site {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  vertical-align: baseline;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+.ask-citation {
+  max-inline-size: 100%;
+  margin-inline: 0.1em;
+  padding: 0.05em 0.55em;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--fg-muted);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.ask-citation:hover,
+.ask-citation[aria-expanded='true'] {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--accent);
+}
+.ask-citation img,
+.ask-citation svg,
+.ask-citation-site img,
+.ask-citation-site svg {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  margin: 0;
+}
+.ask-citation-card {
+  display: grid;
+  gap: var(--space-1);
+  width: min(21rem, var(--radix-popover-content-available-width), calc(100vw - 1.5rem));
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  color: var(--fg);
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+  z-index: var(--z-overlay);
+}
+.ask-citation-site,
+.ask-citation-url {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+.ask-citation-card a {
+  color: var(--fg);
+  font-weight: var(--weight-semibold);
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+.ask-citation-card a svg {
+  display: inline;
+  width: 0.85em;
+  height: 0.85em;
+  margin-inline-start: 0.3em;
+}
+.ask-citation-card p {
+  margin: var(--space-1) 0 0;
+  line-height: var(--leading-prose);
+}

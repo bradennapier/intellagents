@@ -1,0 +1,97 @@
+/*
+ * Connected services (AccountConnections.tsx): one card for each service in a grid of one card size (owner rule, REQUEST.md follow-up 10).
+ * - Each card spans 3 shared row tracks through subgrid: head (name and state), body (permissions and notes), foot (actions). Heads and actions line up across a row.
+ * - The body tracks are `1fr`: in a grid of auto height every `1fr` track takes the size of the largest body, so every card has one height.
+ * - A card is a quiet tile inside the Settings card: the control glass with the glass edge, no second shadow.
+ */
+.account-connections > ul {
+  display: grid;
+  /* At most 2 columns: 4 services make 2 full rows, not a row of 3 and a row of 1. */
+  grid-template-columns: repeat(auto-fill, minmax(max(min(100%, 19rem), calc((100% - var(--space-3)) / 2)), 1fr));
+  grid-auto-rows: auto 1fr auto;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One column (a phone or a narrow page): the cards keep their own height. Equal heights only matter where cards stand side by side. */
+.account-connections {
+  container: services / inline-size;
+}
+
+@container services (width < 38.75rem) {
+  .account-connections > ul {
+    grid-auto-rows: auto;
+  }
+}
+
+.service-card {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: var(--space-3);
+  min-inline-size: 0;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-lg);
+  background: var(--glass-control);
+  box-shadow: var(--glass-shine);
+}
+
+.service-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-3);
+}
+
+.service-head strong {
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-normal);
+}
+
+.service-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.account-connections .service-body p {
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.service-body p > code {
+  display: block;
+  margin-block-start: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--inset);
+  box-shadow: var(--shadow-inset);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.service-foot:empty {
+  display: none;
+}
+
+.account-connections a:not(.text-button) {
+  color: var(--accent);
+}
+
+.connections-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}

@@ -1,0 +1,178 @@
+/* The "?" toggletip (Tip.tsx): a port of the old `.tip-btn` and `.hint` styles on the app tokens. */
+
+/* A 24 px target (WCAG 2.2 target size, 2.5.8) that draws a 16 px circle. The negative block margin keeps the line height of the text around it. */
+.tip-button {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--control-h-sm);
+  block-size: var(--control-h-sm);
+  margin-block: calc((var(--icon) - var(--control-h-sm)) / 2);
+  margin-inline: -2px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-subtle);
+  font: var(--weight-semibold) var(--text-xs) / 1 var(--font-sans);
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.tip-button::before {
+  content: '';
+  position: absolute;
+  inset: calc((var(--control-h-sm) - var(--icon)) / 2);
+  border: 1px solid var(--border-control);
+  border-radius: 50%;
+}
+
+.tip-button[aria-expanded='true'] {
+  color: var(--accent);
+}
+
+.tip-button[aria-expanded='true']::before {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+}
+
+/* A name that opens its own help (TermName): text with a dotted underline, no box. */
+.term-name {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  text-decoration: underline dotted var(--fg-subtle);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: help;
+}
+
+.term-name[aria-expanded='true'] {
+  text-decoration-color: var(--accent);
+}
+
+.tip-hint {
+  max-inline-size: min(380px, calc(100vw - 16px));
+  padding: 0;
+  border-radius: var(--radius-lg);
+  color: var(--fg);
+  font: var(--weight-regular) var(--text-sm) / var(--leading-prose) var(--font-sans);
+  text-align: start;
+  white-space: normal;
+}
+
+.tip-hint-content {
+  padding: var(--space-3) var(--text-pad-tight);
+}
+
+/* Beside the button when anchor positioning exists; else the browser's centered popover (modern-web-guidance "interest-triggered-tooltips": gate inset and margin in @supports). */
+@supports (position-area: block-end) {
+  .tip-hint {
+    inset: auto;
+    margin: var(--space-1) 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
+  }
+}
+
+/*
+ * Phone: the area below (or above) the anchor spans the whole screen width, and the hint sits in its middle with 8 px to each edge.
+ * The anchor-start area was narrower than the hint near the screen edge, so the hint ran off the screen.
+ */
+@media (width < 720px) {
+  @supports (position-area: block-end) {
+    .tip-hint {
+      position-area: block-end span-all;
+      position-try-fallbacks: flip-block;
+      justify-self: center;
+      margin-inline: var(--space-2);
+    }
+  }
+}
+
+/* Top-layer entry and exit (modern-web-guidance "animate-to-from-top-layer"). Reduced motion keeps a short fade only. */
+.tip-hint {
+  opacity: 0;
+  transition-property: opacity, translate, display, overlay;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+}
+
+.tip-hint:popover-open {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    translate: 0 0;
+
+    @starting-style {
+      translate: 0 -4px;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tip-hint {
+    transition-duration: var(--duration-fast);
+  }
+}
+
+/* The popover is a <span> (valid inside <p> and <label>). Display it as a block only while open: a plain `.tip-hint { display }` would override the browser's hidden state. */
+.tip-hint:popover-open,
+.tip-hint-content {
+  display: block;
+}
+
+/* Hover styles only for a pointer that hovers: iOS Safari keeps `:hover` on a tapped element until the next tap elsewhere, so the tip looked open after it closed. */
+@media (hover: hover) {
+  .tip-button:hover {
+    color: var(--accent);
+  }
+
+  .tip-button:hover::before {
+    border-color: var(--accent);
+    background: var(--accent-wash);
+  }
+
+  .term-name:hover {
+    text-decoration-color: var(--accent);
+  }
+}
+
+/* Touch: the drawn circle stays, the target grows to 44 px through an invisible area, so a tap opens the tip (mobile/MOBILE.md rule 4). */
+@media (pointer: coarse) {
+  .tip-button::after {
+    content: '';
+    position: absolute;
+    inset: calc((var(--control-h-sm) - 2.75rem) / 2);
+  }
+}
+
+/*
+ * Touch: a help term keeps its text box, and an invisible layer makes its tap area 44 px high (review M4).
+ * - The layer spans only the width of the text, so a sort button next to it keeps its own area.
+ */
+@media (pointer: coarse) {
+  /* `z-index`: a positioned neighbour later in the page (a chart `svg`) would paint over the layer. */
+  .term-name {
+    position: relative;
+    z-index: 1;
+  }
+
+  .term-name::after {
+    content: '';
+    position: absolute;
+    inset: calc((100% - 2.75rem) / 2) 0;
+  }
+}

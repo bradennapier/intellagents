@@ -1,0 +1,20 @@
+data: {"type":"RUN_STARTED","runId":"run-1","threadId":"fixture"}
+
+data: {"type":"TOOL_CALL_START","toolCallId":"tags-1","toolCallName":"list_tags"}
+
+data: {"type":"TOOL_CALL_ARGS","toolCallId":"tags-1","delta":"{}"}
+
+data: {"type":"TOOL_CALL_END","toolCallId":"tags-1"}
+
+data: {"type":"TOOL_CALL_RESULT","role":"tool","toolCallId":"tags-1","messageId":"tags-1","content":"[{\"tag\":\"orders-api\",\"sessions\":1,\"parts\":0}]"}
+
+data: {"type":"TOOL_CALL_START","toolCallId":"tags-2","toolCallName":"tag_items"}
+
+data: {"type":"TOOL_CALL_ARGS","toolCallId":"tags-2","delta":"{\"tags\":[\"orders-api\"],\"session_ids\":[\"test-session\"]}"}
+
+data: {"type":"TOOL_CALL_END","toolCallId":"tags-2"}
+
+data: {"type":"TOOL_CALL_RESULT","role":"tool","toolCallId":"tags-2","messageId":"tags-2","content":"{\"tags\":[\"orders-api\"],\"linkCount\":1,\"message\":\"The tags were saved.\"}"}
+
+data: {"type":"RUN_FINISHED","runId":"run-1","threadId":"fixture","outcome":{"type":"success"},"metadata":{"tanstack":{"finishReason":"stop"}}}
+

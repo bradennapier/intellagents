@@ -1,0 +1,52 @@
+/*
+ * One overlay surface (owner rule, REQUEST.md follow-ups 5 and 12): every tooltip, hover card, popover, menu, select list, palette, dialog and sheet has the same fill, backdrop blur, edge and shadow.
+ * - The values are the `--overlay-*` tokens (`ui.css`). A component rule sets only its layout and radius. A large overlay (a dialog, a side or bottom sheet) changes `--overlay-shadow` only.
+ * - A new overlay adds its class to this list, or uses the class `overlay-surface`. A select joins with the class `menu-select` (`shell.css` "Select menus").
+ * - A component rule that still sets its own `background`, `border` color or `box-shadow` wins over this list (it loads later): remove that rule when the overlay joins.
+ * - The blur needs the page behind the surface. Never run an opacity, filter or mask animation with fill mode `both` or `forwards` on an ancestor of a surface:
+ *   Chrome keeps the effect after the animation ends, the ancestor becomes a backdrop root, and the blur shows nothing (found on `.details-tooltip`, 2026-11-19).
+ *   Use `backwards`, or animate the surface element itself.
+ */
+.overlay-surface,
+.hc-card,
+.tip-hint,
+.text-tip,
+.tl-hint,
+.part-hint,
+.sr-links-popover,
+.filter-panel,
+.palette,
+dialog.sheet,
+.explain-panel,
+.projects-dialog,
+.media-viewer-step,
+.tt-popover,
+.panel-menu,
+.ask-citation-card {
+  border: 1px solid var(--overlay-edge);
+  background: var(--overlay-fill);
+  -webkit-backdrop-filter: var(--overlay-blur);
+  backdrop-filter: var(--overlay-blur);
+  box-shadow: var(--overlay-shadow);
+}
+
+/* The list of a select menu: its own rule, because a browser that does not know `::picker()` drops the whole selector list. */
+:is(.filter-select, .menu-select)::picker(select) {
+  border: 1px solid var(--overlay-edge);
+  background: var(--overlay-fill);
+  -webkit-backdrop-filter: var(--overlay-blur);
+  backdrop-filter: var(--overlay-blur);
+  box-shadow: var(--overlay-shadow);
+}
+
+/*
+ * The chart tooltip of `@tanstack/charts` (a manual popover): the library reads its look from these properties and sets them inline. The blur is not one of them.
+ * - Used by every chart of `shell/chart`, Home and the Charts gallery.
+ */
+.ts-chart-tooltip {
+  --ts-chart-tooltip-background: var(--overlay-fill);
+  --ts-chart-tooltip-border: 1px solid var(--overlay-edge);
+  --ts-chart-tooltip-shadow: var(--overlay-shadow);
+  -webkit-backdrop-filter: var(--overlay-blur);
+  backdrop-filter: var(--overlay-blur);
+}

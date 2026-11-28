@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""Set up and manage intelligents on this computer.
+
+  ./intelligents up                 start everything and import your history (safe to run again)
+  ./intelligents demo               start a separate copy with invented sessions, to look around first
+  ./intelligents status             show the containers and the collector
+  ./intelligents open               open the app in your browser
+  ./intelligents reset-password     print a new setup link that sets a new password
+  ./intelligents ask                connect Ask to a model provider
+  ./intelligents stop               stop the containers (your data stays)
+  ./intelligents logs [SERVICE]     follow the logs of db, ingest or app
+  ./intelligents update             get the latest version and restart
+  ./intelligents uninstall          stop collection and remove the containers (add --delete-data to remove the data)
+
+Maintenance: migrate, rebuild, backfill-media, backfill-hooks, check-access, sql "QUERY".
+Needs Docker with Compose v2 and Python 3.9 or later. Standard library only.
+"""
+import argparse
+import getpass
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+if sys.version_info < (3, 9):
+    raise SystemExit('intelligents needs Python 3.9 or later.')
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / 'scripts'))
+import stack  # noqa: E402  (scripts/stack.py: schema and data maintenance)
+
+COLLECTOR = ROOT / 'bin' / 'idb'
+INSTALLED_COLLECTOR = Path.home() / '.local/share/intelligents-db/idb'
+PASSWORDS = ('IDB_INGEST_PASSWORD', 'IDB_OTEL_PASSWORD', 'IDB_READER_PASSWORD', 'IDB_AGENT_PASSWORD', 'EXPLORER_PASSWORD')
+SETUP_TOKEN = '/var/lib/intelligents/setup-token'
+
+
+class Install:
+    """One install: an env file and a compose project. The main install uses .env. The demo uses .env.demo."""
+
+    def __init__(self, env_file, project, ports):
+        self.env_file = env_file
+        self.project = project
+        self.default_ports = ports
+
+    def read(self):
+        values = {}
+        if self.env_file.exists():
+            for line in self.env_file.read_text().splitlines():
+                if '=' in line and not line.lstrip().startswith('#'):
+                    key, value = line.split('=', 1)
+                    values[key.strip()] = value.strip()
+        return values
+
+    def write(self, values):
+        lines = ['# Written by ./intelligents. Keep this file private: it holds the database passwords.']
+        lines += [f'{key}={value}' for key, value in values.items()]
+        fd = os.open(self.env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'w') as handle:
+            handle.write('\n'.join(lines) + '\n')
+
+    def ensure(self):
+        """Create the env file on the first run: free ports, random passwords and the time zone. Keep every value it has."""
+        values = self.read()
+        changed = not self.env_file.exists()
+        defaults = {'COMPOSE_PROJECT_NAME': self.project, 'TZ': local_time_zone(), 'ASK_BASE_URL': ''}
+        taken = set()
+        for name, start in self.default_ports.items():
+            if name not in values:
+                values[name] = str(free_port(start, taken))
+                changed = True
+            taken.add(int(values[name]))
+        for name, value in defaults.items():
+            if name not in values:
+                values[name] = value
+                changed = True
+        for name in PASSWORDS:
+            if not values.get(name):
+                values[name] = secrets.token_urlsafe(32)
+                changed = True
+        if changed:
+            self.write(values)
+        key_file = ROOT / '.secrets' / 'ask-api-key'
+        key_file.parent.mkdir(mode=0o700, exist_ok=True)
+        if key_file.is_dir():
+            raise SystemExit(f'{key_file} is a folder. Docker created it for a missing file. Remove it and run the command again.')
+        if not key_file.exists():
+            os.close(os.open(key_file, os.O_WRONLY | os.O_CREAT, 0o600))
+        return values
+
+    def compose(self, *args):
+        return ['docker', 'compose', '--project-directory', str(ROOT), '--env-file', str(self.env_file), *args]
+
+    def run(self, *args, **kwargs):
+        return subprocess.run(self.compose(*args), **kwargs)
+
+    def url(self, values=None):
+        return f"http://localhost:{(values or self.read())['IDB_PORT']}"
+
+    def use_for_stack(self):
+        stack.ENV_FILE = self.env_file
+
+
+MAIN = Install(ROOT / '.env', 'intelligents', {'IDB_PORT': 7317, 'IDB_DB_PORT': 18123, 'IDB_OTLP_PORT': 14318})
+DEMO = Install(ROOT / '.env.demo', 'intelligents-demo', {'IDB_PORT': 7417, 'IDB_DB_PORT': 18223, 'IDB_OTLP_PORT': 14418})
+
+
+def say(text):
+    print(f'\033[1m›\033[0m {text}' if sys.stdout.isatty() else f'> {text}', flush=True)
+
+
+def free_port(start, taken):
+    """The first port from `start` that no program uses on 127.0.0.1. Common service ports (8123, 4318, 3000, 8080) stay free."""
+    for port in range(start, start + 200):
+        if port in taken:
+            continue
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            try:
+                probe.bind(('127.0.0.1', port))
+                return port
+            except OSError:
+                continue
+    raise SystemExit(f'No free port between {start} and {start + 199}. Set the port in .env and run the command again.')
+
+
+def local_time_zone():
+    """The IANA time zone of this computer, so that daily charts split days at your midnight. UTC when unknown."""
+    if os.environ.get('TZ') and '/' in os.environ['TZ']:
+        return os.environ['TZ']
+    try:
+        target = os.path.realpath('/etc/localtime')
+        if 'zoneinfo/' in target:
+            return target.split('zoneinfo/', 1)[1]
+    except OSError:
+        pass
+    try:
+        return Path('/etc/timezone').read_text().strip() or 'UTC'
+    except OSError:
+        return 'UTC'
+
+
+def check_docker():
+    if not shutil.which('docker'):
+        raise SystemExit('Docker is not installed. Install Docker Desktop or OrbStack (Mac), or Docker Engine (Linux), then run the command again.')
+    if subprocess.run(['docker', 'info'], capture_output=True).returncode:
+        raise SystemExit('Docker is installed but not running. Start Docker, then run the command again.')
+    if subprocess.run(['docker', 'compose', 'version'], capture_output=True).returncode:
+        raise SystemExit('Docker Compose v2 is missing. Install the docker-compose-plugin package, or update Docker Desktop.')
+
+
+def start(install, build=True):
+    """Start the containers and wait until each one is healthy. The first build of the app image takes a few minutes."""
+    values = install.ensure()
+    if build and subprocess.run(['docker', 'image', 'inspect', 'intelligents-app:local'], capture_output=True).returncode:
+        say('Building the app image. This takes a few minutes the first time.')
+    args = ['up', '-d', '--wait', '--wait-timeout', '300'] + (['--build'] if build else [])
+    if install.run(*args).returncode:
+        raise SystemExit('The containers did not start. See the messages above, or run: ./intelligents logs')
+    install.use_for_stack()
+    say('Applying the database schema.')
+    stack.migrate(None)
+    return values
+
+
+def setup_link(install, values):
+    """The one-time setup link while the owner has no password yet, else the plain address."""
+    result = install.run('exec', '-T', 'app', 'cat', SETUP_TOKEN, capture_output=True, text=True)
+    token = result.stdout.strip() if result.returncode == 0 else ''
+    return f'{install.url(values)}/auth/login?setup={token}' if token else install.url(values)
+
+
+def open_browser(url):
+    command = ['open', url] if platform.system() == 'Darwin' else ['xdg-open', url] if shutil.which('xdg-open') else None
+    if command and (platform.system() == 'Darwin' or os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
+        subprocess.run(command, capture_output=True)
+
+
+def collector(*args, password=None, home=None):
+    """Run bin/idb from this checkout. `home` points it at another home folder (the demo)."""
+    env = {**os.environ, **({'HOME': str(home)} if home else {})}
+    return subprocess.run([sys.executable, str(COLLECTOR), *args], input=(password + '\n') if password else None,
+                          text=True, env=env)
+
+
+def up(args):
+    check_docker()
+    values = start(MAIN)
+    if not args.no_capture:
+        say('Turning on history collection for this computer.')
+        options = ['capture', 'on', '--db-url', f"http://127.0.0.1:{values['IDB_DB_PORT']}",
+                   '--otlp-url', f"http://127.0.0.1:{values['IDB_OTLP_PORT']}", '--ingest-password-stdin']
+        if args.no_telemetry:
+            options.append('--no-telemetry')
+        if collector(*options, password=values['IDB_INGEST_PASSWORD']).returncode:
+            raise SystemExit('The collector did not start. Run: python3 bin/idb doctor')
+        say('Importing your history in the background. New sessions arrive within a minute.')
+        collector('kick')
+    link = setup_link(MAIN, values)
+    print()
+    say(f'intelligents is running at {MAIN.url(values)}')
+    if '?setup=' in link:
+        say('Open this link to choose your password. It works once:')
+        print(f'\n    {link}\n')
+    if not args.no_open:
+        open_browser(link)
+
+
+DEMO_HOST = 'workstation'
+"""The machine name of the demo history. The telemetry `host.name` must be equal, or the machine filter splits them."""
+
+
+def send_telemetry(values, payload):
+    """Post an OTLP/HTTP JSON logs payload to the local collector, then wait until ClickHouse has every event."""
+    import time
+    body = payload.read_bytes()
+    expected = sum(len(scope.get('logRecords', [])) for resource in json.loads(body).get('resourceLogs', [])
+                   for scope in resource.get('scopeLogs', []))
+    request = urllib.request.Request(f"http://127.0.0.1:{values['IDB_OTLP_PORT']}/v1/logs", data=body, method='POST',
+                                     headers={'Authorization': 'Bearer ' + values['IDB_INGEST_PASSWORD'],
+                                              'Content-Type': 'application/json'})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        if response.status != 200:
+            raise SystemExit(f'The telemetry collector answered HTTP {response.status}.')
+    # The collector writes to ClickHouse in batches (flush_timeout 5 s in stack/otel/collector.yaml).
+    for _ in range(30):
+        count = stack.sql("SELECT count() FROM otel.otel_logs WHERE ServiceName = 'claude-code'", 'TSV').strip()
+        if count.isdigit() and int(count) >= expected:
+            return
+        time.sleep(1)
+    raise SystemExit('The telemetry did not reach the database within 30 seconds. Run: ./intelligents logs ingest')
+
+
+def demo(args):
+    if args.remove:
+        DEMO.run('down', '--volumes')
+        shutil.rmtree(ROOT / '.demo', ignore_errors=True)
+        DEMO.env_file.unlink(missing_ok=True)
+        say('Removed the demo containers, data and files.')
+        return
+    check_docker()
+    values = start(DEMO)
+    home = ROOT / '.demo' / 'home'
+    telemetry = ROOT / '.demo' / 'otlp.json'
+    fresh = not (home / '.claude').exists()
+    if fresh:
+        say('Writing invented sessions.')
+        subprocess.run([sys.executable, str(ROOT / 'scripts/demo/make-demo-home.py'), str(home),
+                        '--otlp-out', str(telemetry), '--otlp-host', DEMO_HOST], check=True)
+    config = home / '.config' / 'intelligents-db'
+    config.mkdir(parents=True, exist_ok=True)
+    (config / 'client.json').write_text(json.dumps({'host': DEMO_HOST, 'db_url': f"http://127.0.0.1:{values['IDB_DB_PORT']}",
+                                                     'otlp_url': '', 'codex_since': 0}, indent=2) + '\n')
+    fd = os.open(config / 'ingest.env', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as handle:
+        handle.write(f"IDB_INGEST_PASSWORD={values['IDB_INGEST_PASSWORD']}\n")
+    # The demo tickets use the prefixes SHOP, WX and BILL. A newer '*' row replaces the default prefixes.
+    stack.sql("INSERT INTO ai.projects (project, repo_url, ticket_prefixes, ticket_url, updated_at) "
+              "VALUES ('*', '', ['SHOP', 'WX', 'BILL'], '', now64(3))")
+    say('Importing the invented sessions.')
+    if collector('backfill', home=home).returncode:
+        raise SystemExit('The demo import failed. See the messages above.')
+    if fresh and telemetry.exists():
+        say('Sending invented cost and tool telemetry.')
+        send_telemetry(values, telemetry)
+    link = setup_link(DEMO, values)
+    print()
+    say(f'The demo is running at {DEMO.url(values)}. It uses invented sessions only. Remove it with: ./intelligents demo --remove')
+    if '?setup=' in link:
+        say('Open this link to choose a password for the demo:')
+        print(f'\n    {link}\n')
+    if not args.no_open:
+        open_browser(link)
+
+
+def status(_args):
+    if not MAIN.env_file.exists():
+        raise SystemExit('Not set up yet. Run: ./intelligents up')
+    MAIN.use_for_stack()
+    ok = stack.status(None)
+    print(f'address {MAIN.url()}')
+    target = INSTALLED_COLLECTOR if INSTALLED_COLLECTOR.exists() else COLLECTOR
+    subprocess.run([sys.executable, str(target), 'capture', 'status'])
+    sys.exit(0 if ok else 1)
+
+
+def reset_password(_args):
+    """Write a new setup token in the app container and print its link. The next save replaces the password."""
+    script = ("const fs=require('fs'),c=require('crypto');const f=process.argv[1];"
+              "fs.writeFileSync(f+'.new',c.randomBytes(32).toString('base64url')+'\\n',{mode:0o600});"
+              "fs.renameSync(f+'.new',f);process.stdout.write(fs.readFileSync(f,'utf8').trim())")
+    result = MAIN.run('exec', '-T', 'app', 'node', '-e', script, SETUP_TOKEN, capture_output=True, text=True)
+    if result.returncode or not result.stdout:
+        raise SystemExit('The app is not running. Start it with: ./intelligents up')
+    say('Open this link to choose a new password. It works once and signs out every browser:')
+    print(f'\n    {MAIN.url()}/auth/login?setup={result.stdout}\n')
+
+
+def container_address(base):
+    """The same address as the app container sees it. In a container, "localhost" is the container itself."""
+    return re.sub(r'^(https?://)(localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)', r'\1host.docker.internal', base)
+
+
+def ask(args):
+    """Connect Ask to an OpenAI-compatible endpoint: a model proxy such as CLIProxyAPI, OpenRouter, or a local Ollama."""
+    values = MAIN.ensure()
+    key_file = ROOT / '.secrets' / 'ask-api-key'
+    if args.remove:
+        values['ASK_BASE_URL'] = ''
+        MAIN.write(values)
+        with open(key_file, 'w') as handle:  # same file, so the running bind mount sees the change
+            handle.write('')
+        MAIN.run('up', '-d', 'app')
+        say('Ask is off.')
+        return
+    base = args.base_url or input('Base address of the model API (for example https://openrouter.ai/api or http://localhost:8317): ').strip()
+    base = base.rstrip('/')
+    if base.endswith('/v1'):
+        base = base[:-3]
+    if not re.match(r'^https?://[^\s/]+', base):
+        raise SystemExit('Enter an address that starts with http:// or https://.')
+    key = sys.stdin.readline().strip() if args.key_stdin else getpass.getpass('API key (hidden): ').strip()
+    if not key:
+        raise SystemExit('Enter the API key.')
+    try:
+        request = urllib.request.Request(base + '/v1/models', headers={'Authorization': 'Bearer ' + key})
+        with urllib.request.urlopen(request, timeout=10) as response:
+            models = json.loads(response.read()).get('data', [])
+        say(f'The endpoint answered with {len(models)} models.')
+    except (urllib.error.URLError, OSError, ValueError) as error:
+        raise SystemExit(f'{base}/v1/models did not answer with a model list ({error}). Check the address and the key.')
+    values['ASK_BASE_URL'] = container_address(base)
+    MAIN.write(values)
+    with open(key_file, 'w') as handle:
+        handle.write(key + '\n')
+    MAIN.run('up', '-d', 'app')
+    say('Ask is on. Open Ask in the app and choose a model.')
+
+
+def stop(_args):
+    MAIN.run('stop')
+
+
+def logs(args):
+    MAIN.run('logs', '--tail', '200', '--follow', *([args.service] if args.service else []))
+
+
+def update(args):
+    if subprocess.run(['git', '-C', str(ROOT), 'pull', '--ff-only']).returncode:
+        raise SystemExit('git pull failed. Commit or remove your local changes, then run the command again.')
+    up(args)
+
+
+def uninstall(args):
+    target = INSTALLED_COLLECTOR if INSTALLED_COLLECTOR.exists() else COLLECTOR
+    subprocess.run([sys.executable, str(target), 'capture', 'off'])
+    if args.delete_data:
+        answer = input('Delete every stored session, saved query and Ask thread of this install? Type delete: ')
+        if answer.strip() != 'delete':
+            raise SystemExit('Nothing deleted.')
+        MAIN.run('down', '--volumes')
+    else:
+        MAIN.run('down')
+    say('Collection is off and the containers are removed.' + ('' if args.delete_data else ' Your data stays in the Docker volumes.'))
+
+
+def maintenance(args):
+    MAIN.use_for_stack()
+    if args.command == 'sql':
+        print(stack.sql(args.query, args.format), end='')
+    else:
+        {'migrate': stack.migrate, 'rebuild': stack.rebuild, 'backfill-media': stack.backfill_media,
+         'backfill-hooks': stack.backfill_hooks, 'check-access': stack.check_access}[args.command](args)
+
+
+def main():
+    parser = argparse.ArgumentParser(prog='./intelligents', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest='command', required=True, metavar='COMMAND')
+    for name in ('up', 'update'):
+        p = sub.add_parser(name, help='start everything and import your history' if name == 'up' else 'git pull, then up')
+        p.add_argument('--no-capture', action='store_true', help='start the app only. Do not collect history from this computer')
+        p.add_argument('--no-telemetry', action='store_true', help='collect transcripts, but do not change Claude Code or Codex telemetry settings')
+        p.add_argument('--no-open', action='store_true', help='do not open the browser')
+        p.set_defaults(func=up if name == 'up' else update)
+    p = sub.add_parser('demo', help='start a separate copy with invented sessions')
+    p.add_argument('--remove', action='store_true', help='remove the demo containers, data and files')
+    p.add_argument('--no-open', action='store_true')
+    p.set_defaults(func=demo)
+    sub.add_parser('status', help='show the containers and the collector').set_defaults(func=status)
+    sub.add_parser('open', help='open the app in your browser').set_defaults(func=lambda a: open_browser(MAIN.url()))
+    sub.add_parser('reset-password', help='print a new setup link').set_defaults(func=reset_password)
+    p = sub.add_parser('ask', help='connect Ask to a model provider')
+    p.add_argument('--base-url', help='for example https://openrouter.ai/api')
+    p.add_argument('--key-stdin', action='store_true', help='read the API key from standard input')
+    p.add_argument('--remove', action='store_true', help='turn Ask off')
+    p.set_defaults(func=ask)
+    sub.add_parser('stop', help='stop the containers').set_defaults(func=stop)
+    p = sub.add_parser('logs', help='follow the container logs')
+    p.add_argument('service', nargs='?', choices=('db', 'ingest', 'app'))
+    p.set_defaults(func=logs)
+    p = sub.add_parser('uninstall', help='stop collection and remove the containers')
+    p.add_argument('--delete-data', action='store_true')
+    p.set_defaults(func=uninstall)
+    for name in ('migrate', 'rebuild', 'backfill-media', 'backfill-hooks', 'check-access'):
+        sub.add_parser(name, help=argparse.SUPPRESS).set_defaults(func=maintenance)
+    p = sub.add_parser('sql', help=argparse.SUPPRESS)
+    p.add_argument('query')
+    p.add_argument('--format', default='PrettyCompactMonoBlock')
+    p.set_defaults(func=maintenance)
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == '__main__':
+    main()

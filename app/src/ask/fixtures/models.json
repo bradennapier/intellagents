@@ -1,0 +1,27 @@
+[
+  {
+    "id": "claude-opus-5-5",
+    "label": "Opus 5.5",
+    "provider": "anthropic"
+  },
+  {
+    "id": "claude-sonnet-5-5",
+    "label": "Sonnet 5.5",
+    "provider": "anthropic"
+  },
+  {
+    "id": "claude-haiku-5-5",
+    "label": "Haiku 5.5",
+    "provider": "anthropic"
+  },
+  {
+    "id": "gpt-6.1-sol",
+    "label": "GPT-6.1 Sol",
+    "provider": "openai"
+  },
+  {
+    "id": "gpt-6-sol",
+    "label": "GPT-6 Sol",
+    "provider": "openai"
+  }
+]

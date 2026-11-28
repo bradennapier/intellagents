@@ -1,0 +1,675 @@
+/* The Sessions list (SessionsPage.tsx): search, notes, the list of result rows and the pager. The result cell is in session-result.css. */
+
+.sessions-controls {
+  display: block;
+  margin-block-end: var(--space-3);
+}
+
+.sessions-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-3);
+}
+
+.sessions-form .field {
+  display: grid;
+  flex: 0 1 auto;
+  gap: var(--space-1);
+  min-inline-size: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.sessions-form .field:first-child {
+  flex: 1 1 18rem;
+  max-inline-size: 32rem;
+}
+
+/* The search field is a well: darker than the page, with the 3:1 edge of a text field. Focus gives it the accent edge and ring. */
+.sessions-form :is(input, select) {
+  min-inline-size: 0;
+  min-block-size: var(--control-h);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--inset);
+  box-shadow: var(--shadow-inset);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-md);
+}
+
+.sessions-form input:focus-visible {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-inset), var(--ring-accent);
+  outline: none;
+}
+
+.range-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3) var(--text-pad-tight);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.sessions-view .result-meta {
+  margin-block-end: var(--space-2);
+}
+
+/* One line is reserved before the list loads, so the 95th-percentile sentence does not move the list (review F1). Tag mode has no such sentence. */
+.sessions-view .result-meta[data-reserve] {
+  min-block-size: 1lh;
+}
+
+/* One style for every line under the page title: the filter sentence (`.filter-summary`), the note and the counts. */
+.sessions-view :is(.view-header p, .result-meta) {
+  color: var(--fg-subtle);
+  font-size: var(--text-md);
+}
+
+.sessions-view .t-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-start: var(--space-3);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+/* The phone sort control (the shared SortSheet, shell/table/SortSheet.tsx). From 720 px the column headers sort. */
+.sessions-sort-button {
+  display: none;
+}
+
+/* The grouping select of a phone (SessionsPage `GroupingSelect`). From 720 px the tool line holds it. */
+.sl-grouping-phone {
+  display: none;
+}
+
+/*
+ * Phone (mobile/MOBILE.md "Tables" item 2): the search field and its button in one row, the "Sort" button, then one block per session (rules after the list rules).
+ */
+@media (width < 720px) {
+  .sessions-form {
+    flex-wrap: nowrap;
+  }
+
+  .sessions-form .field:first-child {
+    flex: 1 1 0;
+    max-inline-size: none;
+  }
+
+  .sessions-sort-button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    inline-size: 100%;
+    margin-block-start: var(--space-2);
+  }
+
+  .sessions-sort-button svg {
+    flex: none;
+    inline-size: var(--icon-sm);
+    block-size: var(--icon-sm);
+  }
+
+  .sessions-view :is(.view-header p, .result-meta) {
+    font-size: var(--text-sm);
+  }
+
+  /* The 95th-percentile sentence takes 2 lines at 390 px: reserved before the list loads. */
+  .sessions-view .result-meta[data-reserve] {
+    min-block-size: 2lh;
+  }
+
+  /* The field names itself with its placeholder and its button. The label stays for assistive technology. */
+  .sessions-form .field > span {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .sessions-view .t-pager {
+    justify-content: space-between;
+  }
+}
+
+/*
+ * The tool line above the table (spec v01 section 1): the shared `.results-tools` (shell/results/results.css) with the count at the start, then one group of controls: "Grouping", "Sort by", the direction and "Open as a table".
+ * - The controls wrap as one group (owner, REQUEST.md follow-up 7): a narrow tool line puts the count on its own line, then the controls on the next one; a narrower line puts the controls in 2 columns. The tool line is the container, so the Ask dock counts too.
+ * - Every control of the group has the control height.
+ * - On a phone only the count and "Grouping" show: the "Sort" sheet sorts.
+ */
+.sl-tool-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2) var(--space-3);
+  margin-inline-start: auto;
+}
+
+@container sl-tools (width < 60rem) {
+  .sl-tools-bar .results-count {
+    flex-basis: 100%;
+  }
+
+  .sl-tool-controls {
+    justify-content: flex-start;
+    margin-inline-start: 0;
+  }
+}
+
+@container sl-tools (width < 44rem) {
+  .sl-tool-controls {
+    display: grid;
+    grid-template-columns: repeat(2, max-content);
+    justify-items: start;
+  }
+}
+
+.sl-direction {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: var(--control-h);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  box-shadow: var(--edge-light);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.sl-direction svg {
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+}
+
+@media (hover: hover) {
+  .sl-direction:hover {
+    border-color: var(--border-strong);
+    background: var(--surface-3);
+  }
+}
+
+.sl-table-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--control-h);
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+}
+
+/* The status line keeps the count for assistive technology; the tool line shows it. */
+.sl-count-status {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/*
+ * The Sessions list on the shared list form (shell/results/results.css): one `<tbody>` per session with a body row, an optional description row and a footer row (spec v02 section 2, v04, v05).
+ */
+/* The description zone: a slight line above, 12 px above and below the text (spec v04). A mouse click on it opens the session. */
+.sessions-list .sl-desc > td {
+  flex: 1 1 100%;
+  min-inline-size: 0;
+  padding: var(--space-2) var(--space-5) var(--space-4);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sessions-list .sl-desc {
+    cursor: pointer;
+  }
+}
+
+.sessions-list tbody .results-stat:is([data-label='Last activity'], [data-label='First activity']) {
+  color: var(--fg-muted);
+  font-weight: var(--weight-regular);
+}
+
+/* The per-row labels show only where the column header does not: on a phone the header row is hidden. From 720 px the sticky header names each column once. */
+.session-metric-label {
+  display: none;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  line-height: 1.25;
+  font-weight: var(--weight-medium);
+  white-space: normal;
+}
+
+.sessions-list tbody .results-stat[data-error] {
+  color: var(--error);
+  font-weight: var(--weight-semibold);
+}
+
+.sessions-list[data-refetching] tbody {
+  opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* A session moves as one unit: its <tbody> is the transition element. */
+  .sessions-list table[data-sorting] tbody.results-item {
+    view-transition-name: match-element;
+    view-transition-class: table-row;
+  }
+}
+
+/* Phone: the "Sort" sheet replaces the header and the sort control of the tool line. The shared phone rules hide the header and the stat cells. */
+@media (width < 720px) {
+  .sessions-view .results-tools :is(.results-sort, .sl-direction, .sl-table-link) {
+    display: none;
+  }
+
+  /* The phone grouping select stands under the "Sort" button, outside the sticky tool line. */
+  .sessions-controls .sl-grouping-phone {
+    display: flex;
+    margin-block-start: var(--space-2);
+  }
+
+  .sl-grouping-phone select {
+    flex: 1 1 auto;
+  }
+
+  .sessions-list .sl-desc > td {
+    flex-basis: 100%;
+    padding-inline: var(--page-gutter);
+  }
+
+  .sessions-list .results-phone-stats dd[data-error] {
+    color: var(--error);
+    font-weight: var(--weight-semibold);
+  }
+}
+
+/*
+ * How the list fits its width (`--sl-fit`, ListFit in sessions-model.ts). The page computes the steps from the real column widths of the sort and sets the value with container queries on the list (`listFitCss`, a `<style>` element). These style queries read it.
+ * - The title keeps at least `TITLE_MIN_REM` (24rem, about 36 characters). A narrower list first hides Duration, then Tool calls, then changes each session to a card.
+ * - The list is the container, not the viewport: the Ask dock or a narrow window changes the fit the same way.
+ * - `drop-2` also hides the step-1 column. The sort column (`data-active`) never hides.
+ */
+.sessions-list > table {
+  --sl-fit: all;
+}
+
+@container style(--sl-fit: drop-1) or style(--sl-fit: drop-2) {
+  .sessions-list .results-stat[data-drop='1']:not([data-active]) {
+    display: none;
+  }
+}
+
+@container style(--sl-fit: drop-2) {
+  .sessions-list .results-stat[data-drop='2']:not([data-active]) {
+    display: none;
+  }
+}
+
+/*
+ * A wide list keeps its columns in balance (owner, REQUEST.md follow-up 16): the title cell grows first, up to `--sl-title-max`, then the stat columns share the rest of the width.
+ * - The title cell grows 999 times faster than a stat cell, so below the cap the stat cells keep their own widths (less than 1 px more).
+ * - The stat values stay at the end of their cells, so each extra width shows as an even space between the columns, not as one gap after the title.
+ * - A grouped row nests by `--sl-indent`, so its cap is smaller by the same width, and its stat columns stay under the header.
+ * - The card form has no stat cells: the title takes the full width there.
+ */
+.sessions-list {
+  --sl-title-max: 42rem;
+  --sl-indent: 0rem;
+}
+
+.sessions-list tr > .results-main {
+  flex: 999 1 0;
+  max-inline-size: calc(var(--sl-title-max) - var(--sl-indent));
+}
+
+.sessions-list tr > .results-stat {
+  flex: 1 0 var(--results-stat-w, 6.25rem);
+}
+
+/* The title line holds the title alone: its flags and chips stand on the tag line under it (session-result.css). */
+.sessions-list .sr-title-line {
+  block-size: auto;
+  min-block-size: var(--results-title-h);
+}
+
+/*
+ * The card form: no header row and no stat cells. The stats show as labeled values under the title (Astra's reflow), the title takes up to 2 lines, and the tool line above the list sorts.
+ * - Under 720 px the shared phone rules (results.css) apply too. The "Sort" sheet sorts there.
+ */
+@container style(--sl-fit: card) {
+  .sessions-list thead,
+  .sessions-list .results-body .results-stat {
+    display: none;
+  }
+
+  .sessions-list tr > .results-main {
+    max-inline-size: none;
+  }
+
+  .sessions-list .sr-link {
+    display: -webkit-box;
+    min-inline-size: 0;
+    overflow: hidden;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .sessions-list .results-phone-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr));
+    gap: var(--space-2) var(--space-4);
+    margin: var(--space-3) 0 0;
+    padding-block-start: var(--space-3);
+    border-block-start: 1px solid var(--border-control);
+    border-image: var(--rule-fade) 1;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-regular);
+    line-height: 1.4;
+  }
+
+  .sessions-list .results-phone-stats > div {
+    display: grid;
+    align-content: start;
+    gap: var(--space-0_5);
+    min-inline-size: 0;
+  }
+
+  .sessions-list .results-phone-stats dt {
+    color: var(--fg-subtle);
+    font-size: var(--text-xs);
+    white-space: normal;
+  }
+
+  .sessions-list .results-phone-stats dd {
+    margin: 0;
+    color: var(--fg);
+    font-weight: var(--weight-medium);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sessions-list .results-phone-stats dd[data-error] {
+    color: var(--error);
+    font-weight: var(--weight-semibold);
+  }
+
+  /* The sort column's value is the first thing to read in a card. */
+  .sessions-list .results-phone-stats > [data-active] dd {
+    color: var(--accent);
+  }
+}
+
+/*
+ * The tool line (count, sort, direction, table link) and the column header stick under the top bar while the list scrolls (modern-web-guidance "state-aware-sticky-headers").
+ * - `.sl-tools-bar` is the sticky scroll-state container. Its child `.results-tools` takes the glass bar look once it is stuck.
+ * - The column header sticks under the tool line: `--sl-tools-h` is the tool line height (the control height and 8 px above and below).
+ * - Stuck styles change only colors and shadows, never a size, so the stuck state cannot flicker.
+ */
+.sessions-view {
+  --sl-tools-h: calc(var(--control-h) + 2 * var(--space-2));
+}
+
+/* The bar reaches 12 px past the list on both sides, so its text lines up with the page text while the stuck glass band still covers the list edge. */
+.sl-tools-bar {
+  position: sticky;
+  inset-block-start: var(--topbar-h);
+  z-index: calc(var(--z-sticky) + 1);
+  container: sl-tools / inline-size scroll-state;
+  margin: 0 calc(-1 * var(--space-3)) var(--space-2);
+}
+
+.sl-tools-bar > .results-tools {
+  box-sizing: border-box;
+  min-block-size: var(--sl-tools-h);
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--panel-radius);
+  transition:
+    background-color var(--duration-fast) ease-out,
+    border-color var(--duration-fast) ease-out,
+    box-shadow var(--duration-fast) ease-out;
+}
+
+@container sl-tools scroll-state(stuck: block-start) {
+  .sl-tools-bar > .results-tools {
+    border-color: var(--glass-edge);
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+    background: var(--glass-bar);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-shine), var(--shadow-raised);
+  }
+}
+
+.sessions-list thead {
+  inset-block-start: calc(var(--topbar-h) + var(--sl-tools-h));
+  container: sl-head / scroll-state;
+}
+
+@container sl-head scroll-state(stuck: block-start) {
+  .sessions-list thead tr {
+    box-shadow: 0 10px 18px -14px rgb(0 0 0 / 0.7);
+  }
+}
+
+/* A page change scrolls the list under the sticky tool line (SessionsPage `pageScroll`). The root scroller's `scroll-padding` (shell.css) already keeps the top bar clear. */
+.sessions-list {
+  scroll-margin-block-start: calc(var(--sl-tools-h) + var(--space-2));
+}
+
+.sessions-list table:focus {
+  outline: none;
+}
+
+.sessions-list table:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* Touch: each agent segment and the starter link reach 44 px. */
+@media (pointer: coarse) {
+  .sessions-list .agent-seg,
+  .sessions-list .agent-starter {
+    min-block-size: 2.75rem;
+  }
+
+  .sessions-list .agent-starter {
+    align-items: center;
+  }
+
+  .sessions-list .agent-seg::after {
+    content: none;
+  }
+}
+
+/*
+ * The grouped list (owner, REQUEST.md follow-ups 14 and 17, `SessionGrouping.Parent`): a session with child sessions has a disclosure button on its tag line, and its child sessions follow it as their own tiles, one indent step in per level.
+ * - A tree guide joins each child session to its parent session: a line from the tile above down to an elbow at the title of the child session.
+ *   The line of a level goes on past a row while a later session of that level follows (`--sl-rails`: SessionsPage `nestAttrs`, sessions-model `railLayers`).
+ * - The indent step follows the list width (container units of `results-list`, so the Ask dock counts): at most 1.5rem, and smaller in a deep group (`--sl-levels`), so the nested tiles of a chain of 8 levels still get 3/4 of the list.
+ * - `--sl-indent` also makes the title cap of the nested row smaller (the wide-list rule above), so its stat columns stay under the header.
+ */
+.sessions-list {
+  /* The gap between two tiles and at their start: the tile margin of results.css. */
+  --sl-gap: var(--space-3);
+  --sl-guide: color-mix(in oklab, var(--accent-line) 45%, var(--border-control));
+  --sl-rail: linear-gradient(var(--sl-guide), var(--sl-guide));
+}
+
+.sessions-list tbody.sl-member {
+  --sl-indent-step: min(clamp(0.75rem, 4cqi, 1.5rem), calc(24cqi / var(--sl-levels, 1)));
+  --sl-indent: calc(var(--sl-depth, 1) * var(--sl-indent-step));
+  /* The elbow: the middle of the title line, from the top of the tile's padding box (the body cell padding of results.css, then half the title line). */
+  --sl-elbow: calc(var(--space-5) + var(--results-title-h) / 2);
+  /* The same point from the top of the guide layer, which starts at the tile above. */
+  --sl-elbow-end: calc(var(--sl-gap) + 1px + var(--sl-elbow));
+  position: relative;
+  /* The guide paints in the indent, outside the tile. Nothing inside the tile has a fill that the round corners must clip. */
+  overflow: visible;
+  margin-inline-start: calc(var(--sl-gap) + var(--sl-indent));
+}
+
+/* The elbow of the row's own level: from the tile above down to the title, then into the tile. The last child session of a session has a round corner, because its line ends there. */
+.sessions-list tbody.sl-member::before {
+  content: '';
+  position: absolute;
+  inset-block-start: calc(-1 * var(--sl-gap) - 1px);
+  inset-inline-start: calc(-1px - var(--sl-indent-step) / 2);
+  inline-size: calc(var(--sl-indent-step) / 2);
+  block-size: calc(var(--sl-gap) + 1px + var(--sl-elbow));
+  border-inline-start: 1px solid var(--sl-guide);
+  border-block-end: 1px solid var(--sl-guide);
+  pointer-events: none;
+}
+
+.sessions-list tbody.sl-member[data-last]::before {
+  border-end-start-radius: var(--radius-lg);
+}
+
+/* The lines of the levels that pass this row, in the whole indent from the tile above to the bottom of this tile (`--sl-rails`). */
+.sessions-list tbody.sl-member::after {
+  content: '';
+  position: absolute;
+  inset-block: calc(-1 * var(--sl-gap) - 1px) -1px;
+  inset-inline-start: calc(-1px - var(--sl-indent));
+  inline-size: var(--sl-indent);
+  background: var(--sl-rails, none);
+  pointer-events: none;
+}
+
+.sr-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  block-size: var(--badge-h);
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border: 1px solid color-mix(in oklab, var(--accent-line) 45%, var(--glass-edge));
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--accent-line) 12%, transparent);
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sr-group-toggle svg {
+  flex: none;
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+}
+
+.sr-group-toggle[aria-expanded='true'] svg {
+  rotate: 90deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sr-group-toggle svg {
+    transition: rotate var(--duration-base) var(--ease-out);
+  }
+}
+
+@media (hover: hover) {
+  .sr-group-toggle:hover {
+    border-color: color-mix(in oklab, var(--accent-line) 70%, var(--glass-edge));
+    background: color-mix(in oklab, var(--accent-line) 20%, transparent);
+  }
+}
+
+.sr-group-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The note that the row's numbers are group totals, and the mark of a session that matches the search: icon and label on one line (follow-up 7). */
+:is(.sr-group-note, .sr-group-match) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  white-space: nowrap;
+}
+
+:is(.sr-group-note, .sr-group-match) svg {
+  flex: none;
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+}
+
+.sr-group-note {
+  color: var(--fg-subtle);
+}
+
+.sr-group-match {
+  block-size: var(--badge-h);
+  padding-inline: var(--space-1) var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  font-weight: var(--weight-medium);
+}
+
+/* Touch: the disclosure button reaches 44 px through an invisible layer above and below. */
+@media (pointer: coarse) {
+  .sr-group-toggle::after {
+    content: '';
+    position: absolute;
+    inset-block: calc((100% - 2.75rem) / 2);
+    inset-inline: 0;
+  }
+}
+
+/* Phone: the tiles of results.css have an 8 px margin, so the guide and the indent start there. The container units make the step smaller. */
+@media (width < 720px) {
+  .sessions-list {
+    --sl-gap: var(--space-2);
+  }
+}
+
+/*
+ * A narrow tile, for example a nested child session on a phone: the 3 footer cells pad less, and a long label ("Pull requests") wraps at its space instead of running into the next cell.
+ * - The footer cell is the container, so the indent of a nested tile counts.
+ * - A wrapped label keeps the UI line height (follow-up 11).
+ */
+.sessions-list .results-foot > td {
+  container: sl-foot / inline-size;
+}
+
+@media (width < 720px) {
+  @container sl-foot (width < 21.5rem) {
+    .sessions-list .sr-props > .results-prop {
+      padding-inline: var(--space-2);
+    }
+
+    .sessions-list .sr-props > .results-prop > dt {
+      line-height: var(--leading-normal);
+      white-space: normal;
+    }
+  }
+}

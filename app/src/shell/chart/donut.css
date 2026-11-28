@@ -1,0 +1,152 @@
+/* Donut (Donut.tsx): the ring beside its legend table, or above it in a narrow card. */
+
+.donut {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-4) var(--space-5);
+  container: donut / inline-size;
+}
+
+/* A narrow card (a phone, a 3-column row on a small window): the legend sits below the ring. */
+@container card (width < 22rem) {
+  .donut {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+}
+
+.donut-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.donut-ring svg {
+  display: block;
+  overflow: visible;
+}
+
+/* The 2 px surface gap between slices (dataviz "surface gap"), not a border. */
+.donut-slice {
+  stroke: var(--surface);
+  stroke-width: 2px;
+  stroke-linejoin: round;
+}
+
+.donut[data-active] .donut-slice:not([data-on]) {
+  opacity: 0.35;
+}
+
+.donut-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: var(--space-6);
+  text-align: center;
+  pointer-events: none;
+}
+
+.donut-center-value {
+  color: var(--fg);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+}
+
+.donut-center-label {
+  max-inline-size: 100%;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.donut-legend {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.donut-legend tr {
+  border-radius: var(--radius-sm);
+  outline-offset: -2px;
+}
+
+.donut-legend th,
+.donut-legend td {
+  padding: var(--space-1) var(--space-1);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+}
+
+.donut-legend th {
+  max-inline-size: 0;
+  inline-size: 100%;
+  color: var(--fg);
+  font-weight: var(--weight-regular);
+  text-align: start;
+}
+
+.donut-key {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.donut-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.donut-legend td {
+  color: var(--fg-muted);
+  text-align: end;
+}
+
+.donut-legend td:last-child {
+  inline-size: 4.5rem;
+  color: var(--fg-subtle);
+}
+
+.donut-legend .swatch {
+  flex: none;
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--swatch);
+}
+
+.donut-legend tr[data-on] {
+  background: var(--surface-2);
+}
+
+.donut-legend tr:focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+@media (pointer: coarse) {
+  .donut-legend th,
+  .donut-legend td {
+    block-size: 44px;
+  }
+}
+
+@media (forced-colors: active) {
+  .donut-slice {
+    stroke: Canvas;
+  }
+}
+
+/* One part fills the ring: a stroked circle in the part color, so it has no surface gap. */
+.donut-full {
+  fill: none;
+}

@@ -1,0 +1,287 @@
+/*
+ * The transcript event parts of WS1 (`parts.tsx`): tool labels and sources, the body tools of text cards, note lines, T3 Code events,
+ * agent messages, question cards, Markdown file pages and the sticky heads of open cards.
+ * - The card surfaces, tints and icon chips are in `shell/events/events.css`. The reader layout of the cards is in `session.css`.
+ */
+
+/* ---------- Tool cards: "Use tool: <name>" and the MCP server ---------- */
+
+.tcard-verb {
+  color: var(--fg-subtle);
+  font-weight: var(--weight-medium);
+}
+
+.tool-source {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.tool-source svg {
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+  color: var(--tool-mcp);
+}
+
+/* ---------- The Formatted and Raw switch in a section head, a card head and a card body ---------- */
+
+/* The label takes the free space, so the switch stands beside the copy button. */
+.t-section-head:has(> .format-switch) > .t-section-label {
+  margin-inline-end: auto;
+}
+
+.tbox-head > .format-switch {
+  margin-inline-end: var(--space-2);
+}
+
+/* The first row of an open text card body: the switch and the copy action, at the inline end. */
+.t-body-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+/* The Markdown page of a `.md` file (Write and Read, Formatted view): a well, so the page reads apart from the card. */
+.file-page {
+  padding: var(--text-pad-tight);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-md);
+  background: var(--inset);
+  box-shadow: var(--shadow-inset);
+}
+
+/* ---------- Note lines: a short harness note in one quiet line (`isShortNote`) ---------- */
+
+.thinking.note-line {
+  --tint-edge: 0%;
+  --tint-fill: 0%;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.note-line > .thinking-head {
+  min-block-size: var(--control-h-sm);
+  padding-block: 0;
+  font-size: var(--text-sm);
+}
+
+.note-line .row-icon {
+  inline-size: calc(var(--icon-chip) - 6px);
+  block-size: calc(var(--icon-chip) - 6px);
+  padding: 3px;
+}
+
+.note-line .injected-label {
+  color: var(--fg-muted);
+}
+
+.note-line .note-text {
+  color: var(--fg-subtle);
+}
+
+.note-line > .thinking-time {
+  inset-block-start: calc(var(--control-h-sm) / 2);
+}
+
+/* ---------- T3 Code events: the T3 monogram and the part number ---------- */
+
+.t3-mark {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-label);
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.injected-detail {
+  flex: none;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+
+/* A long label ("Developer message: Permissions Instructions") shrinks with an ellipsis before the head overflows. Its `title` gives the whole label. */
+.injected-head > .injected-label {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- Agent messages: the type and the sender as chips ---------- */
+
+/* The chips wrap under the label in a narrow card, so they never run under the time. Rows of chips get the larger gap (REQUEST.md follow-up 11). */
+.agent-message .injected-head {
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
+}
+
+.agent-message .injected-head .badge {
+  flex: none;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- Question cards (`request_user_input_async`, `AskUserQuestion`) ---------- */
+
+/* The preview of a question is prose, not code. */
+.question-card .tcard-preview {
+  font-family: var(--interface-font);
+}
+
+.questions {
+  display: grid;
+  gap: var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.question-title {
+  margin: 0 0 var(--space-3);
+  max-inline-size: var(--measure);
+  color: var(--fg);
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-prose);
+  text-wrap: pretty;
+}
+
+.question-header {
+  margin-inline-end: var(--space-2);
+  vertical-align: 0.1em;
+}
+
+.question-options {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.question-option {
+  display: grid;
+  grid-template-columns: var(--icon) minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--space-2);
+  row-gap: var(--space-0_5);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-md);
+  background: var(--inset);
+}
+
+.question-option[data-chosen] {
+  border-color: color-mix(in oklab, var(--ok) 55%, transparent);
+  background: color-mix(in oklab, var(--ok) 9%, var(--inset));
+}
+
+.option-mark {
+  inline-size: var(--icon);
+  block-size: var(--icon);
+  margin-block-start: 2px;
+  color: var(--ok);
+}
+
+span.option-mark {
+  box-sizing: border-box;
+  inline-size: 12px;
+  block-size: 12px;
+  margin: 5px 2px 0;
+  border: 1.5px solid var(--border-strong);
+  border-radius: var(--radius-full);
+}
+
+.option-label {
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.option-description {
+  grid-column: 2;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.question-answer {
+  margin: var(--space-3) 0 0;
+  max-inline-size: var(--measure);
+  padding: var(--space-2) var(--space-3);
+  border-inline-start: 2px solid var(--ok);
+  color: var(--fg);
+  font-size: var(--text-sm);
+}
+
+.question-answer-label {
+  color: var(--fg-muted);
+  font-weight: var(--weight-semibold);
+}
+
+.question-link {
+  margin: 0;
+}
+
+@media (forced-colors: active) {
+  .question-option[data-chosen] {
+    border-color: Highlight;
+  }
+}
+
+/* ---------- Sticky heads of open cards (modern-web-guidance `state-aware-sticky-headers`) ---------- */
+
+/*
+ * The head of an open top-level card stays in view under the turn head while its body scrolls.
+ * - `--turn-head-h` is the height of the turn head: `parts.tsx` `useTurnHeadHeights` measures it.
+ * - The head needs an opaque fill, because the body scrolls under it.
+ * - Not inside a subagent read in place (`.nested`) or a code card: their heads do not stick, so the stack of sticky bars stays short.
+ */
+.turn-body > .t-item > :is(.tcard, .injected, .thinking) > details[open] > summary:not(.nested *) {
+  position: sticky;
+  inset-block-start: calc(var(--sticky-top, var(--topbar-h)) + var(--reader-bar-h, 56px) + var(--turn-head-h, 0px));
+  /* Under the part time of the card (z-index 2) and under the turn head (z-index 3). */
+  z-index: 1;
+  container: event-head / scroll-state;
+  background:
+    linear-gradient(color-mix(in oklab, var(--tint) 4%, transparent), color-mix(in oklab, var(--tint) 4%, transparent)),
+    var(--surface);
+}
+
+/* The part time stays above the opaque sticky head while the head is in its place. */
+.turn-body > .t-item > :is(.tcard, .injected, .thinking) > :is(.tcard-time, .injected-time, .thinking-time) {
+  z-index: 2;
+}
+
+/* The body under a sticky head is in-flow content: scroll anchoring must not push the head out of its stuck place when the head changes. */
+.turn-body > .t-item > :is(.tcard, .injected, .thinking) > details[open]:not(.nested *) {
+  overflow-anchor: none;
+}
+
+/* Stuck, a soft shadow under the head shows that the card body continues under it. */
+.turn-body > .t-item > :is(.tcard, .injected, .thinking) > details[open] > summary:not(.nested *)::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  block-size: var(--space-2);
+  translate: 0 100%;
+  background: linear-gradient(rgb(0 0 0 / 0.32), transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+@container event-head scroll-state(stuck: block-start) {
+  .turn-body > .t-item > :is(.tcard, .injected, .thinking) > details[open] > summary::after {
+    opacity: 1;
+  }
+}

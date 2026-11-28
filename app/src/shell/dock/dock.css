@@ -1,0 +1,414 @@
+/*
+ * The agent dock body (ask/AskDock.tsx), the share chips (ShareChips.tsx) and the expanded mode (Dock.tsx).
+ * The dock frame, the docked and sheet sizes and their motion stay in shell.css. Keep 900px equal to DOCK_SHEET_MAX_VIEWPORT.
+ * Layout motion runs only when the user allows it.
+ */
+
+/* ---------- Body: the thread. The thread list is an overlay in the docked and sheet modes. ---------- */
+
+.ask-dock {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  min-block-size: 0;
+}
+
+/* Thread title, demo badge and thread list toggle: AskDock portals them into `.dock-head-slot` (shell.css). */
+.ask-dock-title {
+  flex: 1;
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: var(--text-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ask-dock-demo {
+  flex: none;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+}
+
+.ask-dock-threads-toggle[aria-expanded='true'] {
+  background: var(--surface-3);
+  color: var(--fg);
+}
+
+.ask-dock-threads {
+  grid-row: 1;
+  grid-column: 1;
+  z-index: 3;
+  display: none;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-2);
+  /* Over the chat in the docked form: nearly opaque glass, so the thread names stay clear. */
+  background: color-mix(in oklab, var(--surface) 88%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+.ask-dock[data-threads='open'] .ask-dock-threads {
+  display: block;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ask-dock-threads {
+    opacity: 0;
+    translate: var(--space-2) 0;
+    transition-property: display, opacity, translate;
+    transition-duration: var(--duration-base);
+    transition-timing-function: var(--ease-out);
+    transition-behavior: allow-discrete;
+  }
+
+  .ask-dock[data-threads='open'] .ask-dock-threads {
+    opacity: 1;
+    translate: 0 0;
+  }
+
+  @starting-style {
+    .ask-dock[data-threads='open'] .ask-dock-threads {
+      opacity: 0;
+      translate: var(--space-2) 0;
+    }
+  }
+}
+
+.ask-dock-chat {
+  grid-row: 1;
+  grid-column: 1;
+  z-index: 0;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.ask-dock-chat > .ask-chat-pane {
+  flex: 1;
+  min-block-size: 0;
+}
+
+/* The sticky composer footer is glass: the messages that scroll under it show as a blur, never as text. */
+.ask-dock .ask-footer {
+  background: color-mix(in oklab, var(--surface-2) 72%, transparent);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+.dock-loading {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+}
+
+/* Ask did not load or stopped with an error (Dock.tsx DockProblem). The rail and the page stay usable. */
+.dock-problem {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+}
+.dock-problem-icon {
+  inline-size: calc(var(--icon) * 1.5);
+  block-size: calc(var(--icon) * 1.5);
+  color: var(--warn);
+}
+.dock-problem-text {
+  max-inline-size: 32ch;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-md);
+  line-height: var(--leading-prose);
+  text-wrap: pretty;
+}
+.dock-problem-action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: var(--control-h-sm);
+  padding-inline: var(--space-3);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--glass-control);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.dock-problem-action:hover {
+  background: var(--surface-3);
+}
+.dock-problem-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.dock-problem-action svg {
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+}
+
+/* ---------- Share chips: toggle buttons (modern-web-guidance "toolbar"). Both looks come from [aria-pressed] only. ---------- */
+
+.share-chips {
+  margin: 0;
+}
+
+.share-chips .context-chip {
+  min-block-size: var(--control-h-sm);
+  border-color: var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--glass-control);
+}
+
+.share-toggle {
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+/* Not pressed: muted text, no check mark. */
+.share-toggle[aria-pressed='false'] {
+  color: var(--fg-subtle);
+}
+
+.share-toggle .share-check {
+  display: none;
+}
+
+/* Pressed: the neutral chip with a check mark. The accent color is only on the check mark, and the state never depends on color alone. */
+.share-toggle[aria-pressed='true'] {
+  color: var(--fg);
+}
+
+.share-toggle[aria-pressed='true'] .share-check {
+  display: block;
+  color: var(--accent);
+}
+
+.share-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  .share-toggle:hover {
+    border-color: var(--border-strong);
+  }
+}
+
+/* The "Ask about this" focus belongs to the page: with the page chip off it is not sent either. */
+.focus-chip[data-hidden] {
+  border-style: dashed;
+  color: var(--fg-subtle);
+}
+
+/* ---------- Expanded: the same dialog, showModal() at a large size over the page, thread list beside the thread. ---------- */
+
+@media (width >= 900px) {
+  .dock[data-mode='expanded']:modal {
+    inline-size: min(1200px, 100vw - 4rem);
+    block-size: calc(100dvh - 4rem);
+    inset: 0;
+    margin: auto;
+    overflow: clip;
+    border: 1px solid var(--glass-edge);
+    border-radius: var(--panel-radius);
+    box-shadow: var(--glass-shine), var(--shadow-overlay);
+    transform-origin: 100% 50%;
+  }
+
+  /* Glass over the dimmed, blurred page. */
+  .dock[data-mode='expanded'] .dock-panel {
+    border: 0;
+  }
+
+  .ask-dock[data-mode='expanded'] {
+    grid-template-columns: 17rem minmax(0, 1fr);
+  }
+
+  .ask-dock[data-mode='expanded'] .ask-dock-chat {
+    grid-column: 2;
+  }
+
+  .ask-dock[data-mode='expanded'] .ask-dock-threads {
+    grid-column: 1;
+    border-inline-end: 1px solid var(--border);
+    background: transparent;
+  }
+
+  .dock[data-mode='expanded'] .ask-dock-threads-toggle {
+    display: none;
+  }
+}
+
+.dock[data-mode='expanded']::backdrop {
+  background-color: rgb(4 6 10 / 0.55);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  transition-property: background-color, display, overlay;
+  transition-duration: var(--duration-fast);
+  transition-behavior: allow-discrete;
+}
+
+.dock[data-mode='expanded'][open]::backdrop {
+  @starting-style {
+    background-color: rgb(4 6 10 / 0);
+  }
+}
+
+.dock[data-mode='expanded'][data-closing]::backdrop {
+  background-color: transparent;
+}
+
+/*
+ * Docked to expanded: a top-layer entry that grows from the dock edge (modern-web-guidance "animate-to-from-top-layer").
+ * Not a view transition on the shell: U1 traced about 600 ms per toggle for that. Opacity comes from the `.dock:modal` rules in shell.css.
+ */
+@media (width >= 900px) and (prefers-reduced-motion: no-preference) {
+  .dock[data-mode='expanded']:modal {
+    translate: 0 0;
+    scale: 0.94;
+    transition-duration: var(--duration-layout);
+    transition-timing-function: var(--ease-out);
+  }
+
+  .dock[data-mode='expanded']:modal[open] {
+    translate: 0 0;
+    scale: 1;
+
+    @starting-style {
+      translate: 32px 0;
+      scale: 0.94;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* The dialog retains its open mode until these exit transitions have finished. */
+  .dock[open]:modal[data-closing] {
+    opacity: 0;
+    translate: 0 var(--space-4);
+  }
+
+  .dock[data-mode='expanded'][open]:modal[data-closing] {
+    translate: var(--space-4) 0;
+    scale: 0.97;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock:modal,
+  .dock[data-mode='expanded']::backdrop {
+    transition: none;
+  }
+}
+
+/* ---------- Phone and narrow sheet (under 900px): the visible box above the keyboard, the safe areas, the thread list level. ---------- */
+
+/*
+ * The modal box follows the visual viewport (`visual-viewport.ts`), so the composer stays above the iOS keyboard.
+ * Without the properties (no keyboard, a zoomed page, no `visualViewport`) it is the full screen, as before.
+ */
+@media (width < 900px) {
+  .dock:modal {
+    inset-block-start: var(--vv-top, 0px);
+    block-size: var(--vv-height, 100dvh);
+  }
+
+  .dock:modal .dock-panel {
+    padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+  }
+
+  .dock:modal .dock-head {
+    block-size: calc(var(--control-h) + var(--space-3) + env(safe-area-inset-top, 0px));
+    padding-block-start: env(safe-area-inset-top, 0px);
+  }
+
+  /*
+   * The keyboard covers the home indicator, so the safe area applies only while it is closed.
+   * - 16 px floor from 720 px: the value of `@lg:pb-4` in Thread.tsx, which this rule overrides (review D3). A phone uses 12 px (below).
+   */
+  .dock:modal:not([data-keyboard]) .ask-footer {
+    padding-block-end: max(var(--space-4), env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (width < 720px) {
+  .dock:modal:not([data-keyboard]) .ask-footer {
+    padding-block-end: max(var(--space-3), env(safe-area-inset-bottom, 0px));
+  }
+
+  /* The phone header: "Ask", the thread title, the threads button and close. The share chips and the field get the width. */
+  .dock:modal .dock-head {
+    gap: 0;
+    padding-inline: var(--space-4) 0;
+  }
+
+  .dock:modal .dock-head-slot {
+    gap: var(--space-1);
+  }
+
+  .ask-dock-title {
+    font-size: var(--text-md);
+  }
+
+  /* Thread list level: the back button and "Threads" take the place of the "Ask" heading, which stays the dialog name. */
+  .dock:modal:has(.ask-dock-back) .dock-head h2 {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .dock:modal:has(.ask-dock-back) .dock-head-slot {
+    padding-inline-start: 0;
+  }
+
+  .ask-dock-title.ask-dock-level {
+    color: var(--fg);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+  }
+
+  /* The list fills the sheet at the content gutter. */
+  .dock:modal .ask-dock-threads {
+    padding: var(--space-2) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (pointer: coarse) {
+  .share-chips .context-chip {
+    min-block-size: 44px;
+  }
+
+  /* The remove button of the focus chip: the chip height and 44px wide, the icon stays small. */
+  .focus-chip button {
+    display: inline-grid;
+    place-items: center;
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    margin-inline-end: calc(var(--space-2) * -1);
+  }
+}
+
+@media (width < 720px) {
+  .dock:modal:has(.ask-dock-back) .dock-head {
+    padding-inline-start: var(--space-1);
+  }
+}

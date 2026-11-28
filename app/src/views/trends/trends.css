@@ -1,0 +1,93 @@
+/* The Trends page (TrendsPage.tsx): tiles, the chart card and the movers card. */
+
+.trends {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.trends .view-header {
+  margin-block-end: 0;
+}
+
+.trends-slot,
+.trend-tiles-slot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.trend-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: clip;
+}
+
+.trend-tiles > .stat-tile,
+.trend-tiles > .placeholder-group > .placeholder {
+  margin: -1px 0 0 -1px;
+  border: 0;
+  border-block-start: 1px solid var(--border);
+  border-inline-start: 1px solid var(--border);
+  border-radius: 0;
+}
+
+.trend-tiles > .stat-tile {
+  padding: var(--space-4) var(--space-3);
+  background: none;
+}
+
+.trend-tiles :is(.stat-tile, .placeholder):only-child {
+  grid-column: 1 / -1;
+}
+
+@container analytics (width >= 48rem) {
+  .trend-tiles {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .trend-tiles > .stat-tile {
+    padding-inline: var(--space-4);
+  }
+}
+
+.trend-delta-icon {
+  display: inline-block;
+  vertical-align: text-bottom;
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+  color: var(--fg-subtle);
+}
+
+/* Mover tables (MoverTables.tsx) on the shared result-table look. */
+.mover-key {
+  min-block-size: var(--control-h-sm);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: var(--weight-semibold);
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.mover-key:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-md);
+}
+
+.mover-change {
+  display: block;
+  font-weight: var(--weight-semibold);
+}
+
+.mover-sub {
+  display: block;
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+}

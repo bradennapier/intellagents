@@ -1,0 +1,252 @@
+/*
+ * Global motion defaults (spec "Motion rule"). Each lane keeps its own motion CSS next to its view.
+ * Every motion here stops under prefers-reduced-motion: reduce.
+ */
+
+/* Disclosures, folded code and the dock animate to their natural size (modern-web-guidance "animate-to-intrinsic-sizes"). */
+:root {
+  interpolate-size: allow-keywords;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Shared elements (shell/motion.ts `armSharedElement`): a session title, a chart card, a tag. */
+  ::view-transition-group(.shared) {
+    animation-duration: var(--duration-base);
+    animation-timing-function: var(--ease-out);
+  }
+
+  ::view-transition-old(.shared),
+  ::view-transition-new(.shared) {
+    block-size: 100%;
+    animation-duration: var(--duration-base);
+  }
+
+  /* A scoped component keeps its own geometry and clips its own snapshots. */
+  :where(:not(:root)):active-view-transition::view-transition-group(root) {
+    animation-duration: var(--duration-layout);
+    animation-timing-function: var(--ease-layout);
+  }
+
+  :where(:not(:root)):active-view-transition::view-transition-old(root),
+  :where(:not(:root)):active-view-transition::view-transition-new(root) {
+    animation-duration: var(--duration-base);
+  }
+
+  /* Use the viewport for the crossfade so even a very long transcript has a bounded image. */
+  :root:active-view-transition-type(forward, backward)::view-transition-old(root) {
+    animation: route-fade-out var(--duration-base) ease-out both;
+  }
+
+  :root:active-view-transition-type(forward, backward)::view-transition-new(root) {
+    animation: route-fade-in var(--duration-base) ease-out both;
+  }
+
+  /* Keep the rail steady. The page heading gives each direction a small visual cue. */
+  :root:active-view-transition-type(forward, backward) .shell-main .view-header > h1 {
+    view-transition-name: page-heading;
+  }
+
+  :root:active-view-transition-type(backward) {
+    --heading-enter: -0.5rem;
+  }
+
+  :root::view-transition-group(page-heading) {
+    animation-duration: var(--duration-layout);
+    animation-timing-function: var(--ease-layout);
+  }
+
+  :root::view-transition-old(page-heading) {
+    animation: route-fade-out var(--duration-fast) ease-out both;
+  }
+
+  :root::view-transition-new(page-heading) {
+    animation: heading-appear var(--duration-layout) var(--ease-out) both;
+  }
+
+  @keyframes route-fade-in {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes route-fade-out {
+    to {
+      opacity: 0;
+    }
+  }
+  @keyframes heading-appear {
+    from {
+      opacity: 0;
+      translate: var(--heading-enter, 0.5rem) 0;
+    }
+  }
+
+  /*
+   * The summary and the native content box form two grid rows in engines without auto-size interpolation (Safari 18.4 and later, until it ships `interpolate-size`).
+   * - The one column is `minmax(0, 1fr)`: an `auto` column grows to the widest unbroken line of the summary or the body, and a long command pushed the card and the page sideways on an iPhone (REQUEST.md follow-up 18).
+   */
+  @supports selector(::details-content) and (not (interpolate-size: allow-keywords)) {
+    :where(details:not([data-overlay])) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto 0fr;
+      transition: grid-template-rows var(--duration-layout) var(--ease-layout);
+    }
+
+    :where(details[open]:not([data-overlay])) {
+      grid-template-rows: auto 1fr;
+    }
+
+    :where(details:not([data-overlay]))::details-content {
+      min-block-size: 0;
+      contain: layout;
+      overflow: clip;
+      /* WebKit removes the native content box before its closing grid row can move. */
+      content-visibility: visible;
+      visibility: hidden;
+      transition: visibility var(--duration-layout);
+    }
+
+    :where(details[open]:not([data-overlay]))::details-content {
+      visibility: visible;
+    }
+  }
+
+  /* In-flow disclosures move the rows below them for the whole slide, including on close. */
+  @supports (interpolate-size: allow-keywords) and selector(::details-content) {
+    :where(details:not([data-overlay]))::details-content {
+      contain: layout;
+      overflow: clip;
+      overflow-clip-margin: var(--space-1);
+      block-size: auto;
+      transition:
+        block-size var(--duration-layout) var(--ease-layout),
+        content-visibility var(--duration-layout) allow-discrete;
+    }
+
+    :where(details:not([data-overlay], [open]))::details-content {
+      block-size: 0;
+    }
+  }
+}
+
+/*
+ * Dialogs and menus that had no motion (owner feedback, 2026-11-18): the chat settings, the schema browser and the query history of Ask, the project dialog,
+ * the panel menu of a dashboard and the links menu of a session row.
+ * - modern-web-guidance "animate-to-from-top-layer": `display` and `overlay` are in the transition list, `transition-behavior: allow-discrete` is its own declaration,
+ *   and the entry state is in `@starting-style` after the open state.
+ * - A dialog fades in, rises 8 px and grows from 97 %. A menu grows from 96 % at the corner next to its button, so it opens from its trigger.
+ * - The scale and the rise apply only with no reduced-motion preference. With reduced motion the surface fades in 100 ms.
+ * - The exit needs `overlay` and a discrete `display` transition: Chrome and Edge. Other browsers close at once, as every other dialog of the app.
+ * <agent>A new dialog or menu with no motion of its own: add its class to the 2 lists below. Do not add a surface that moves with `translate` or `scale` in its own rules.</agent>
+ */
+:is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog, .panel-menu, .sr-links-popover) {
+  opacity: 0;
+  transition-property: opacity, scale, translate, display, overlay;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+}
+
+:is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog)[open],
+:is(.panel-menu, .sr-links-popover):popover-open {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+:is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog)::backdrop {
+  opacity: 0;
+  transition-property: opacity, display, overlay;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+}
+
+:is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog)[open]::backdrop {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog) {
+    scale: 0.97;
+    translate: 0 var(--space-2);
+  }
+
+  :is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog)[open] {
+    scale: 1;
+    translate: 0 0;
+
+    @starting-style {
+      scale: 0.97;
+      translate: 0 var(--space-2);
+    }
+  }
+
+  /* Both menus stand under their button and reach toward the inline start: they grow from the top corner at the inline end. */
+  :is(.panel-menu, .sr-links-popover) {
+    scale: 0.96;
+    transform-origin: 100% 0;
+  }
+
+  :is(.panel-menu, .sr-links-popover):dir(rtl) {
+    transform-origin: 0 0;
+  }
+
+  :is(.panel-menu, .sr-links-popover):popover-open {
+    scale: 1;
+
+    @starting-style {
+      scale: 0.96;
+    }
+  }
+
+  /*
+   * A switch between 2 views of one page (shell/motion.ts `viewSwitchTransition`): the old view fades out fast and the new view fades in.
+   * - Only for this type: every other route change swaps the page at once (shell.css "Route change").
+   * - The page snapshot is the size of the window, so a transcript of thousands of parts costs no more than a short page.
+   */
+  :root:active-view-transition-type(view-switch)::view-transition-old(root) {
+    animation: view-switch-out var(--duration-fast) var(--ease-out) both;
+  }
+
+  :root:active-view-transition-type(view-switch)::view-transition-new(root) {
+    animation: view-switch-in var(--duration-base) var(--ease-out) both;
+  }
+
+  /* The line under the current tab of a tab bar moves to the new tab. */
+  ::view-transition-group(.tab-line) {
+    animation-duration: var(--duration-base);
+    animation-timing-function: var(--ease-out);
+  }
+}
+
+@keyframes view-switch-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes view-switch-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog, .panel-menu, .sr-links-popover),
+  :is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog)::backdrop {
+    transition-duration: 100ms;
+  }
+
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}

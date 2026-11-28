@@ -1,0 +1,84 @@
+/** @packageDocumentation Ask routes run inside the explorer after its authentication and request checks. */
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { z } from 'zod'
+import { readChatStream, stopChatRun } from './chat-streams'
+import { handleChat } from './chat'
+import { ClickHouseError, createClickHouseClient, createClients } from './clickhouse'
+import { ApiPath, DatabaseUser, HttpMethod, HttpStatus, type ServerConfig } from './constants'
+import { jsonResponse, RequestError } from './errors'
+import { SETTINGS_PATH, savedSettingsSchema } from '../shared/chat-settings'
+import { accountId, viewerAccount } from './account'
+import { connectorOwner, connectorStore, handleConnectors } from './connectors'
+import { handleLinearIssue } from './linear'
+import { handleMcp } from './mcp'
+import { listProxyModels, resolveModel } from './models'
+import { handleRest } from './rest'
+import { AiStore } from './store'
+
+export { handleAgentMcp } from './mcp'
+
+/** The `Retry-After` of a temporary database failure, in seconds. TanStack AI waits for it before it reconnects a reply. */
+const RETRY_AFTER_SECONDS = 5
+
+export async function handleAi(
+  req: IncomingMessage,
+  res: ServerResponse,
+  ctx: { pathname: string; method: string; body: unknown; config: ServerConfig; log: Console },
+): Promise<void> {
+  const telemetryReader =
+    ctx.config.telemetry && createClickHouseClient({ ...ctx.config.telemetry, user: DatabaseUser.Reader })
+  const store = new AiStore(createClients(ctx.config), telemetryReader)
+  try {
+    if (ctx.pathname === SETTINGS_PATH) {
+      const owner = connectorOwner(req)
+      const db = connectorStore()
+      if (ctx.method === HttpMethod.Get) return jsonResponse(res, db.settings(owner))
+      if (ctx.method !== HttpMethod.Put) throw new RequestError('Use GET or PUT for Ask settings.', 405)
+      const { preferences, revision } = savedSettingsSchema.parse(ctx.body)
+      return jsonResponse(res, db.saveSettings(owner, revision, preferences))
+    }
+    if (req.headers['x-expected-account'] !== undefined) accountId(req)
+    if (ctx.pathname === ApiPath.Chat) {
+      if (req.headers['last-event-id'] || (ctx.method === HttpMethod.Get && req.url?.includes('?')))
+        return await readChatStream(req, res, store)
+      if (ctx.method !== HttpMethod.Post)
+        throw new RequestError('Use POST to send chat messages.', HttpStatus.MethodNotAllowed)
+      await handleChat(req, res, ctx.body, store, (id) => resolveModel(id, ctx.config), ctx.log)
+    } else if (ctx.pathname === '/api/ai/chat/cancel') {
+      if (ctx.method !== HttpMethod.Post)
+        throw new RequestError('Use POST to stop a reply.', HttpStatus.MethodNotAllowed)
+      await stopChatRun(ctx.body, res, store, viewerAccount(req))
+    } else if (ctx.pathname === '/api/ai/connectors' || ctx.pathname.startsWith('/api/ai/connectors/')) {
+      await handleConnectors(req, res, ctx.pathname, ctx.body)
+    } else if (ctx.pathname.startsWith('/api/ai/linear/issues/')) {
+      await handleLinearIssue(req, res, ctx.pathname)
+    } else if (ctx.pathname === '/api/ai/mcp') {
+      await handleMcp(req, res, ctx.body, store)
+    } else {
+      await handleRest(req, res, ctx, store, () => listProxyModels(ctx.config))
+    }
+  } catch (error) {
+    if (res.headersSent) throw error
+    if (error instanceof z.ZodError)
+      return jsonResponse(
+        res,
+        {
+          error: 'The request fields are not valid.',
+          details: error.issues.map((issue) => ({ path: issue.path, message: issue.message })),
+        },
+        HttpStatus.BadRequest,
+      )
+    if (error instanceof ClickHouseError) {
+      if (error.detail && error.detail !== error.message)
+        ctx.log.error('Ask database request failed.', error.code ?? error.failure, error.detail.slice(0, 500))
+      if (error.temporary) res.setHeader('Retry-After', String(RETRY_AFTER_SECONDS))
+      return jsonResponse(
+        res,
+        { error: error.message, failure: error.failure, temporary: error.temporary },
+        error.status,
+      )
+    }
+    if (error instanceof RequestError) return jsonResponse(res, { error: error.message }, error.status)
+    throw error
+  }
+}

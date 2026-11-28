@@ -1,0 +1,119 @@
+/* Chart frames, readouts, and the token parts grid. */
+
+.query-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  --ts-chart-focus-fill: var(--surface);
+}
+
+/* The fill, edge, shadow and blur of the tooltip are the shared overlay surface (`shell/overlay.css`). */
+.ts-chart-tooltip {
+  --ts-chart-tooltip-color: var(--fg);
+  --ts-chart-tooltip-border-radius: var(--radius-lg);
+  --ts-chart-tooltip-padding: var(--space-3);
+  --ts-chart-tooltip-font: var(--weight-medium) var(--text-sm) / var(--leading-normal) var(--font-sans);
+  --ts-chart-tooltip-max-width: min(26rem, 90dvw);
+  font-variant-numeric: tabular-nums;
+}
+
+.ts-chart-tooltip__title {
+  color: var(--fg);
+}
+
+.ts-chart-tooltip__rows {
+  margin-block-start: var(--space-1);
+}
+
+.ts-chart .ts-chart__axes text {
+  font-variant-numeric: tabular-nums;
+}
+
+.query-chart .chart-frame {
+  /* A redraw inside the chart never lays out the rest of the page (modern-web-guidance "performance": explicit containment). */
+  contain: layout style;
+}
+
+.query-chart .chart-frame[data-pickable] {
+  cursor: pointer;
+}
+
+/* A label above its select, as `.view-field` in views/trends/fields.css: one label place on Compare, Trends and Charts. */
+.chart-select {
+  display: inline-flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  align-self: flex-start;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.chart-select select {
+  min-block-size: var(--control-h);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: var(--weight-regular);
+}
+
+.chart-empty {
+  margin: 0;
+  color: var(--fg-subtle);
+}
+
+.parts-grid {
+  display: grid;
+  /* At most 2 columns: the old 2 by 2 grid. One column when a chart would get under 22rem. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(22rem, calc(50% - 8px))), 1fr));
+  gap: var(--space-4);
+}
+
+.part-chart {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--chart-surface);
+}
+
+.part-chart figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-sm);
+}
+
+.part-name {
+  font-weight: var(--weight-semibold);
+}
+
+.part-total {
+  margin-inline-start: auto;
+  color: var(--fg);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Placeholder.tsx: plain blocks at the final height of the content that loads. No shimmer: the dense UI keeps loading quiet. */
+.placeholder-group {
+  display: contents;
+}
+
+.placeholder {
+  display: block;
+  block-size: var(--placeholder-h);
+  min-inline-size: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}

@@ -1,0 +1,525 @@
+/*
+ * The result cell of a session (SessionResult.tsx, spec v05 section 1): the title line, the tag line when it has a chip, then the agent line. The description and the footer band follow (spec v02 section 3, v04).
+ * - Each part has a fixed height, also while the cards load and when it is empty, so every session has one height.
+ *   From 720 px: 28 (title) + 12 + 20 (agent line) = 60 px. A tag line adds 8 + 24 px. A long agent line wraps and adds 8 + 20 px.
+ * - The title link stretches over the cell (modern-web-guidance "card"). Every other link and button sits above that layer.
+ */
+
+.session-result {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  font-weight: var(--weight-regular);
+  text-align: start;
+  white-space: normal;
+}
+
+.session-result > .agent-line {
+  margin-block-start: var(--space-3);
+}
+
+.sr-title-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  block-size: var(--results-title-h, 1.5rem);
+}
+
+/* The title: the shared `.results-title` look (results.css), as a link that does not shrink below its text until the line is full. */
+.sr-link {
+  flex: 0 1 auto;
+  text-decoration: none;
+}
+
+.sr-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.sr-link:focus-visible {
+  outline: none;
+}
+
+.session-result:has(.sr-link:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+/* Row hover: the title gets an underline in the accent color. */
+@media (hover: hover) {
+  :is(.results-list tbody.results-item, .session-results > li):hover .sr-link {
+    text-decoration: underline;
+    text-decoration-color: var(--accent);
+    text-underline-offset: 3px;
+  }
+}
+
+.session-result :is(a:not(.sr-link), button) {
+  position: relative;
+  z-index: 1;
+}
+
+/*
+ * The tag line under the title (owner, REQUEST.md follow-ups 4 and 16): the grouping control, the origin chip and the outlier flags. The title keeps the whole width of its line.
+ * - Wrapped chips keep --space-2 between their lines (follow-up 11).
+ */
+.sr-tag-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  margin-block-start: var(--space-2);
+}
+
+.sr-tag-line :is(.chip, .sr-flags) {
+  flex: none;
+}
+
+.sr-tag-line .chip {
+  margin: 0;
+  padding-inline: var(--space-1);
+}
+
+/* The outlier flags, quieter (spec v05 section 1): error text, a thin error border, no fill. */
+.sr-tag-line a.flag-chip {
+  border: 1px solid color-mix(in srgb, var(--error) 45%, transparent);
+  background: transparent;
+  color: var(--error);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+@media (hover: hover) {
+  .sr-tag-line a.flag-chip:hover {
+    background: transparent;
+    text-decoration: underline;
+  }
+}
+
+.sr-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/*
+ * The agent line wraps instead of cutting a name to nothing, in the Sessions list and on Home (owner, REQUEST.md follow-ups 4 and 11).
+ * - The "continued from" or "started by" item stays on the first line when it can show about 30 characters of the session title there (`--sr-starter-min`). Else it takes its own line, and it cuts with an ellipsis only past the full width.
+ * - The wrapped lines keep --space-2 between them: the first line carries a 22 px mark chip.
+ * - Rows with a long agent line grow by one line. The other rows keep their height.
+ */
+.session-result {
+  --sr-starter-min: 22rem;
+}
+
+.session-result > .agent-line {
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
+  block-size: auto;
+  min-block-size: 1.25rem;
+}
+
+.session-result .agent-starter {
+  flex: 1 1 var(--sr-starter-min);
+  min-inline-size: 0;
+  max-inline-size: max-content;
+}
+
+/* The touch details button of the starter link keeps its 44 px target, but takes only the 20 px of its line in the layout. */
+.session-result > .agent-line .session-preview-info {
+  margin-block: calc((1.25rem - 2.75rem) / 2);
+}
+
+/*
+ * The description zone (spec v04): compact Markdown (shell/markdown/markdown-snippet.css), at most 3 lines in total, at most 110ch wide, the plain text in `title`.
+ * - `line-clamp` over block children (paragraphs, lists, code) differs between engines, so the zone also stops at 3 lines of 20 px (`max-block-size`, `overflow: clip`).
+ * - A short description takes 1 or 2 lines.
+ */
+.sr-desc {
+  display: -webkit-box;
+  max-block-size: 3lh;
+  overflow: clip;
+  color: var(--fg-muted);
+  font-size: var(--text-md);
+  font-weight: var(--weight-regular);
+  line-height: 1.5rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.sr-desc > p {
+  margin: 0;
+}
+
+/* The text stays at most 110ch wide, so a line stays readable under the stat columns; the zone and its line run across the row. */
+.sr-desc > * {
+  max-inline-size: 96ch;
+}
+
+/*
+ * The "Summary" label of a summary, on the first line: a `::before` of the first block. A float inside the clamped box took its own line in WebKit (measured in the WPE runner).
+ */
+.sr-desc[data-summary] > p:first-child::before,
+.sr-desc[data-summary] .md-snippet > :first-child::before {
+  content: 'Summary';
+  margin-inline-end: var(--space-2);
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+/*
+ * The footer of a session (spec v02 section 3, v05 section 3): the shared band of `.results-props` (shell/results/results.css) with six cells.
+ * - The same columns in every session, so the cells of the list align. Below a table width of 56rem: 3 cells per line, 2 lines.
+ */
+/*
+ * From 720 px the six properties read as one quiet line of "Label value" pairs under the description, not as a band of boxes.
+ * - A property with no value is not shown: the em dash only added noise. Its `<dt>` and `<dd>` stay in the document for assistive technology.
+ * - On a phone the grid of 3 cells per line stays (rules below), because a wrapped line of pairs is hard to scan at 390 px.
+ */
+.sr-props {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (width >= 720px) {
+  /* A soft rule stands between the description and the property line: the properties read as the footer of the item. */
+  .sr-props {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-5);
+    margin-inline: var(--space-5);
+    padding: var(--space-3) 0 var(--space-5);
+    border-block-start: 1px solid var(--border-control);
+    border-image: var(--rule-fade) 1;
+  }
+
+  /* An item with no shown property has no footer and no rule. */
+  .sr-props:not(:has(> .results-prop:not(:has(> dd > .results-empty:only-child)))) {
+    padding-block: 0 var(--space-2);
+    border-block-start: 0;
+  }
+
+  .sr-props > .results-prop {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    max-inline-size: 100%;
+    padding: 0;
+  }
+
+  .sr-props > .results-prop:has(> dd > .results-empty:only-child) {
+    display: none;
+  }
+
+  .sr-props > .results-prop > dt {
+    font-size: var(--text-sm);
+    font-weight: var(--weight-regular);
+    letter-spacing: 0;
+    line-height: 1.25rem;
+    text-transform: none;
+  }
+
+  .sr-props > .results-prop > dd {
+    color: var(--fg);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+  }
+}
+
+/* A text value cuts with an ellipsis (its full text is in `title`); chips never shrink. */
+.results-prop dd > :is(.sr-cut, .sr-branch) {
+  flex: 0 1 auto;
+}
+
+.sr-cut,
+.sr-branch {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sr-branch {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.sr-item {
+  display: inline-flex;
+  align-items: center;
+}
+
+.sr-item[hidden] {
+  display: none;
+}
+
+.sr-placeholder {
+  display: block;
+  inline-size: 4rem;
+  block-size: var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+}
+
+.sr-project {
+  color: inherit;
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .sr-project:hover,
+  .sr-tag:hover,
+  .sr-others:hover {
+    color: var(--fg);
+    text-decoration: underline;
+  }
+
+  .sr-repo:hover {
+    color: var(--fg);
+  }
+}
+
+.sr-repo {
+  display: inline-flex;
+  color: var(--fg-subtle);
+}
+
+.sr-repo .agent-mark {
+  inline-size: var(--icon-sm);
+  block-size: var(--icon-sm);
+}
+
+@media (width < 720px) {
+  .sr-props > .results-prop:nth-child(n + 4) {
+    border-block-start: 1px solid var(--border);
+  }
+}
+
+/* A ticket that only a prompt names (not the branch): a dashed border. */
+.sr-chip[data-weak] {
+  border-style: dashed;
+}
+
+.sr-chip-arrow {
+  inline-size: 0.75em;
+  block-size: 0.75em;
+  color: var(--fg-subtle);
+}
+
+.sr-chip[data-weak] {
+  color: var(--fg-muted);
+}
+
+/* Tags and the links to other repositories are plain text with no box, in the value color (spec v05: links and plain values have the same color). */
+.sr-tag,
+.sr-others {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.sr-more {
+  padding: 0 var(--space-1);
+  border: 0;
+  background: transparent;
+  color: var(--fg-subtle);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .sr-props :is(a, button).chip:hover,
+  .sr-more:hover {
+    border-color: var(--border-strong);
+    color: var(--fg);
+  }
+}
+
+.sr-links-popover {
+  position-area: block-end span-inline-start;
+  position-try-fallbacks: flip-block, flip-inline;
+  max-inline-size: min(26rem, 100vw - 2rem);
+  margin: var(--space-1) 0;
+  padding: var(--space-3) var(--text-pad-tight);
+  border-radius: var(--radius-lg);
+  color: var(--fg);
+  font-size: var(--text-sm);
+}
+
+.sr-links {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.sr-links-section h4 {
+  margin: 0 0 var(--space-1);
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.sr-links-section ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sr-links-section a {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.sr-links-note {
+  margin: var(--space-1) 0 0;
+  color: var(--fg-subtle);
+}
+
+/* Touch: the links and buttons of the footer cells get their 44 px layer from results.css; the flag chips and the sheet links are 44 px here (review F8). */
+@media (pointer: coarse) {
+  .sr-tag-line .flag-chip::after {
+    content: '';
+    position: absolute;
+    inset-block: calc((100% - 2.75rem) / 2);
+    inset-inline: 0;
+  }
+
+  .sr-links-section a {
+    display: flex;
+    align-items: center;
+    min-block-size: 44px;
+  }
+
+  .sr-links-section ul {
+    gap: 0;
+  }
+}
+
+/* Phone: the title takes up to 2 lines and the snippet 2 lines. The footer band keeps 3 cells per line (container query above) with narrower cell padding. Each height is fixed except the title, which comes with the list row. */
+@media (width < 720px) {
+  .sr-title-line {
+    block-size: auto;
+    min-block-size: var(--results-title-h, 1.5rem);
+  }
+
+  .sr-link {
+    display: -webkit-box;
+    flex-basis: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+}
+
+/* SessionResultList: rows with no stat columns, for a card on another page. */
+.session-results {
+  container: session-results / inline-size;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-results > li {
+  padding: var(--space-3) var(--space-3);
+  border-block-end: 1px solid var(--glass-edge);
+  border-radius: var(--radius-md);
+}
+
+.session-results > li:nth-child(even) {
+  background: color-mix(in oklab, var(--surface-2) 46%, transparent);
+}
+
+.session-results > li:first-child {
+  padding-block-start: var(--space-3);
+}
+
+.session-results > li:last-child {
+  border-block-end: 0;
+  padding-block-end: 0;
+}
+
+@container session-results (width < 30rem) {
+  .session-results .agent-line {
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    block-size: auto;
+    min-block-size: 1.25rem;
+  }
+
+  .session-results .agent-segs {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+  }
+
+  .session-results .agent-seg {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .session-results .agent-seg-model {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+@media (pointer: coarse) {
+  @container session-results (width < 30rem) {
+    .session-results .agent-seg,
+    .session-results .agent-starter {
+      min-block-size: 2.75rem;
+    }
+
+    .session-results .agent-starter {
+      align-items: center;
+    }
+
+    .session-results .agent-seg::after {
+      content: none;
+    }
+  }
+}
+
+/* Home: the description zone with its slight line, as in the Sessions list. The padding sits on a wrapper, so the 3-line limit of `.sr-desc` stays exact. */
+.session-results .sr-desc-zone {
+  padding-block: var(--space-2) var(--space-3);
+}
+
+.session-results .sr-props {
+  margin-inline: 0;
+  padding-block-end: var(--space-1);
+}
+
+/* Home while the cards load: one quiet block per session, so the rows show only with their cards (spec v04). */
+.session-results > li.sr-waiting {
+  block-size: 9rem;
+}
+
+.session-results > li.sr-waiting::before {
+  content: '';
+  display: block;
+  inline-size: 40%;
+  block-size: var(--space-2);
+  margin-block-start: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+}

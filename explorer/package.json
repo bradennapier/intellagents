@@ -1,0 +1,14 @@
+{
+  "name": "idb-explorer",
+  "private": true,
+  "description": "LLM stats explorer. No dependencies. main points at test.mjs because Node 24 runs `node --test explorer/` as the folder's main module.",
+  "type": "module",
+  "main": "test.mjs",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test ."
+  }
+}

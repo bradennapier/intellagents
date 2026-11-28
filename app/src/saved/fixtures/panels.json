@@ -1,0 +1,437 @@
+{
+ "panels": [
+  {
+   "panelId": "demo-panel-cost",
+   "dashboard": "Cost watch",
+   "title": "Daily cost per model, last 14 days",
+   "sql": "SELECT toDate(ts, 'UTC') AS day, model, round(sum(cost_usd), 2) AS cost_usd\nFROM idb.parts FINAL\nWHERE role = 'assistant' AND ts >= today() - 13\nGROUP BY day, model\nORDER BY day, model",
+   "chart": {
+    "kind": "line",
+    "x": "day",
+    "y": "cost_usd",
+    "series": "model"
+   },
+   "threadId": "demo-ask",
+   "createdAt": "2026-11-15 18:44:00.000"
+  },
+  {
+   "panelId": "demo-panel-cache",
+   "dashboard": "Cost watch",
+   "title": "Share of input tokens read from cache",
+   "sql": "SELECT toDate(ts, 'UTC') AS day,\n  round(sum(cache_read_tokens) / sum(input_tokens + cache_read_tokens), 3) AS cache_read_share\nFROM idb.parts FINAL\nWHERE role = 'assistant' AND ts >= today() - 13\nGROUP BY day\nORDER BY day",
+   "chart": {
+    "kind": "area",
+    "x": "day",
+    "y": "cache_read_share"
+   },
+   "threadId": "demo-ask",
+   "createdAt": "2026-11-15 18:45:10.000"
+  },
+  {
+   "panelId": "demo-panel-fail",
+   "dashboard": "Tool health",
+   "title": "Failed tool calls, last 30 days",
+   "sql": "SELECT tool, countIf(is_error) AS failed\nFROM idb.parts FINAL\nWHERE kind = 'tool_result' AND ts >= now64(3, 'UTC') - INTERVAL 30 DAY\nGROUP BY tool\nORDER BY failed DESC\nLIMIT 6",
+   "chart": {
+    "kind": "bar",
+    "x": "tool",
+    "y": "failed"
+   },
+   "threadId": "demo-ask",
+   "createdAt": "2026-11-13 21:18:00.000"
+  },
+  {
+   "panelId": "demo-panel-proj",
+   "dashboard": "Tool health",
+   "title": "Tool calls per project, last 7 days",
+   "sql": "SELECT if(project = '', '(none)', project) AS project, count() AS calls\nFROM idb.parts FINAL\nWHERE kind = 'tool_use' AND ts >= now64(3, 'UTC') - INTERVAL 7 DAY\nGROUP BY project\nORDER BY calls DESC\nLIMIT 5",
+   "chart": {
+    "kind": "bar",
+    "x": "project",
+    "y": "calls"
+   },
+   "threadId": "demo-ask",
+   "createdAt": "2026-11-12 10:00:00.000"
+  }
+ ],
+ "results": {
+  "demo-panel-cost": {
+   "columns": [
+    {
+     "name": "day",
+     "type": "Date"
+    },
+    {
+     "name": "model",
+     "type": "LowCardinality(String)"
+    },
+    {
+     "name": "cost_usd",
+     "type": "Float64"
+    }
+   ],
+   "rows": [
+    {
+     "day": "2026-11-03",
+     "model": "claude-opus-5-5",
+     "cost_usd": 43.85
+    },
+    {
+     "day": "2026-11-03",
+     "model": "claude-sonnet-5-5",
+     "cost_usd": 7.15
+    },
+    {
+     "day": "2026-11-03",
+     "model": "gpt-6.1-sol",
+     "cost_usd": 4.0
+    },
+    {
+     "day": "2026-11-04",
+     "model": "claude-opus-5-5",
+     "cost_usd": 40.07
+    },
+    {
+     "day": "2026-11-04",
+     "model": "claude-sonnet-5-5",
+     "cost_usd": 7.08
+    },
+    {
+     "day": "2026-11-04",
+     "model": "gpt-6.1-sol",
+     "cost_usd": 4.34
+    },
+    {
+     "day": "2026-11-05",
+     "model": "claude-opus-5-5",
+     "cost_usd": 35.82
+    },
+    {
+     "day": "2026-11-05",
+     "model": "claude-sonnet-5-5",
+     "cost_usd": 7.87
+    },
+    {
+     "day": "2026-11-05",
+     "model": "gpt-6.1-sol",
+     "cost_usd": 5.27
+    },
+    {
+     "day": "2026-11-06",
+     "model": "claude-opus-5-5",
+     "cost_usd": 32.06
+    },
+    {
+     "day": "2026-11-06",
+     "model": "claude-sonnet-5-5",
+     "cost_usd": 9.37
+    },
+    {
+     "day": "2026-11-06",
+     "model": "gpt-6.1-sol",
+     "cost_usd": 6.59
+    },
+    {
+     "day": "2026-11-07",
+     "model": "claude-opus-5-5",
+     "cost_usd": 29.62
+    },
+    {
+     "day": "2026-11-07",
+     "model": "claude-sonnet-5-5",
+     "cost_usd": 11.22
+    },
+    {
+     "day": "2026-11-07",
+     "model": "gpt-6.1-sol",
+     "cost_usd": 8.0
+    },
+    {
+     "day": "2026-11-08",
+     "model": "claude-opus-5-5",
+     "cost_usd": 29.05
+    },
+    {
+     "day": "2026-11-08",
+     "model": "claude-sonnet-5-5",
+     "cost_usd": 13.03
+    },
+    {
+     "day": "2026-11-08",
+     "model": "gpt-6.1-sol",
+     "cost_usd": 9.18
+    },
+    {
+     "day": "2026-11-09",
+     "model": "claude-opus-5-5",
+     "cost_usd": 30.46
+    },
+    {
+     "day": "2026-11-09",
+     "model": "claude-sonnet-5-5",
+     "cost_usd": 14.38
+    },
+    {
+     "day": "2026-11-09",
+     "model": "gpt-6.1-sol",
+     "cost_usd": 9.88
+    },
+    {
+     "day": "2026-11-10",
+     "model": "claude-opus-5-5",
+     "cost_usd": 33.56
+    },
+    {
+     "day": "2026-11-10",
+     "model": "claude-sonnet-5-5",
+     "cost_usd": 14.98
+    },
+    {
+     "day": "2026-11-10",
+     "model": "gpt-6.1-sol",
+     "cost_usd": 9.94
+    },
+    {
+     "day": "2026-11-11",
+     "model": "claude-opus-5-5",
+     "cost_usd": 37.64
+    },
+    {
+     "day": "2026-11-11",
+     "model": "claude-sonnet-5-5",
+     "cost_usd": 14.7
+    },
+    {
+     "day": "2026-11-11",
+     "model": "gpt-6.1-sol",
+     "cost_usd": 9.35
+    },
+    {
+     "day": "2026-11-12",
+     "model": "claude-opus-5-5",
+     "cost_usd": 47.8
+    },
+    {
+     "day": "2026-11-12",
+     "model": "claude-sonnet-5-5",
+     "cost_usd": 13.59
+    },
+    {
+     "day": "2026-11-12",
+     "model": "gpt-6.1-sol",
+     "cost_usd": 8.23
+    },
+    {
+     "day": "2026-11-13",
+     "model": "claude-opus-5-5",
+     "cost_usd": 45.12
+    },
+    {
+     "day": "2026-11-13",
+     "model": "claude-sonnet-5-5",
+     "cost_usd": 11.91
+    },
+    {
+     "day": "2026-11-13",
+     "model": "gpt-6.1-sol",
+     "cost_usd": 6.84
+    },
+    {
+     "day": "2026-11-14",
+     "model": "claude-opus-5-5",
+     "cost_usd": 46.85
+    },
+    {
+     "day": "2026-11-14",
+     "model": "claude-sonnet-5-5",
+     "cost_usd": 10.02
+    },
+    {
+     "day": "2026-11-14",
+     "model": "gpt-6.1-sol",
+     "cost_usd": 5.48
+    },
+    {
+     "day": "2026-11-15",
+     "model": "claude-opus-5-5",
+     "cost_usd": 46.61
+    },
+    {
+     "day": "2026-11-15",
+     "model": "claude-sonnet-5-5",
+     "cost_usd": 8.35
+    },
+    {
+     "day": "2026-11-15",
+     "model": "gpt-6.1-sol",
+     "cost_usd": 4.47
+    },
+    {
+     "day": "2026-11-16",
+     "model": "claude-opus-5-5",
+     "cost_usd": 44.46
+    },
+    {
+     "day": "2026-11-16",
+     "model": "claude-sonnet-5-5",
+     "cost_usd": 7.27
+    },
+    {
+     "day": "2026-11-16",
+     "model": "gpt-6.1-sol",
+     "cost_usd": 4.01
+    }
+   ],
+   "truncated": false,
+   "elapsedMs": 48
+  },
+  "demo-panel-cache": {
+   "columns": [
+    {
+     "name": "day",
+     "type": "Date"
+    },
+    {
+     "name": "cache_read_share",
+     "type": "Float64"
+    }
+   ],
+   "rows": [
+    {
+     "day": "2026-11-03",
+     "cache_read_share": 0.86
+    },
+    {
+     "day": "2026-11-04",
+     "cache_read_share": 0.876
+    },
+    {
+     "day": "2026-11-05",
+     "cache_read_share": 0.891
+    },
+    {
+     "day": "2026-11-06",
+     "cache_read_share": 0.902
+    },
+    {
+     "day": "2026-11-07",
+     "cache_read_share": 0.909
+    },
+    {
+     "day": "2026-11-08",
+     "cache_read_share": 0.91
+    },
+    {
+     "day": "2026-11-09",
+     "cache_read_share": 0.905
+    },
+    {
+     "day": "2026-11-10",
+     "cache_read_share": 0.896
+    },
+    {
+     "day": "2026-11-11",
+     "cache_read_share": 0.883
+    },
+    {
+     "day": "2026-11-12",
+     "cache_read_share": 0.867
+    },
+    {
+     "day": "2026-11-13",
+     "cache_read_share": 0.85
+    },
+    {
+     "day": "2026-11-14",
+     "cache_read_share": 0.835
+    },
+    {
+     "day": "2026-11-15",
+     "cache_read_share": 0.822
+    },
+    {
+     "day": "2026-11-16",
+     "cache_read_share": 0.814
+    }
+   ],
+   "truncated": false,
+   "elapsedMs": 31
+  },
+  "demo-panel-fail": {
+   "columns": [
+    {
+     "name": "tool",
+     "type": "LowCardinality(String)"
+    },
+    {
+     "name": "failed",
+     "type": "UInt64"
+    }
+   ],
+   "rows": [
+    {
+     "tool": "Bash",
+     "failed": 412
+    },
+    {
+     "tool": "Edit",
+     "failed": 97
+    },
+    {
+     "tool": "Read",
+     "failed": 41
+    },
+    {
+     "tool": "Write",
+     "failed": 38
+    },
+    {
+     "tool": "Grep",
+     "failed": 22
+    },
+    {
+     "tool": "WebFetch",
+     "failed": 19
+    }
+   ],
+   "truncated": false,
+   "elapsedMs": 22
+  },
+  "demo-panel-proj": {
+   "columns": [
+    {
+     "name": "project",
+     "type": "String"
+    },
+    {
+     "name": "calls",
+     "type": "UInt64"
+    }
+   ],
+   "rows": [
+    {
+     "project": "docs-site",
+     "calls": 1842
+    },
+    {
+     "project": "storefront",
+     "calls": 1516
+    },
+    {
+     "project": "weather-cli",
+     "calls": 734
+    },
+    {
+     "project": "dotfiles",
+     "calls": 402
+    },
+    {
+     "project": "billing-api",
+     "calls": 288
+    }
+   ],
+   "truncated": false,
+   "elapsedMs": 19
+  }
+ }
+}

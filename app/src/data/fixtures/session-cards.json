@@ -1,0 +1,901 @@
+[
+ {
+  "session_id": "7fe8d8c8-fcb4-4433-bd3d-8687ed54eeb5",
+  "main": {
+   "harness": "claude-code",
+   "provider": "anthropic",
+   "models": [
+    {
+     "model": "claude-opus-5-5",
+     "requests": 464,
+     "fresh_tokens": 4184688
+    }
+   ]
+  },
+  "agents": [
+   {
+    "kind": "workflow_agent",
+    "harness": "claude-code",
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "agent_type": "workflow-subagent",
+    "nodes": 66,
+    "fresh_tokens": 21919001
+   },
+   {
+    "kind": "subagent",
+    "harness": "claude-code",
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "agent_type": "general-purpose",
+    "nodes": 6,
+    "fresh_tokens": 2289159
+   }
+  ],
+  "workflows": [
+   {
+    "run_id": "wf_76086a40-a03",
+    "name": "shop142-post-merge-check",
+    "summary": "Check that the new commits on main still work with PR #126, then try to disprove each finding",
+    "agents": 4,
+    "phases": [
+     "Review"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 4
+     }
+    ],
+    "fresh_tokens": 577356,
+    "first_ts": "2026-11-04T22:48:34.244Z",
+    "last_ts": "2026-11-04T22:53:18.457Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_f03b7f63-1c8",
+    "name": "shop142-final-review",
+    "summary": "Run the checks on the SHOP-142 branch, then review the whole change and fix each blocking finding",
+    "agents": 4,
+    "phases": [
+     "Checks",
+     "Review"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 4
+     }
+    ],
+    "fresh_tokens": 1417229,
+    "first_ts": "2026-11-04T16:18:44.119Z",
+    "last_ts": "2026-11-04T16:42:52.342Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_480fcc26-b1c",
+    "name": "shop142-build-banner",
+    "summary": "Build the checkout banner and the admin list for incomplete orders, review the change, fix it, then test the checkout in the local app",
+    "agents": 7,
+    "phases": [
+     "Build API",
+     "Build UI",
+     "Review",
+     "Fix",
+     "Smoke test"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 7
+     }
+    ],
+    "fresh_tokens": 2803512,
+    "first_ts": "2026-11-04T14:24:00.312Z",
+    "last_ts": "2026-11-04T16:13:58.476Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_048f8321-dd3",
+    "name": "shop142-build-order-check",
+    "summary": "Check the spec once more, then build the order check with its migration and tests, review it and fix the findings",
+    "agents": 8,
+    "phases": [
+     "Verify",
+     "Build",
+     "Review",
+     "Fix"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 8
+     }
+    ],
+    "fresh_tokens": 3054884,
+    "first_ts": "2026-11-04T12:09:47.984Z",
+    "last_ts": "2026-11-04T14:16:15.339Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_3379bf2f-ace",
+    "name": "shop142-spec-check",
+    "summary": "Check that the spec answers each open question before the build starts",
+    "agents": 1,
+    "phases": [
+     "Verify"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 1
+     }
+    ],
+    "fresh_tokens": 257235,
+    "first_ts": "2026-11-04T11:57:37.202Z",
+    "last_ts": "2026-11-04T12:08:07.795Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_d473014e-ada",
+    "name": "shop142-spec-review",
+    "summary": "Three reviewers read the spec and list each part that is unclear or wrong",
+    "agents": 3,
+    "phases": [
+     "Review"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 3
+     }
+    ],
+    "fresh_tokens": 1019004,
+    "first_ts": "2026-11-04T11:36:10.507Z",
+    "last_ts": "2026-11-04T11:53:39.260Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_7e726b75-c5a",
+    "name": "shop142-migration-draft",
+    "summary": "Draft the database migration that adds the incomplete flag to orders",
+    "agents": 1,
+    "phases": [
+     "Build"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 1
+     }
+    ],
+    "fresh_tokens": 177655,
+    "first_ts": "2026-11-04T11:30:08.139Z",
+    "last_ts": "2026-11-04T11:32:01.853Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_284bce6a-0de",
+    "name": "shop142-test-plan",
+    "summary": "Write the test plan for the order check: valid, incomplete and unknown addresses",
+    "agents": 1,
+    "phases": [
+     "Build"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 1
+     }
+    ],
+    "fresh_tokens": 227055,
+    "first_ts": "2026-11-04T11:23:12.127Z",
+    "last_ts": "2026-11-04T11:24:52.731Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_4aabef08-009",
+    "name": "shop142-large-orders",
+    "summary": "Find why some business orders have many line items, and test whether one VAT lookup for each order is fast enough",
+    "agents": 5,
+    "phases": [
+     "Gather",
+     "Verify"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 5
+     }
+    ],
+    "fresh_tokens": 1433101,
+    "first_ts": "2026-11-04T10:19:44.434Z",
+    "last_ts": "2026-11-04T10:45:54.271Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_e1af6b27-353",
+    "name": "shop142-api-review",
+    "summary": "Three reviewers check the API contract of the order check",
+    "agents": 3,
+    "phases": [
+     "Reviewers"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 3
+     }
+    ],
+    "fresh_tokens": 626128,
+    "first_ts": "2026-11-04T09:44:32.358Z",
+    "last_ts": "2026-11-04T09:48:46.449Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_f58833f9-e7f",
+    "name": "shop142-ui-review",
+    "summary": "Three reviewers check the banner text and the admin list layout",
+    "agents": 3,
+    "phases": [
+     "Reviewers"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 3
+     }
+    ],
+    "fresh_tokens": 1262530,
+    "first_ts": "2026-11-04T09:18:29.397Z",
+    "last_ts": "2026-11-04T09:40:20.918Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_f4c618b6-72c",
+    "name": "shop142-admin-pages",
+    "summary": "Map the admin pages where the order check and its result must show",
+    "agents": 1,
+    "phases": [
+     "Discover"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 1
+     }
+    ],
+    "fresh_tokens": 417652,
+    "first_ts": "2026-11-04T08:55:25.512Z",
+    "last_ts": "2026-11-04T09:15:01.451Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_865b85c4-30f",
+    "name": "shop142-data-review",
+    "summary": "Three reviewers check which order fields the check reads",
+    "agents": 3,
+    "phases": [
+     "Reviewers"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 3
+     }
+    ],
+    "fresh_tokens": 1115371,
+    "first_ts": "2026-11-04T04:38:12.181Z",
+    "last_ts": "2026-11-04T04:55:15.748Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_388c2a13-468",
+    "name": "shop142-scope-review",
+    "summary": "Three reviewers agree on the scope of the first pull request",
+    "agents": 3,
+    "phases": [
+     "Reviewers"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 3
+     }
+    ],
+    "fresh_tokens": 1091753,
+    "first_ts": "2026-11-04T04:16:37.735Z",
+    "last_ts": "2026-11-04T04:32:10.862Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_d70d1f60-b0c",
+    "name": "shop142-citation-check",
+    "summary": "Check each code reference in the design notes before the spec uses it",
+    "agents": 3,
+    "phases": [
+     "Audit"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 3
+     }
+    ],
+    "fresh_tokens": 1020358,
+    "first_ts": "2026-11-04T03:49:22.406Z",
+    "last_ts": "2026-11-04T04:03:53.065Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_f32f9eba-2ed",
+    "name": "shop142-routing-design",
+    "summary": "Decide which orders get the check, and test the design against unusual addresses",
+    "agents": 4,
+    "phases": [
+     "Design",
+     "Challenge",
+     "Merge"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 4
+     }
+    ],
+    "fresh_tokens": 1120550,
+    "first_ts": "2026-11-04T03:37:46.956Z",
+    "last_ts": "2026-11-04T04:09:49.702Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_9ed41a8f-85d",
+    "name": "shop142-design-options",
+    "summary": "Draft three checkout designs, compare them, and merge the best parts",
+    "agents": 6,
+    "phases": [
+     "Design",
+     "Compare",
+     "Merge"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 6
+     }
+    ],
+    "fresh_tokens": 1976953,
+    "first_ts": "2026-11-04T03:11:54.201Z",
+    "last_ts": "2026-11-04T03:48:19.187Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_47956088-e08",
+    "name": "shop142-vat-api-notes",
+    "summary": "Summarize the VAT lookup API: its limits, its errors and its test numbers",
+    "agents": 2,
+    "phases": [
+     "Read"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 2
+     }
+    ],
+    "fresh_tokens": 784757,
+    "first_ts": "2026-11-04T02:54:57.007Z",
+    "last_ts": "2026-11-04T03:10:37.222Z",
+    "failed_agents": 0
+   },
+   {
+    "run_id": "wf_39908beb-453",
+    "name": "shop142-research",
+    "summary": "Research how other shops find a missing VAT number or a missing address",
+    "agents": 4,
+    "phases": [
+     "Research"
+    ],
+    "models": [
+     {
+      "model": "claude-opus-5-5",
+      "agents": 4
+     }
+    ],
+    "fresh_tokens": 1535918,
+    "first_ts": "2026-11-04T02:44:04.452Z",
+    "last_ts": "2026-11-04T03:06:20.992Z",
+    "failed_agents": 0
+   }
+  ],
+  "snippet": "Session 7fe8d8c8 (Claude Code via T3 Code, claude-opus-5-5, storefront, branch feat/SHOP-142-flag-incomplete-orders-missing-address-or-vat-id). Ran 2026-11-04 02:35 to 13:16 UTC. 94 prompts, 1,870 tool calls (37 errors), 1,642 requests. Goal: research and spec Linear SHOP-142. The checkout must flag business orders t",
+  "snippet_source": "summary",
+  "tags": [
+   "address-check",
+   "advisor-review",
+   "checkout-flow",
+   "order-pipeline",
+   "shop-142",
+   "spec-research",
+   "vat-lookup"
+  ],
+  "tickets": [
+   "SHOP-142"
+  ],
+  "tickets_source": "branch",
+  "pr_refs": [
+   "acme/storefront#126",
+   "acme/storefront#101"
+  ],
+  "pr_count": 2,
+  "other_pr_refs": [
+   "tinyshop/vat-check#91",
+   "parcelkit/address-kit#4298",
+   "geodata-oss/geo-kit#45214"
+  ],
+  "other_pr_count": 3,
+  "repo": "acme/storefront",
+  "started_by": {
+   "session_id": "",
+   "root_session_id": "",
+   "title": "",
+   "kind": ""
+  }
+ },
+ {
+  "session_id": "b5f0fd70-9c95-4a39-beca-afd381902dfd",
+  "main": {
+   "harness": "claude-code",
+   "provider": "anthropic",
+   "models": [
+    {
+     "model": "claude-opus-5-5",
+     "requests": 15,
+     "fresh_tokens": 115747
+    },
+    {
+     "model": "<synthetic>",
+     "requests": 28,
+     "fresh_tokens": 0
+    }
+   ]
+  },
+  "agents": [],
+  "workflows": [],
+  "snippet": "ok try the chart tool",
+  "snippet_source": "prompt",
+  "tags": [],
+  "tickets": [],
+  "tickets_source": "",
+  "pr_refs": [],
+  "pr_count": 0,
+  "other_pr_refs": [],
+  "other_pr_count": 0,
+  "repo": "acme/storefront",
+  "started_by": {
+   "session_id": "",
+   "root_session_id": "",
+   "title": "",
+   "kind": ""
+  }
+ },
+ {
+  "session_id": "d606e83d-bb2b-737c-9658-9c134250f3bc",
+  "main": {
+   "harness": "codex",
+   "provider": "gateway",
+   "models": [
+    {
+     "model": "gpt-6.1-sol",
+     "requests": 23,
+     "fresh_tokens": 123807
+    }
+   ]
+  },
+  "agents": [],
+  "workflows": [],
+  "snippet": "Act as the review sub-agent for this task. You are a skeptical reviewer of one commit, focused on data correctness and safety. Report findings only. Do not edit, stage or commit any file. Do not write to any database. Repository: /home/alex/projects/docs-site. It builds the acme docs site and its search index from Mark",
+  "snippet_source": "prompt",
+  "tags": [],
+  "tickets": [],
+  "tickets_source": "",
+  "pr_refs": [],
+  "pr_count": 0,
+  "other_pr_refs": [],
+  "other_pr_count": 0,
+  "repo": "",
+  "started_by": {
+   "session_id": "69ba96d7-ba5c-4714-b578-16328f5b375e",
+   "root_session_id": "69ba96d7-ba5c-4714-b578-16328f5b375e",
+   "title": "Docs Search Rebuild",
+   "kind": "delegated"
+  }
+ },
+ {
+  "session_id": "69ba96d7-ba5c-4714-b578-16328f5b375e",
+  "main": {
+   "harness": "claude-code",
+   "provider": "anthropic",
+   "models": [
+    {
+     "model": "claude-opus-5-5",
+     "requests": 1485,
+     "fresh_tokens": 6164117
+    },
+    {
+     "model": "claude-fable-5-2",
+     "requests": 333,
+     "fresh_tokens": 1877893
+    },
+    {
+     "model": "<synthetic>",
+     "requests": 2,
+     "fresh_tokens": 0
+    }
+   ]
+  },
+  "agents": [
+   {
+    "kind": "delegated",
+    "harness": "claude-code",
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "agent_type": "",
+    "nodes": 77,
+    "fresh_tokens": 26544241
+   },
+   {
+    "kind": "subagent",
+    "harness": "claude-code",
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "agent_type": "general-purpose",
+    "nodes": 28,
+    "fresh_tokens": 8076077
+   },
+   {
+    "kind": "delegated",
+    "harness": "codex",
+    "provider": "gateway",
+    "model": "gpt-6.1-sol",
+    "agent_type": "",
+    "nodes": 33,
+    "fresh_tokens": 3630777
+   },
+   {
+    "kind": "delegated",
+    "harness": "claude-code",
+    "provider": "anthropic",
+    "model": "claude-sonnet-5-5",
+    "agent_type": "",
+    "nodes": 2,
+    "fresh_tokens": 595415
+   }
+  ],
+  "workflows": [],
+  "snippet": "make it as detailed as you can - so query logs i guess?",
+  "snippet_source": "prompt",
+  "tags": [],
+  "tickets": [
+   "SHOP-1234",
+   "SHOP-150",
+   "SHOP-151"
+  ],
+  "tickets_source": "prompt",
+  "pr_refs": [],
+  "pr_count": 0,
+  "other_pr_refs": [
+   "searchlight/indexer#125775",
+   "searchlight/indexer#117519",
+   "pagewise/pagewise#1368",
+   "docsmith/docsmith#613",
+   "kitebuild/kite#573",
+   "mdlint-org/mdlint-vscode#210",
+   "river-ui/river#218",
+   "lumen-ui/lumen#781",
+   "docs-forge/forge#28311",
+   "docs-forge/forge#10923"
+  ],
+  "other_pr_count": 25,
+  "repo": "",
+  "started_by": {
+   "session_id": "9c5d424b-6ac1-4262-8da3-51f605a2bda0",
+   "root_session_id": "9c5d424b-6ac1-4262-8da3-51f605a2bda0",
+   "title": "Docs Search Rebuild",
+   "kind": "continuation"
+  }
+ },
+ {
+  "session_id": "a31e6869-c377-474a-ab0e-74b7c15edfdb",
+  "main": {
+   "harness": "claude-code",
+   "provider": "anthropic",
+   "models": [
+    {
+     "model": "claude-opus-5-5",
+     "requests": 141,
+     "fresh_tokens": 503189
+    }
+   ]
+  },
+  "agents": [],
+  "workflows": [],
+  "snippet": "Act as the implementation sub-agent for this task. You are the lane `u20-data` of a build unit for the acme docs site (a Markdown docs site with a search index, a React app and a Node server). 1. Read `/home/alex/.t3/scratch/2026-11-16-docs-search-rebuild-bd1f34cc/u20/U20.md` first. It gives the scope, the files you ow",
+  "snippet_source": "prompt",
+  "tags": [],
+  "tickets": [],
+  "tickets_source": "",
+  "pr_refs": [],
+  "pr_count": 0,
+  "other_pr_refs": [],
+  "other_pr_count": 0,
+  "repo": "",
+  "started_by": {
+   "session_id": "69ba96d7-ba5c-4714-b578-16328f5b375e",
+   "root_session_id": "69ba96d7-ba5c-4714-b578-16328f5b375e",
+   "title": "Docs Search Rebuild",
+   "kind": "delegated"
+  }
+ },
+ {
+  "session_id": "87a10f7b-6218-4bb4-97d0-7604d03f8686",
+  "main": {
+   "harness": "claude-code",
+   "provider": "anthropic",
+   "models": [
+    {
+     "model": "claude-opus-5-5",
+     "requests": 680,
+     "fresh_tokens": 3808681
+    }
+   ]
+  },
+  "agents": [
+   {
+    "kind": "subagent",
+    "harness": "claude-code",
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "agent_type": "general-purpose",
+    "nodes": 3,
+    "fresh_tokens": 1040363
+   }
+  ],
+  "workflows": [],
+  "snippet": "make sure you pulled origin/main first, i merged 109 by accident and i dont think the e2e checkout tests pass... we need to see whats wrong. if we need to set up the env then do it pls",
+  "snippet_source": "prompt",
+  "tags": [],
+  "tickets": [
+   "SHOP-152",
+   "SHOP-153"
+  ],
+  "tickets_source": "branch",
+  "pr_refs": [
+   "acme/storefront#121",
+   "acme/storefront#119",
+   "acme/storefront#118",
+   "acme/storefront#112",
+   "acme/storefront#109"
+  ],
+  "pr_count": 7,
+  "other_pr_refs": [],
+  "other_pr_count": 0,
+  "repo": "acme/storefront",
+  "started_by": {
+   "session_id": "",
+   "root_session_id": "",
+   "title": "",
+   "kind": ""
+  }
+ },
+ {
+  "session_id": "98e7f89c-c815-4857-a651-4d3104826948",
+  "main": {
+   "harness": "claude-code",
+   "provider": "anthropic",
+   "models": [
+    {
+     "model": "claude-opus-5-5",
+     "requests": 494,
+     "fresh_tokens": 1783736
+    }
+   ]
+  },
+  "agents": [
+   {
+    "kind": "subagent",
+    "harness": "claude-code",
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "agent_type": "general-purpose",
+    "nodes": 1,
+    "fresh_tokens": 709003
+   },
+   {
+    "kind": "subagent",
+    "harness": "claude-code",
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "agent_type": "review-gate",
+    "nodes": 1,
+    "fresh_tokens": 611085
+   }
+  ],
+  "workflows": [],
+  "snippet": "Base directory for this skill: /Users/alex/projects/storefront/.claude/skills/shop-admin-tools # Shop Admin Tools **Goal:** The admin MCP lets a coding agent read production patterns, trends, counts and order data without customer details, to find and fix its ticket. **Boundary:** Customer data must not leave the shop.",
+  "snippet_source": "prompt",
+  "tags": [],
+  "tickets": [
+   "SHOP-154",
+   "SHOP-1234",
+   "SHOP-300"
+  ],
+  "tickets_source": "prompt",
+  "pr_refs": [
+   "acme/storefront#115",
+   "acme/storefront#116",
+   "acme/storefront#110",
+   "acme/storefront#107",
+   "acme/storefront#105"
+  ],
+  "pr_count": 5,
+  "other_pr_refs": [],
+  "other_pr_count": 0,
+  "repo": "acme/storefront",
+  "started_by": {
+   "session_id": "",
+   "root_session_id": "",
+   "title": "",
+   "kind": ""
+  }
+ },
+ {
+  "session_id": "241fef58-cc45-4d9b-bcd6-bcd39e6ef043",
+  "main": {
+   "harness": "claude-code",
+   "provider": "anthropic",
+   "models": [
+    {
+     "model": "claude-opus-5-5",
+     "requests": 113,
+     "fresh_tokens": 280299
+    },
+    {
+     "model": "<synthetic>",
+     "requests": 1,
+     "fresh_tokens": 0
+    }
+   ]
+  },
+  "agents": [],
+  "workflows": [],
+  "snippet": "Act as the review sub-agent for this task. You are a UI reviewer for one build unit of the acme docs site (a React 19 app over a search index of Markdown pages). You review. You do not fix. 1. Read /home/alex/.t3/scratch/2026-11-16-docs-search-rebuild-bd1f34cc/u20/REVIEW-UI.md. It is the checklist for this unit.",
+  "snippet_source": "prompt",
+  "tags": [],
+  "tickets": [],
+  "tickets_source": "",
+  "pr_refs": [],
+  "pr_count": 0,
+  "other_pr_refs": [
+   "acme/storefront#126",
+   "acme/storefront#101",
+   "tinyshop/vat-check#91",
+   "parcelkit/address-kit#4298",
+   "geodata-oss/geo-kit#45214"
+  ],
+  "other_pr_count": 5,
+  "repo": "",
+  "started_by": {
+   "session_id": "69ba96d7-ba5c-4714-b578-16328f5b375e",
+   "root_session_id": "69ba96d7-ba5c-4714-b578-16328f5b375e",
+   "title": "Docs Search Rebuild",
+   "kind": "delegated"
+  }
+ },
+ {
+  "session_id": "06d548fb-3f2d-406d-82ba-f62fcfd2e05b",
+  "main": {
+   "harness": "claude-code",
+   "provider": "anthropic",
+   "models": [
+    {
+     "model": "claude-fable-5-2",
+     "requests": 114,
+     "fresh_tokens": 699923
+    }
+   ]
+  },
+  "agents": [
+   {
+    "kind": "subagent",
+    "harness": "claude-code",
+    "provider": "anthropic",
+    "model": "claude-opus-5-5",
+    "agent_type": "general-purpose",
+    "nodes": 12,
+    "fresh_tokens": 3293104
+   }
+  ],
+  "workflows": [],
+  "snippet": "We recently made a lot of changes and my other agent reviewed it and wants us to make sure we are doing this right: Yes. I\u2019d address the gift-card coverage and stale-price-after-item-removal gaps before a full rollout. They undermine the core promise and can leave the cart with an unsupported total. I\u2019d also fix the pe",
+  "snippet_source": "prompt",
+  "tags": [],
+  "tickets": [
+   "SHOP-153"
+  ],
+  "tickets_source": "branch",
+  "pr_refs": [
+   "acme/storefront#124",
+   "acme/storefront#123",
+   "acme/storefront#112",
+   "acme/storefront#118",
+   "acme/storefront#113"
+  ],
+  "pr_count": 10,
+  "other_pr_refs": [],
+  "other_pr_count": 0,
+  "repo": "acme/storefront",
+  "started_by": {
+   "session_id": "",
+   "root_session_id": "",
+   "title": "",
+   "kind": ""
+  }
+ },
+ {
+  "session_id": "19dccea8-23bd-483c-ad4f-12b674458b1b",
+  "main": {
+   "harness": "claude-code",
+   "provider": "anthropic",
+   "models": [
+    {
+     "model": "claude-opus-4-6",
+     "requests": 86,
+     "fresh_tokens": 824226
+    },
+    {
+     "model": "<synthetic>",
+     "requests": 2,
+     "fresh_tokens": 0
+    }
+   ]
+  },
+  "agents": [
+   {
+    "kind": "subagent",
+    "harness": "claude-code",
+    "provider": "anthropic",
+    "model": "claude-haiku-4-5-20251001",
+    "agent_type": "general-purpose",
+    "nodes": 1,
+    "fresh_tokens": 241162
+   },
+   {
+    "kind": "subagent",
+    "harness": "claude-code",
+    "provider": "anthropic",
+    "model": "claude-opus-4-6",
+    "agent_type": "",
+    "nodes": 1,
+    "fresh_tokens": 2392
+   }
+  ],
+  "workflows": [],
+  "snippet": "does anything from the agent that built the graph items make this worth updating? \u23fa The graph has many relationship types, including OWNS_PAGE, LINKS_TO, HAS_MANY, DEPENDS_ON, USES_COMPONENT, RENDERS, BUILDS_PACKAGE, and MANAGES. The pages, components, packages and cross-cutting connections are all in it now.",
+  "snippet_source": "prompt",
+  "tags": [],
+  "tickets": [],
+  "tickets_source": "",
+  "pr_refs": [],
+  "pr_count": 0,
+  "other_pr_refs": [],
+  "other_pr_count": 0,
+  "repo": "",
+  "started_by": {
+   "session_id": "",
+   "root_session_id": "",
+   "title": "",
+   "kind": ""
+  }
+ }
+]

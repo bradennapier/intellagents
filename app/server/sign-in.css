@@ -1,0 +1,277 @@
+html {
+  background: var(--bg);
+  color: var(--fg);
+  font: 100%/1.5 var(--interface-font);
+}
+body {
+  margin: 0;
+}
+.auth-stage {
+  box-sizing: border-box;
+  min-block-size: 100svh;
+  display: grid;
+  place-items: center;
+  padding: clamp(1rem, 5vw, 5rem);
+  background: radial-gradient(ellipse at 24% 46%, #0f2038, transparent 56%), var(--bg);
+}
+.auth-panel {
+  box-sizing: border-box;
+  inline-size: min(100%, 25rem);
+  padding: clamp(1.4rem, 5vw, 2.35rem);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  background: var(--surface);
+  box-shadow: 0 1rem 3rem #06090944;
+}
+.auth-wordmark {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-block-end: 1.75rem;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+}
+.auth-content {
+  min-inline-size: 0;
+}
+.auth-content h1 {
+  margin: 0;
+  font-size: clamp(1.65rem, 3vw, 2.2rem);
+  line-height: 1.04;
+  letter-spacing: -0.055em;
+  font-weight: 620;
+  text-wrap: balance;
+}
+.auth-content p {
+  margin: 0.85rem 0 0;
+  color: var(--fg-muted);
+  text-wrap: pretty;
+}
+.auth-content p:empty {
+  margin: 0;
+}
+.auth-content nav,
+.auth-content form {
+  margin-block-start: 1.7rem;
+}
+.auth-content nav {
+  display: grid;
+  gap: 0.55rem;
+}
+.auth-content a,
+.auth-content button,
+.auth-content input {
+  box-sizing: border-box;
+  font: inherit;
+}
+.auth-content a,
+.auth-content button {
+  min-block-size: 3rem;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.65rem 0.95rem;
+  border-radius: 0.55rem;
+  color: var(--fg-muted);
+  font-weight: 540;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  text-underline-offset: 0.2em;
+}
+.auth-content .provider,
+.auth-content #passkey-link {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.auth-content .primary,
+.auth-content #passkey-link.primary {
+  background: var(--accent-solid);
+  border: 1px solid var(--accent-solid);
+  color: var(--accent-fg);
+  font-weight: 650;
+}
+.auth-content :is(a, button, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.auth-content button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.auth-content .choices,
+.auth-content .setup-link {
+  margin-block-start: 1.2rem;
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 0.9rem;
+}
+.auth-content .setup-link {
+  border-radius: 0;
+  font-size: 0.92rem;
+}
+.auth-content .choices {
+  gap: 0.4rem;
+}
+.google-button {
+  min-block-size: 44px;
+  inline-size: 100%;
+  color-scheme: light;
+}
+.google-button:empty {
+  display: none;
+}
+#google-status:empty {
+  display: none;
+}
+.auth-content .step {
+  margin: 0 0 0.75rem;
+  font:
+    0.8rem/1.4 ui-monospace,
+    monospace;
+  color: var(--accent);
+}
+.auth-content label {
+  display: block;
+  font-weight: 600;
+  margin-block-end: 0.4rem;
+}
+.auth-content input:not([type='hidden']) {
+  inline-size: 100%;
+  min-block-size: 3rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 0.55rem;
+  color: var(--fg);
+  background: var(--bg);
+}
+/* Local password pages (server/local-sign-in.ts). */
+.auth-content .field {
+  display: grid;
+  gap: 0.4rem;
+}
+.auth-content .field > label {
+  margin-block-end: 0;
+}
+.auth-content .hint {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--fg-muted);
+}
+/* The error line keeps its space. A line that appears on blur would move the controls below it
+   between mouse-down and mouse-up, and the click would be lost. */
+.auth-content .field-error {
+  visibility: hidden;
+  min-block-size: 1.4rem;
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--error);
+}
+.auth-content .field-error [role='img'] {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.1rem;
+  block-size: 1.1rem;
+  margin-inline-end: 0.3rem;
+  border-radius: 50%;
+  background: var(--error);
+  color: var(--bg);
+  font-size: 0.75rem;
+}
+.auth-content .field:is(:has(input:user-invalid), .server-invalid) .field-error {
+  visibility: visible;
+}
+.auth-content .field:is(:has(input:user-invalid), .server-invalid) input[type='password'],
+.auth-content .field:is(:has(input:user-invalid), .server-invalid) input[type='text']:not([hidden]) {
+  border-color: var(--error);
+}
+.auth-content .field:has(input[type='password']:user-valid) .hint {
+  color: var(--ok);
+}
+.auth-content .reveal {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 500;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.auth-content .reveal[hidden] {
+  display: none;
+}
+.auth-content .reveal input {
+  inline-size: auto;
+  min-block-size: 0;
+  accent-color: var(--accent-solid);
+}
+.auth-content .auth-error {
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--error);
+  border-radius: 0.55rem;
+  color: var(--fg);
+}
+.auth-content .auth-hint {
+  font-size: 0.9rem;
+}
+.auth-content code {
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.3rem;
+  background: var(--surface-2);
+  color: var(--fg);
+  font: 0.85em/1.4 ui-monospace, monospace;
+  white-space: nowrap;
+}
+.auth-content form button,
+.auth-content .create {
+  inline-size: 100%;
+  margin-block-start: 0.9rem;
+}
+.auth-content .address {
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}
+@media (hover: hover) {
+  .auth-content a:hover,
+  .auth-content button:enabled:hover {
+    text-decoration: underline;
+  }
+}
+@media (max-width: 46rem) {
+  .auth-stage {
+    padding: 1rem;
+  }
+}
+@media (forced-colors: active) {
+  .auth-content .primary {
+    border: 2px solid ButtonText;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition {
+    navigation: auto;
+  }
+  :root {
+    view-transition-name: none;
+  }
+  .auth-wordmark {
+    view-transition-name: auth-brand;
+  }
+  .auth-content h1 {
+    view-transition-name: auth-title;
+  }
+  .auth-content :is(#passkey-link, #sign-in, .choices a[href^='/auth/passkey/login']) {
+    view-transition-name: auth-passkey;
+  }
+  .auth-content a[href*='provider=google'],
+  .choices a[href^='/auth/google?'] {
+    view-transition-name: auth-google;
+  }
+  ::view-transition-group(auth-passkey),
+  ::view-transition-group(auth-google),
+  ::view-transition-group(auth-brand),
+  ::view-transition-group(auth-title) {
+    animation-duration: 180ms;
+  }
+}

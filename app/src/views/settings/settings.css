@@ -1,0 +1,208 @@
+/*
+ * Settings (SettingsPage.tsx): the shared glass cards (`.card`, `styles.css`) in one grid, with the shared buttons (`.text-button`, `.view-button`) and toolbars (`.toolbar`, `shell/shell.css`).
+ * - The page title stands on the page gutter as on every page. Only the grid has a reading width.
+ * - Wide page (46rem and more): Account across the top, Passkeys and Agent tokens side by side, Connected services across the bottom.
+ * - Passkeys and Agent tokens have one size. Their heads and bodies share 2 row tracks through subgrid, so the titles and the first lines line up (owner rule, REQUEST.md follow-up 10).
+ */
+.view.account-settings {
+  container: settings / inline-size;
+}
+
+.settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  max-inline-size: 76rem;
+}
+
+@container settings (width >= 46rem) {
+  .settings-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      'account account'
+      'keys tokens'
+      'keys tokens'
+      'services services';
+  }
+
+  .settings-identity {
+    grid-area: account;
+  }
+  .settings-keys {
+    grid-area: keys;
+  }
+  .settings-tokens {
+    grid-area: tokens;
+  }
+  .settings-services {
+    grid-area: services;
+  }
+
+  /* A size container or a layout or paint containment makes an independent formatting context, which cannot be a subgrid: these 2 cards drop the containment of `.card`. */
+  .settings-grid > :is(.settings-keys, .settings-tokens) {
+    display: grid;
+    grid-template-rows: subgrid;
+    row-gap: var(--space-3);
+    container-type: normal;
+    contain: none;
+  }
+}
+
+.settings-grid .data-card-head {
+  align-items: center;
+}
+
+.settings-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.settings-title svg {
+  flex: none;
+  inline-size: var(--icon);
+  block-size: var(--icon);
+  color: var(--accent);
+}
+
+/* The body of each card: one column of text, controls and lists with one rhythm. */
+.settings-grid :is(.account-passkeys, .agent-tokens, .account-connections) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.settings-grid :is(.account-passkeys, .agent-tokens, .account-connections) p {
+  margin: 0;
+  max-inline-size: var(--measure);
+  color: var(--fg-muted);
+  font-size: var(--text-md);
+  line-height: var(--leading-prose);
+}
+
+.settings-grid [role='alert'] {
+  color: var(--error);
+}
+
+/* An empty live region leaves the flow, so it adds no gap. It stays in the accessibility tree, so its next message is still announced. */
+.settings-grid p[role='status']:empty {
+  position: absolute;
+}
+
+/* The account: small upper case labels over the values, as the property cells of Projects and Sessions. */
+.account-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-8);
+  margin: 0;
+}
+
+.account-details > div {
+  min-inline-size: 0;
+}
+
+.account-details dt {
+  color: var(--fg-subtle);
+  font-size: var(--text-label);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.account-details dd {
+  margin: var(--space-1) 0 0;
+  color: var(--fg);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  overflow-wrap: anywhere;
+}
+
+/* A field in a settings card: the field look of the analytics pages (`.view-field`, `views/trends/fields.css`). */
+.settings-grid input:not([type='checkbox'], [type='radio']) {
+  box-sizing: border-box;
+  min-block-size: var(--control-h);
+  min-inline-size: 0;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-md);
+}
+
+.settings-grid input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.settings-grid label {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+/* A disclosure line in a card: muted, with the 44 px target on touch. */
+.connection-info {
+  color: var(--fg-muted);
+}
+
+.connection-info summary {
+  inline-size: fit-content;
+  min-block-size: var(--badge-h);
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.connection-info[open] > summary {
+  margin-block-end: var(--space-2);
+}
+
+.connection-info code {
+  display: block;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--inset);
+  box-shadow: var(--shadow-inset);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .connection-info summary {
+    align-content: center;
+    min-block-size: 2.75rem;
+  }
+}
+
+/* The state of a service: a status dot and its word. */
+.connection-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1_5);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.connection-state::before {
+  content: '';
+  flex: none;
+  inline-size: var(--space-1_5);
+  block-size: var(--space-1_5);
+  border-radius: var(--radius-full);
+  background: var(--fg-subtle);
+}
+
+.connection-state[data-state='connected']::before {
+  background: var(--ok);
+}
+
+.connection-state[data-state='setup-required']::before {
+  background: var(--warn);
+}

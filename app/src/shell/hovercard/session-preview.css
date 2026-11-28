@@ -1,0 +1,43 @@
+.session-preview {
+  gap: var(--space-2);
+  color: var(--fg);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.session-preview-summary {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 5;
+  line-clamp: 5;
+  -webkit-box-orient: vertical;
+  color: var(--fg-muted);
+  text-wrap: pretty;
+}
+
+.session-preview-row {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.session-preview-row > :first-child {
+  color: var(--fg-muted);
+}
+
+.session-preview-info {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  min-inline-size: 2.75rem;
+  min-block-size: 2.75rem;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+}
+
+.session-preview-info svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+}

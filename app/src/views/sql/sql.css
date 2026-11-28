@@ -1,0 +1,125 @@
+/* The SQL page (SqlPage.tsx). */
+
+.sql {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.sql .view-header {
+  margin-block-end: 0;
+}
+
+.sql-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.view-field .sql-text {
+  inline-size: 100%;
+  min-block-size: 12rem;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-2);
+  font-family: var(--font-mono);
+  font-size: max(var(--text-md), 0.9em);
+  font-variant-ligatures: none;
+  line-height: var(--leading-normal);
+  tab-size: 2;
+  resize: vertical;
+}
+
+.sql-tables {
+  margin: 0;
+}
+
+.sql-tables code,
+.sql-error-head,
+.sql-error-more pre {
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
+
+.sql-error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  white-space: normal;
+}
+
+.sql-error p {
+  margin: 0;
+}
+
+.sql-error-head {
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+}
+
+.sql-error-more summary {
+  inline-size: fit-content;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.sql-error-more pre {
+  max-block-size: 12rem;
+  margin: var(--space-1) 0 0;
+  overflow: auto;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+}
+
+.sql-result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.sql-form [aria-disabled='true'] {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sql-result {
+    transition: opacity var(--duration-base) var(--ease-out);
+  }
+
+  @starting-style {
+    .sql-result {
+      opacity: 0.8;
+    }
+  }
+}
+
+/* Phone (mobile/MOBILE.md "Tables" item 4): the editor at 16 px (ui.css), a full-width "Run query" button, the result in the scroll form of table.css, the error wrapped. */
+@media (width < 720px) {
+  .sql-form .view-controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .sql-form .view-button {
+    justify-content: center;
+    inline-size: 100%;
+  }
+
+  .sql-tables code {
+    overflow-wrap: anywhere;
+  }
+
+  .sql-error-head,
+  .sql-error-more pre {
+    overflow-wrap: anywhere;
+  }
+
+  .sql-error-more summary {
+    inline-size: auto;
+    min-block-size: var(--control-h);
+    padding-block: var(--space-3);
+  }
+}
