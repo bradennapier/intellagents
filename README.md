@@ -1,5 +1,6 @@
 > [!NOTE]
-> **Coming soon.** This repository is private preview for now. We will make it public when it is ready.
+> **Early Release:** This has gone through a ton of sessions to build but it was originally built as a personal tool.  Things like multi-machine ingest over tailscale are present but inactive in this version for now.
+
 
 <div align="center">
 
