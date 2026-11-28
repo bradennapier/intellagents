@@ -21,16 +21,16 @@ pnpm -C app install --frozen-lockfile
 
 When another install runs on this computer, set a unique `COMPOSE_PROJECT_NAME` in `.env` before the first `up`, and in `.env.demo` before the first `demo`. If you do not, the command recreates the containers of that install with new passwords. For example: `(umask 077; printf 'COMPOSE_PROJECT_NAME=intellagents-dev\n' > .env)`.
 
-| Task | Command |
-| --- | --- |
-| App unit tests | `pnpm -C app test` |
-| Type check | `pnpm -C app typecheck` |
-| Server tests | `node --test explorer/` |
-| Collector and schema tests | `python3 -m unittest discover -s tests` |
-| Format | `pnpm fmt` (check only: `pnpm fmt:check`) |
-| Vite dev server | Add `IDB_DEV_ORIGINS=http://localhost:5199` to `.env`, run `./intellagents up`, then `app/scripts/dev.sh` |
-| Server from this checkout | `pnpm -C app build`, then `scripts/dev-explorer.sh` (port 8099) |
-| Rebuild the app container | `./intellagents up` (it rebuilds the image when files changed) |
+| Task                       | Command                                                                                                   |
+| -------------------------- | --------------------------------------------------------------------------------------------------------- |
+| App unit tests             | `pnpm -C app test`                                                                                        |
+| Type check                 | `pnpm -C app typecheck`                                                                                   |
+| Server tests               | `node --test explorer/`                                                                                   |
+| Collector and schema tests | `python3 -m unittest discover -s tests`                                                                   |
+| Format                     | `pnpm fmt` (check only: `pnpm fmt:check`)                                                                 |
+| Vite dev server            | Add `IDB_DEV_ORIGINS=http://localhost:5199` to `.env`, run `./intellagents up`, then `app/scripts/dev.sh` |
+| Server from this checkout  | `pnpm -C app build`, then `scripts/dev-explorer.sh` (port 8099)                                           |
+| Rebuild the app container  | `./intellagents up` (it rebuilds the image when files changed)                                            |
 
 ## Send a change
 

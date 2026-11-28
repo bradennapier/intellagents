@@ -2,12 +2,12 @@
 
 ## Requirements
 
-| Need | Mac | Linux |
-| --- | --- | --- |
-| Docker with Compose v2 | Docker Desktop or OrbStack | Docker Engine and the `docker-compose-plugin` package |
-| Python 3.9 or later | Included (`/usr/bin/python3`) | Included in most distributions |
-| Git | Included with the Xcode command line tools | Your package manager |
-| Disk | About 2 GB for the images, plus your history | Same |
+| Need                   | Mac                                          | Linux                                                 |
+| ---------------------- | -------------------------------------------- | ----------------------------------------------------- |
+| Docker with Compose v2 | Docker Desktop or OrbStack                   | Docker Engine and the `docker-compose-plugin` package |
+| Python 3.9 or later    | Included (`/usr/bin/python3`)                | Included in most distributions                        |
+| Git                    | Included with the Xcode command line tools   | Your package manager                                  |
+| Disk                   | About 2 GB for the images, plus your history | Same                                                  |
 
 Apple Silicon and Intel Macs, and x86-64 and ARM Linux, all work. The images exist for both CPU types.
 
@@ -41,11 +41,11 @@ Options: `--no-capture` (app only), `--no-telemetry`, `--no-open`.
 
 Every port listens on `127.0.0.1` only. Other computers cannot connect.
 
-| `.env` name | First choice | Use |
-| --- | --- | --- |
-| `IDB_PORT` | 7317 | The app in your browser |
-| `IDB_DB_PORT` | 18123 | ClickHouse HTTP, for the collector |
-| `IDB_OTLP_PORT` | 14318 | OpenTelemetry, for Claude Code and Codex telemetry |
+| `.env` name     | First choice | Use                                                |
+| --------------- | ------------ | -------------------------------------------------- |
+| `IDB_PORT`      | 7317         | The app in your browser                            |
+| `IDB_DB_PORT`   | 18123        | ClickHouse HTTP, for the collector                 |
+| `IDB_OTLP_PORT` | 14318        | OpenTelemetry, for Claude Code and Codex telemetry |
 
 `up` skips a port that another program uses, so an existing ClickHouse on 8123 or a collector on 4318 keeps working. To change a port later, edit `.env`, run `./intellagents up`, and run `python3 bin/idb capture on --db-url http://127.0.0.1:NEW_PORT` for the collector.
 
@@ -72,11 +72,11 @@ Ask is an agent that answers questions about your sessions with SQL, and builds 
 
 The command asks for the base address and the API key (hidden), checks that `/v1/models` answers, and restarts the app.
 
-| Provider | Base address | Note |
-| --- | --- | --- |
-| [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) on this computer | `http://localhost:8317` | Uses your Claude or ChatGPT subscription. Any key works unless its config sets `api-keys`. |
-| [OpenRouter](https://openrouter.ai) | `https://openrouter.ai/api` | Pay per use, many models |
-| [Ollama](https://ollama.com) on this computer | `http://localhost:11434` | Local models. Any key works. |
+| Provider                                                                     | Base address                | Note                                                                                       |
+| ---------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------ |
+| [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) on this computer | `http://localhost:8317`     | Uses your Claude or ChatGPT subscription. Any key works unless its config sets `api-keys`. |
+| [OpenRouter](https://openrouter.ai)                                          | `https://openrouter.ai/api` | Pay per use, many models                                                                   |
+| [Ollama](https://ollama.com) on this computer                                | `http://localhost:11434`    | Local models. Any key works.                                                               |
 
 `localhost` addresses go to `host.docker.internal`, so the container reaches your computer. The key stays in `.secrets/ask-api-key` (mode 0600). `./intellagents ask --remove` turns Ask off.
 
@@ -90,24 +90,24 @@ This starts a separate install with invented sessions on other ports. It does no
 
 ## Update, stop and remove
 
-| Task | Command |
-| --- | --- |
-| Get the latest version | `./intellagents update` |
-| Stop the containers (data stays) | `./intellagents stop` |
-| Start again | `./intellagents up` |
-| Remove the collector and containers (data stays in Docker volumes) | `./intellagents uninstall` |
-| Remove everything, including all stored sessions | `./intellagents uninstall --delete-data` |
+| Task                                                               | Command                                  |
+| ------------------------------------------------------------------ | ---------------------------------------- |
+| Get the latest version                                             | `./intellagents update`                  |
+| Stop the containers (data stays)                                   | `./intellagents stop`                    |
+| Start again                                                        | `./intellagents up`                      |
+| Remove the collector and containers (data stays in Docker volumes) | `./intellagents uninstall`               |
+| Remove everything, including all stored sessions                   | `./intellagents uninstall --delete-data` |
 
 ## Troubleshooting
 
-| What you see | What to do |
-| --- | --- |
-| `Docker is installed but not running` | Start Docker Desktop, OrbStack or the Docker service, then run `./intellagents up` again. |
-| The build fails while it downloads packages | Check the internet connection and run `./intellagents up` again. It continues from the last step. |
-| The browser shows "Open your setup link" | Use the link that `up` printed. Lost it? Run `./intellagents reset-password`. |
-| No sessions after a few minutes | Run `python3 bin/idb doctor`. It names the failing step. Check that `~/.claude/projects` or `~/.codex/sessions` has files. |
+| What you see                                                  | What to do                                                                                                                                                                          |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Docker is installed but not running`                         | Start Docker Desktop, OrbStack or the Docker service, then run `./intellagents up` again.                                                                                           |
+| The build fails while it downloads packages                   | Check the internet connection and run `./intellagents up` again. It continues from the last step.                                                                                   |
+| The browser shows "Open your setup link"                      | Use the link that `up` printed. Lost it? Run `./intellagents reset-password`.                                                                                                       |
+| No sessions after a few minutes                               | Run `python3 bin/idb doctor`. It names the failing step. Check that `~/.claude/projects` or `~/.codex/sessions` has files.                                                          |
 | `./intellagents status` shows `another address` for telemetry | Claude Code or Codex sends telemetry to another collector, so `up` did not change that setting. The history import works. To move the telemetry, see [the collector](collector.md). |
-| Some old Codex sessions are missing | Your Python cannot read compressed `.jsonl.zst` files. Install Python 3.14 or later (for example with Homebrew or `uv`) and run `./intellagents up` again. |
-| Ask says the model list is unavailable | Run `./intellagents ask` again. Check that the provider runs and that the key is correct. |
-| A container restarts | Run `./intellagents logs app` (or `db`, `ingest`). |
-| You want to start over | `./intellagents uninstall --delete-data`, then `./intellagents up`. |
+| Some old Codex sessions are missing                           | Your Python cannot read compressed `.jsonl.zst` files. Install Python 3.14 or later (for example with Homebrew or `uv`) and run `./intellagents up` again.                          |
+| Ask says the model list is unavailable                        | Run `./intellagents ask` again. Check that the provider runs and that the key is correct.                                                                                           |
+| A container restarts                                          | Run `./intellagents logs app` (or `db`, `ingest`).                                                                                                                                  |
+| You want to start over                                        | `./intellagents uninstall --delete-data`, then `./intellagents up`.                                                                                                                 |

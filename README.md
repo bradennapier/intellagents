@@ -17,7 +17,7 @@
 
 <img src="docs/images/home.png" alt="The Home screen with totals for a custom date range (25 sessions, 235 tool calls, 16 tool errors, 6.96 dollars of cost), fresh tokens per day split by model, and the cache hit rate." width="900">
 
-*It's intelligence for your agents: **intell**igence + **agents** = **intellagents**!*<br>
+_It's intelligence for your agents: **intell**igence + **agents** = **intellagents**!_<br>
 <sub>Yes its a pun, spellcheck filed a complaint. We overruled it.</sub>
 
 </div>
@@ -37,21 +37,21 @@ cd intellagents
 Your browser opens. Choose a password, and your history starts to appear. Nothing leaves your computer.
 
 - **Want to look first?** Run `./intellagents demo` to open a separate copy with invented sessions.
-- **Prefer an agent?** Tell Claude Code or Codex: *"Read AGENTS.md and set up intellagents for me."*
+- **Prefer an agent?** Tell Claude Code or Codex: _"Read AGENTS.md and set up intellagents for me."_
 - **Needs:** Docker (Docker Desktop or OrbStack on a Mac), Python 3.9 or later, and Git.
 
 ## ✨ What you get
 
-| | |
-| --- | --- |
-| 🔎 **Find anything** | Search every prompt, reply, thought, tool call and shell command, across every project. |
-| 📖 **Read any session** | Three views of each session: the **Transcript** with every tool call, result and thought, the **Run trace** with where the time went, and a **Media** gallery of every image. |
-| 🌳 **See the whole run** | Claude and Codex subagents, Workflow agents and continued sessions as one tree and timeline: who did what, when, for how long, at what cost. |
-| 📈 **Chart your work** | Tokens, cost, requests, tool errors and sessions per day or week, split by model, project, agent or machine, against the previous period. |
-| ⚖️ **Compare** | Any metric grouped by project, model, tool, branch, ticket and more, and split by a second dimension. |
-| 🤖 **Ask** | An agent that answers questions about your history with SQL and builds dashboards for you. |
-| 📊 **Dashboards and SQL** | Save charts, write your own ClickHouse SQL, and share links to any view. |
-| 🔒 **Private by default** | One local account, ports on `127.0.0.1` only, and no outside service unless you connect one. |
+|                           |                                                                                                                                                                               |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 🔎 **Find anything**      | Search every prompt, reply, thought, tool call and shell command, across every project.                                                                                       |
+| 📖 **Read any session**   | Three views of each session: the **Transcript** with every tool call, result and thought, the **Run trace** with where the time went, and a **Media** gallery of every image. |
+| 🌳 **See the whole run**  | Claude and Codex subagents, Workflow agents and continued sessions as one tree and timeline: who did what, when, for how long, at what cost.                                  |
+| 📈 **Chart your work**    | Tokens, cost, requests, tool errors and sessions per day or week, split by model, project, agent or machine, against the previous period.                                     |
+| ⚖️ **Compare**            | Any metric grouped by project, model, tool, branch, ticket and more, and split by a second dimension.                                                                         |
+| 🤖 **Ask**                | An agent that answers questions about your history with SQL and builds dashboards for you.                                                                                    |
+| 📊 **Dashboards and SQL** | Save charts, write your own ClickHouse SQL, and share links to any view.                                                                                                      |
+| 🔒 **Private by default** | One local account, ports on `127.0.0.1` only, and no outside service unless you connect one.                                                                                  |
 
 ## 🖼️ Gallery
 
@@ -76,18 +76,18 @@ Your browser opens. Choose a password, and your history starts to appear. Nothin
 <details>
 <summary><b>🧭 A tour of every screen</b></summary>
 
-| Screen | What it shows |
-| --- | --- |
-| **Home** | Totals for the period against the period before, usage per day, cache use, the top models, agents, projects and tools, a weekday-by-hour heatmap, and the newest or largest sessions. |
-| **Sessions** | Every session with its title, project, branch, models, subagent count, tokens and cost. Sort, filter, tag and group subagents under their parent. |
-| **Session** | Three views: **Transcript** (every event and tool call, with an events rail to jump between them), **Run trace** (runs, steering and where the time went) and **Media** (every image and file of the session and its subagents). The **Session tree** opens over any view. |
-| **Search** | Full-text search over prompts, replies, thinking, tool input and tool output. |
-| **Trends** | Any of 17 metrics per day or week, split by model, project, agent, machine and more, with the biggest movers. |
-| **Compare** | Any metric grouped by one of 16 dimensions and split by another, with distributions. |
-| **Projects** | Each repository with its sessions and its ticket and pull request links. |
-| **Queries and SQL** | More than 40 saved queries with charts, and a SQL editor with automatic charts. |
-| **Dashboards** | Panels from your own SQL, with time and filter variables. Ask can build them for you. |
-| **Ask** | A chat agent with read access to your history. It can save tags, notes and dashboards. |
+| Screen              | What it shows                                                                                                                                                                                                                                                              |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Home**            | Totals for the period against the period before, usage per day, cache use, the top models, agents, projects and tools, a weekday-by-hour heatmap, and the newest or largest sessions.                                                                                      |
+| **Sessions**        | Every session with its title, project, branch, models, subagent count, tokens and cost. Sort, filter, tag and group subagents under their parent.                                                                                                                          |
+| **Session**         | Three views: **Transcript** (every event and tool call, with an events rail to jump between them), **Run trace** (runs, steering and where the time went) and **Media** (every image and file of the session and its subagents). The **Session tree** opens over any view. |
+| **Search**          | Full-text search over prompts, replies, thinking, tool input and tool output.                                                                                                                                                                                              |
+| **Trends**          | Any of 17 metrics per day or week, split by model, project, agent, machine and more, with the biggest movers.                                                                                                                                                              |
+| **Compare**         | Any metric grouped by one of 16 dimensions and split by another, with distributions.                                                                                                                                                                                       |
+| **Projects**        | Each repository with its sessions and its ticket and pull request links.                                                                                                                                                                                                   |
+| **Queries and SQL** | More than 40 saved queries with charts, and a SQL editor with automatic charts.                                                                                                                                                                                            |
+| **Dashboards**      | Panels from your own SQL, with time and filter variables. Ask can build them for you.                                                                                                                                                                                      |
+| **Ask**             | A chat agent with read access to your history. It can save tags, notes and dashboards.                                                                                                                                                                                     |
 
 The filter bar at the top applies to every screen: time range, project, machine, agent, client, model, ticket and pull request.
 
@@ -132,13 +132,13 @@ To collect telemetry, it adds settings to `~/.claude/settings.json` and `~/.code
 
 Ask needs a model API that speaks the OpenAI format. Run `./intellagents ask` and enter the address and key.
 
-| Provider | Address |
-| --- | --- |
-| [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (uses your Claude or ChatGPT subscription) | `http://localhost:8317` |
-| [OpenRouter](https://openrouter.ai) | `https://openrouter.ai/api` |
-| [Ollama](https://ollama.com) (local models) | `http://localhost:11434` |
+| Provider                                                                                               | Address                     |
+| ------------------------------------------------------------------------------------------------------ | --------------------------- |
+| [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (uses your Claude or ChatGPT subscription) | `http://localhost:8317`     |
+| [OpenRouter](https://openrouter.ai)                                                                    | `https://openrouter.ai/api` |
+| [Ollama](https://ollama.com) (local models)                                                            | `http://localhost:11434`    |
 
-Then ask things like *"Which project had the most failed tests last week?"* or *"Make a dashboard of daily cost by model."* Details: [Connect Ask](docs/setup.md#connect-ask).
+Then ask things like _"Which project had the most failed tests last week?"_ or _"Make a dashboard of daily cost by model."_ Details: [Connect Ask](docs/setup.md#connect-ask).
 
 </details>
 
@@ -156,18 +156,18 @@ Then ask things like *"Which project had the most failed tests last week?"* or *
 <details>
 <summary><b>🧰 Commands</b></summary>
 
-| Command | What it does |
-| --- | --- |
-| `./intellagents up` | Start everything and import your history |
-| `./intellagents demo` | Start a separate copy with invented sessions (`--remove` deletes it) |
-| `./intellagents status` | Show the containers and the collector |
-| `./intellagents open` | Open the app in your browser |
-| `./intellagents ask` | Connect Ask to a model provider |
-| `./intellagents reset-password` | Print a new one-time link to set a new password |
-| `./intellagents logs [app\|db\|ingest]` | Follow the logs |
-| `./intellagents update` | Get the latest version and restart |
-| `./intellagents stop` | Stop the containers. Your data stays. |
-| `./intellagents uninstall` | Remove the collector and the containers (`--delete-data` also deletes your data) |
+| Command                                 | What it does                                                                     |
+| --------------------------------------- | -------------------------------------------------------------------------------- |
+| `./intellagents up`                     | Start everything and import your history                                         |
+| `./intellagents demo`                   | Start a separate copy with invented sessions (`--remove` deletes it)             |
+| `./intellagents status`                 | Show the containers and the collector                                            |
+| `./intellagents open`                   | Open the app in your browser                                                     |
+| `./intellagents ask`                    | Connect Ask to a model provider                                                  |
+| `./intellagents reset-password`         | Print a new one-time link to set a new password                                  |
+| `./intellagents logs [app\|db\|ingest]` | Follow the logs                                                                  |
+| `./intellagents update`                 | Get the latest version and restart                                               |
+| `./intellagents stop`                   | Stop the containers. Your data stays.                                            |
+| `./intellagents uninstall`              | Remove the collector and the containers (`--delete-data` also deletes your data) |
 
 </details>
 
