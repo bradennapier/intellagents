@@ -596,16 +596,43 @@ class Sandbox(unittest.TestCase):
         return code, out.getvalue()
 
     def off(self):
-        idb.capture_off(None)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            idb.capture_off(None)
+        return out.getvalue()
 
-    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def settings(self):
+        return json.loads(idb.CLAUDE_SETTINGS.read_text())
+
+    def restore(self):
+        path = idb.STATE / 'restore.json'
+        return json.loads(path.read_text()) if path.exists() else None
+
+    def unreadable_codex(self):
+        """This Python cannot check config.toml, as with a TOML 1.1 file and tomllib before Python 3.15. Same on each Python version."""
+        if tomllib is None:
+            return patch.object(idb, 'tomllib', None)
+        return patch.object(idb.tomllib, 'loads', side_effect=tomllib.TOMLDecodeError('Invalid statement', '', 0))
+
+    def on_that_stops_before(self, path, **options):
+        """capture on that stops after the restore.json write and before the write of path."""
+        real = idb.write_private
+
+        def write(target, text):
+            if Path(target) == path:
+                raise OSError('No space left on device')
+            real(target, text)
+
+        with patch.object(idb, 'write_private', write), self.assertRaises(OSError):
+            self.on(**options)
+
     def test_failed_on_writes_nothing(self):
-        settings = json.dumps({'model': 'x'}, indent=2) + '\n'
+        settings = '{"model": "x",\n'
+        codex = 'model = "x"\n'
         idb.CLAUDE_SETTINGS.write_text(settings)
-        idb.CODEX_CONFIG.write_text('model = [broken\n')
-        with self.assertRaises(Exception):
+        idb.CODEX_CONFIG.write_text(codex)
+        with self.assertRaises(json.JSONDecodeError):
             self.on()
-        self.assertEqual(idb.CLAUDE_SETTINGS.read_text(), settings)
+        self.assertEqual((idb.CLAUDE_SETTINGS.read_text(), idb.CODEX_CONFIG.read_text()), (settings, codex))
         self.assertFalse((idb.STATE / 'restore.json').exists())
 
     @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
@@ -839,7 +866,7 @@ class Sandbox(unittest.TestCase):
         self.assertIn(f'database:         {DB}', out)
         self.assertIn(f'telemetry URL:    {OTLP}', out)
         self.assertIn('Claude telemetry: on', out)
-        self.assertIn(f'Codex telemetry:  {"on" if tomllib else "off"}', out)
+        self.assertIn(f'Codex telemetry:  {"on" if tomllib else "not checked"}', out)
 
     def test_no_telemetry_and_no_otlp_url_change_only_the_hooks(self):
         settings = json.dumps({'model': 'x'}, indent=2) + '\n'
@@ -866,9 +893,240 @@ class Sandbox(unittest.TestCase):
         idb.CODEX_CONFIG.write_text('model = "x"\n')
         with patch.object(idb, 'tomllib', None):
             out = self.on()
-        self.assertIn('Codex telemetry not changed: Python 3.11 or later must check ~/.codex/config.toml first.', out)
-        self.assertIn('Claude Code telemetry on', out)
+        self.assertIn('idb capture on: Codex telemetry not checked: Python 3.11 or later must check ~/.codex/config.toml. The file did not change.', out)
+        self.assertIn('Claude Code telemetry on (new sessions). Telemetry settings not changed: Codex (not checked).', out)
         self.assertEqual(idb.CODEX_CONFIG.read_text(), 'model = "x"\n')
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_port_change_and_new_password_stay_ours(self):
+        settings, codex = json.dumps({'model': 'x'}, indent=2) + '\n', 'model = "x"\n'
+        idb.CLAUDE_SETTINGS.write_text(settings)
+        idb.CODEX_CONFIG.write_text(codex)
+        self.on(otlp_url='http://127.0.0.1:14318')
+        out = self.on(otlp_url='http://127.0.0.1:14319', stdin='second\n')
+        self.assertIn('Claude Code and Codex telemetry on (new sessions).', out)
+        self.assertEqual(self.settings()['env']['OTEL_EXPORTER_OTLP_ENDPOINT'], 'http://127.0.0.1:14319')
+        self.assertEqual(self.settings()['env']['OTEL_EXPORTER_OTLP_HEADERS'], 'Authorization=Bearer second')
+        self.assertIn('"http://127.0.0.1:14319/v1/logs"', idb.CODEX_CONFIG.read_text())
+        self.assertNotIn('second', json.dumps(self.restore()))  # restore.json keeps hashes, not values
+        self.off()
+        self.assertEqual((idb.CLAUDE_SETTINGS.read_text(), idb.CODEX_CONFIG.read_text()), (settings, codex))
+        self.on(otlp_url='http://127.0.0.1:14320')
+        self.assertEqual(self.settings()['env']['OTEL_EXPORTER_OTLP_ENDPOINT'], 'http://127.0.0.1:14320')
+        self.assertIn('"http://127.0.0.1:14320/v1/logs"', idb.CODEX_CONFIG.read_text())
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_three_ports_without_off_then_off_restore_each_original(self):
+        settings = json.dumps({'env': {'CLAUDE_CODE_ENABLE_TELEMETRY': '1', 'A': '1'}}, indent=2) + '\n'
+        codex = 'model = "x"\n\n[otel]\nexporter = "none"\n'
+        idb.CLAUDE_SETTINGS.write_text(settings)
+        idb.CODEX_CONFIG.write_text(codex)
+        for port in (14318, 14319, 14320):
+            self.on(otlp_url=f'http://127.0.0.1:{port}')
+            self.assertEqual(self.settings()['env']['OTEL_EXPORTER_OTLP_ENDPOINT'], f'http://127.0.0.1:{port}')
+            self.assertIn(f'"http://127.0.0.1:{port}/v1/logs"', idb.CODEX_CONFIG.read_text())
+        self.off()
+        self.assertEqual((idb.CLAUDE_SETTINGS.read_text(), idb.CODEX_CONFIG.read_text()), (settings, codex))
+
+    def test_claude_runs_that_stop_before_the_write_keep_the_value_ours(self):
+        settings = json.dumps({'model': 'x'}, indent=2) + '\n'
+        idb.CLAUDE_SETTINGS.write_text(settings)
+        first = 'http://127.0.0.1:14318'
+        self.on(otlp_url=first)
+        for port in (14319, 14320):
+            self.on_that_stops_before(idb.CLAUDE_SETTINGS, otlp_url=f'http://127.0.0.1:{port}')
+            self.assertEqual(self.restore()['claude_written']['OTEL_EXPORTER_OTLP_ENDPOINT'],
+                             [idb.value_hash(f'http://127.0.0.1:{port}'), idb.value_hash(first)])
+            self.assertEqual(self.settings()['env']['OTEL_EXPORTER_OTLP_ENDPOINT'], first)
+        out = self.on(otlp_url='http://127.0.0.1:14321')
+        self.assertIn('Claude Code', out.split('telemetry on')[0])
+        self.assertEqual(self.settings()['env']['OTEL_EXPORTER_OTLP_ENDPOINT'], 'http://127.0.0.1:14321')
+        self.off()
+        self.assertEqual(idb.CLAUDE_SETTINGS.read_text(), settings)
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_codex_run_that_stops_before_the_write_keeps_the_endpoint_ours(self):
+        codex = 'model = "x"\n'
+        idb.CODEX_CONFIG.write_text(codex)
+        self.on(otlp_url='http://127.0.0.1:14318')
+        self.on_that_stops_before(idb.CODEX_CONFIG, otlp_url='http://127.0.0.1:14319')
+        self.assertEqual(self.restore()['codex_written'], [idb.value_hash('http://127.0.0.1:14319/v1/logs'), idb.value_hash('http://127.0.0.1:14318/v1/logs')])
+        self.assertIn('"http://127.0.0.1:14318/v1/logs"', idb.CODEX_CONFIG.read_text())
+        out = self.on(otlp_url='http://127.0.0.1:14320')
+        self.assertIn('Claude Code and Codex telemetry on (new sessions).', out)
+        self.assertIn('"http://127.0.0.1:14320/v1/logs"', idb.CODEX_CONFIG.read_text())
+        self.off()
+        self.assertEqual(idb.CODEX_CONFIG.read_text(), codex)
+
+    def test_on_leaves_a_codex_config_that_it_cannot_check(self):
+        codex = 'model = "x"\n\n[otel]\nexporter = "none"\n'
+        idb.CODEX_CONFIG.write_text(codex)
+        with self.unreadable_codex():
+            out = self.on()
+            _, status = self.run_command(idb.capture_status)
+        self.assertEqual(idb.CODEX_CONFIG.read_text(), codex)
+        self.assertEqual(idb.installed_hook_events(self.settings()), list(idb.HOOK_EVENTS))
+        self.assertEqual(self.settings()['env']['OTEL_EXPORTER_OTLP_ENDPOINT'], OTLP)
+        self.assertIn('idb capture on: Codex telemetry not checked: ', out)
+        self.assertIn('Claude Code telemetry on (new sessions). Telemetry settings not changed: Codex (not checked).', out)
+        self.assertIn('Codex telemetry:  not checked', status)
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_off_keeps_only_the_codex_records_when_it_cannot_check_codex(self):
+        self.on()
+        codex = idb.CODEX_CONFIG.read_text()
+        records = {key: self.restore()[key] for key in idb.CODEX_RECORDS}
+        with self.unreadable_codex():
+            self.on()
+            self.assertEqual({key: self.restore()[key] for key in idb.CODEX_RECORDS}, records)
+            code, out = self.run_command(idb.capture_off)
+        self.assertFalse(code)
+        self.assertEqual(idb.CODEX_CONFIG.read_text(), codex)
+        self.assertEqual(self.restore(), records)
+        self.assertIn('Codex telemetry left as it is (not checked)', out)
+        self.assertIn('idb capture off: Codex telemetry not checked: ', out)
+        self.assertEqual(idb.installed_hook_events(self.settings() if idb.CLAUDE_SETTINGS.exists() else {}), [])
+        idb.CLAUDE_SETTINGS.write_text(json.dumps({'env': {'OTEL_LOG_USER_PROMPTS': '1'}}, indent=2) + '\n')
+        with self.unreadable_codex():
+            self.on()
+            self.assertEqual(self.settings()['env']['OTEL_LOG_USER_PROMPTS'], '0')
+            self.off()
+        self.assertEqual(self.settings(), {'env': {'OTEL_LOG_USER_PROMPTS': '1'}})
+        self.assertEqual(idb.CODEX_CONFIG.read_text(), codex)
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_off_without_tomllib_leaves_the_codex_table(self):
+        self.on()
+        codex = idb.CODEX_CONFIG.read_text()
+        records = {key: self.restore()[key] for key in idb.CODEX_RECORDS}
+        with patch.object(idb, 'tomllib', None):
+            out = self.off()
+        self.assertEqual(idb.CODEX_CONFIG.read_text(), codex)
+        self.assertEqual(self.restore(), records)
+        self.assertIn('idb capture off: Codex telemetry not checked: Python 3.11 or later must check ~/.codex/config.toml. '
+                      'The [otel] table of this collector stays in the file', out)
+
+    def test_no_telemetry_ignores_a_codex_config_that_it_cannot_check(self):
+        codex = 'model = "x"\n'
+        idb.CODEX_CONFIG.write_text(codex)
+        with self.unreadable_codex():
+            out = self.on(no_telemetry=True)
+        self.assertIn('Telemetry settings not changed (--no-telemetry).', out)
+        self.assertEqual(idb.CODEX_CONFIG.read_text(), codex)
+
+    def test_on_and_off_leave_a_foreign_claude_env(self):
+        forms = (({'OTEL_EXPORTER_OTLP_ENDPOINT': 'https://u:secret@ingest.example.com:4318/otlp?k=v',
+                   'OTEL_EXPORTER_OTLP_HEADERS': 'Authorization=Bearer other-token'}, 'sends telemetry to https://ingest.example.com:4318'),
+                 ({'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT': 'https://ingest.example.com/v1/logs'}, 'sends telemetry to https://ingest.example.com'),
+                 ({'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT': 'https://ingest.example.com/v1/traces'}, 'sends telemetry to https://ingest.example.com'),
+                 ({'OTEL_EXPORTER_OTLP_HEADERS': 'Authorization=Bearer other-token'}, 'has other telemetry settings (OTEL_EXPORTER_OTLP_HEADERS)'))
+        for other, note in forms:
+            with self.subTest(keys=sorted(other)):
+                env = {'A': '1', **other}
+                idb.CLAUDE_SETTINGS.write_text(json.dumps({'env': env}, indent=2) + '\n')
+                out = self.on()
+                self.assertEqual(self.settings()['env'], env)
+                self.assertEqual(idb.installed_hook_events(self.settings()), list(idb.HOOK_EVENTS))
+                self.assertFalse({'claude_env', 'claude_written'} & set(self.restore()))
+                self.assertIn('Telemetry settings not changed: Claude Code (another address).', out)
+                self.assertIn(f'idb capture on: Claude Code {note}. Left as it is.', out)
+                for secret in ('secret', 'u:', '/otlp', 'k=v', '/v1/', 'other-token', 'Bearer'):
+                    self.assertNotIn(secret, out)
+                _, status = self.run_command(idb.capture_status)
+                self.assertIn('Claude telemetry: another address', status)
+                out = self.off()
+                self.assertEqual(self.settings(), {'env': env})
+                self.assertIn('Claude Code telemetry left as it is (another address)', out)
+                self.assertNotIn('Claude Code and Codex telemetry settings restored', out)
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_on_and_off_leave_a_foreign_codex_endpoint(self):
+        codex = 'model = "x"\n\n[otel]\nexporter = { otlp-http = { endpoint = "https://u:secret@example.com:4318/v1/logs?k=v", protocol = "binary" } }\n'
+        idb.CODEX_CONFIG.write_text(codex)
+        out = self.on()
+        self.assertEqual(idb.CODEX_CONFIG.read_text(), codex)
+        self.assertIn('Claude Code telemetry on (new sessions). Telemetry settings not changed: Codex (another address).', out)
+        self.assertIn('idb capture on: Codex sends telemetry to https://example.com:4318. Left as it is.', out)
+        for secret in ('secret', 'u:', '/v1/logs', 'k=v'):
+            self.assertNotIn(secret, out)
+        self.assertFalse(set(idb.CODEX_RECORDS) & set(self.restore()))
+        _, status = self.run_command(idb.capture_status)
+        self.assertIn('Codex telemetry:  another address', status)
+        out = self.off()
+        self.assertEqual(idb.CODEX_CONFIG.read_text(), codex)
+        self.assertIn('Claude Code telemetry settings restored, Codex telemetry left as it is (another address).', out)
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_each_codex_endpoint_form_of_another_address_stays(self):
+        forms = ('[otel]\nexporter = { otlp-grpc = { endpoint = "https://ingest.example.com:4317" } }\n',
+                 '[otel]\nexporter = "none"\ntrace_exporter = { otlp-http = { endpoint = "https://ingest.example.com/v1/traces", protocol = "binary" } }\n',
+                 '[otel]\nenvironment = "prod"\n\n[otel.exporter.otlp-http]\nendpoint = "https://ingest.example.com/v1/logs"\nprotocol = "json"\n')
+        for codex in forms:
+            with self.subTest(codex=codex):
+                idb.CODEX_CONFIG.write_text(codex)
+                out = self.on()
+                self.assertEqual(idb.CODEX_CONFIG.read_text(), codex)
+                self.assertIn('Codex sends telemetry to https://ingest.example.com', out)
+                self.off()
+                self.assertEqual(idb.CODEX_CONFIG.read_text(), codex)
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_our_codex_table_in_another_layout_stays_ours(self):
+        codex = 'model = "x"\n'
+        idb.CODEX_CONFIG.write_text(codex)
+        self.on()
+        ours = idb.codex_block('pw', OTLP)
+        layout = ('[otel]\ntrace_exporter = "none"\nmetrics_exporter = "statsig"\n'
+                  f'exporter = {{otlp-http = {{protocol = "binary", headers = {{"authorization" = "Bearer pw"}}, endpoint = "{OTLP}/v1/logs"}}}}\n'
+                  'environment   =   "dev"\nlog_user_prompt = false\n')
+        idb.CODEX_CONFIG.write_text(idb.CODEX_CONFIG.read_text().replace(ours, layout))
+        self.assertIn('Claude Code and Codex telemetry on (new sessions).', self.on())
+        self.assertIn(ours, idb.CODEX_CONFIG.read_text())
+        self.off()
+        self.assertEqual(idb.CODEX_CONFIG.read_text(), codex)
+
+    def test_off_leaves_values_that_another_collector_wrote_over_ours(self):
+        private = {'hooks': [{'type': 'command', 'command': PRIVATE_HOOK_COMMAND, 'timeout': 3}]}
+        idb.CLAUDE_SETTINGS.write_text(json.dumps({'hooks': {event: [private] for event in idb.HOOK_EVENTS}}, indent=2) + '\n')
+        self.on()
+        data = self.settings()
+        data['env'].update({'OTEL_EXPORTER_OTLP_ENDPOINT': 'https://ingest.example.com', 'OTEL_EXPORTER_OTLP_HEADERS': 'Authorization=Bearer other-token'})
+        idb.CLAUDE_SETTINGS.write_text(json.dumps(data, indent=2) + '\n')
+        out = self.off()
+        self.assertEqual(self.settings(), {'hooks': {event: [private] for event in idb.HOOK_EVENTS}, 'env': data['env']})
+        self.assertIn('Claude Code telemetry left as it is (another address)', out)
+        self.assertIn('idb capture off: Claude Code sends telemetry to https://ingest.example.com. Left as it is.', out)
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_off_leaves_a_codex_table_that_another_program_wrote_over_ours(self):
+        self.on()
+        other = '[otel]\nexporter = { otlp-http = { endpoint = "https://ingest.example.com/v1/logs", protocol = "binary" } }\n'
+        idb.CODEX_CONFIG.write_text(other)
+        out = self.off()
+        self.assertEqual(idb.CODEX_CONFIG.read_text(), other)
+        self.assertIsNone(self.restore())
+        self.assertIn('Codex telemetry left as it is (another address)', out)
+        self.assertIn('idb capture off: Codex sends telemetry to https://ingest.example.com. Left as it is.', out)
+
+    def test_on_keeps_a_value_that_another_program_wrote_over_ours(self):
+        self.on()
+        data = self.settings()
+        data['env']['OTEL_EXPORTER_OTLP_ENDPOINT'] = 'https://ingest.example.com'
+        idb.CLAUDE_SETTINGS.write_text(json.dumps(data, indent=2) + '\n')
+        out = self.on()
+        self.assertEqual(self.settings()['env'], data['env'])
+        self.assertFalse({'claude_env', 'claude_written'} & set(self.restore()))
+        self.assertIn('Telemetry settings not changed: Claude Code (another address).', out)
+
+    def test_off_restores_the_originals_when_our_endpoint_keys_are_gone(self):
+        settings = json.dumps({'env': {'A': '1'}}, indent=2) + '\n'
+        idb.CLAUDE_SETTINGS.write_text(settings)
+        self.on()
+        data = self.settings()
+        data['env'] = {key: value for key, value in data['env'].items() if not key.startswith('OTEL_EXPORTER_OTLP_')}
+        idb.CLAUDE_SETTINGS.write_text(json.dumps(data, indent=2) + '\n')
+        self.assertIn('Claude Code and Codex telemetry settings restored', self.off())
+        self.assertEqual(idb.CLAUDE_SETTINGS.read_text(), settings)
 
     def test_password_from_stdin_replaces_the_stored_one(self):
         self.on(stdin='first\n')

@@ -63,7 +63,34 @@ With telemetry on (the default), `capture on` adds OpenTelemetry settings to two
 - `~/.claude/settings.json`: the `env` block for Claude Code.
 - `~/.codex/config.toml`: the `[otel]` table for Codex.
 
-Both send to the local collector at `http://127.0.0.1:<port>`. A running session keeps its old settings until it restarts. `idb capture off` restores both files. To keep both files unchanged, run `./intellagents up --no-telemetry`. Cost and permission charts then stay empty.
+Both send to the local collector at `http://127.0.0.1:<port>`. A running session keeps its old settings until it restarts. `idb capture off` restores the settings that it changed. To keep both files unchanged, run `./intellagents up --no-telemetry`. Cost and permission charts then stay empty.
+
+Claude Code and Codex send telemetry to one address only. So the collector changes the settings of a tool only when they are free or its own:
+
+| Tool | The collector changes the settings when | Else |
+| --- | --- | --- |
+| Claude Code | `env` has no `OTEL_EXPORTER_OTLP_*` key, or each such key holds the value that the collector wrote | It leaves `env` as it is |
+| Codex | The `[otel]` table has no `endpoint` value, or only the endpoint that the collector wrote | It leaves the table as it is |
+
+- `capture on` and `capture off` use the same rule. The hooks and the history import work in each case.
+- `~/.local/state/intellagents/restore.json` keeps a SHA-256 hash of each value that the collector wrote, not the value.
+- When a tool sends telemetry to another address, `capture on` prints a note with the scheme, host and port of that address. `idb capture status` shows `another address`.
+- When this Python cannot read `config.toml`, the collector does not change Codex, and `idb capture status` shows `not checked`. Python before 3.11 has no TOML reader. Python before 3.15 reads TOML 1.0 only, but Codex reads TOML 1.1.
+
+To move the telemetry of a tool to this install, remove the other setting first, for example with the `capture off` command of the other collector. Then run `./intellagents up`.
+
+</details>
+
+<details>
+<summary><b>🧹 Settings that can stay after capture off</b></summary>
+
+- You change the address of this collector by hand. Its other keys then stay after `capture off`, also `OTEL_EXPORTER_OTLP_HEADERS` with the ingest password of this install. Remove them by hand.
+- A collector without this rule can record the values of this collector as its originals, and write them back later.
+- A collector without this rule writes the values of this collector back after `capture off` removed its records. This collector then sees its own address as another address. Remove its keys by hand, then run `./intellagents up`.
+- You change a setting after `capture on`, but you set no other address. `capture off` then writes back each original value, and your change goes. Examples: `OTEL_LOG_USER_PROMPTS=1`, or a Codex `[otel]` table with no endpoint in place of the table of this collector.
+- Another endpoint is added inside the Codex table of this collector. The table then counts as another address. The table and its ingest password stay after `capture off`.
+- This Python cannot read `config.toml` at `capture off` or `./intellagents uninstall`. The Codex table of this collector and its ingest password then stay, and Codex sends to a port where no collector runs. The note says so. Remove the table by hand, or run `capture off` again with a Python that can read the file.
+- Before each change, `capture on` and `capture off` copy `settings.json` and `config.toml` to `~/.local/state/intellagents/backups/<time>/`. Each time folder has mode 0700. When the files hold the token of another collector, the copies hold it too.
 
 </details>
 
@@ -75,7 +102,7 @@ Run `./intellagents status` for a summary. For details, use the installed collec
 | --- | --- |
 | `idb capture status` | Shows what is on, the hooks and the last sweep |
 | `idb doctor` | Checks the address, the password, the timer, the hooks and the last sweep |
-| `idb capture off` | Removes the timer and the hooks, and restores the Claude Code and Codex settings |
+| `idb capture off` | Removes the timer and the hooks, and restores the telemetry settings that it changed |
 | `idb backfill` | Runs one sweep with no age limit |
 | `idb reconcile` | Checks that the database has every line of every local history file |
 | `idb reconcile --fix` | Sends each file with a gap again from the start, then checks again |

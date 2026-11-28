@@ -52,7 +52,7 @@ except ImportError:
 try:
     import tomllib  # Python 3.11 or later
 except ImportError:
-    tomllib = None  # capture on does not change the Codex config, because it cannot check the result
+    tomllib = None  # Codex telemetry is then NOT_CHECKED: capture on and capture off leave ~/.codex/config.toml as it is
 
 VERSION = '0.5.0'
 ZSTD_FIX = 'Install Python 3.14 or later to read compressed Codex files.'
@@ -1763,6 +1763,102 @@ def restore_otel(text, old):
     return head + tail
 
 
+# The telemetry decision for one tool. capture on, capture off and capture status use the same test. FOREIGN and NOT_CHECKED
+# are also the texts that the commands print.
+WRITABLE, FOREIGN, NOT_CHECKED = 'writable', 'another address', 'not checked'
+OTLP_PREFIX = 'OTEL_EXPORTER_OTLP_'
+CODEX_RECORDS = ('codex_otel', 'codex_existed', 'codex_written')
+
+
+def value_hash(value):
+    return hashlib.sha256(str(value).encode()).hexdigest()
+
+
+def written_hashes(new_values, ours_now):
+    """The restore.json record (claude_written, codex_written) for values that capture on writes: the hash of each new value,
+    then the hash of each current value that the caller just found ours. No value itself goes into restore.json.
+    A run that stops after the restore.json write and before the config write leaves the current value in the file, so the
+    next run still finds it ours. A port change or a new ingest password stays ours for the same reason."""
+    return list(dict.fromkeys(value_hash(value) for value in (*new_values, *ours_now)))
+
+
+def settings_env(text):
+    """The env object of settings.json text. Text that is not JSON raises, as in merge_env."""
+    data = json.loads(text) if text.strip() else {}
+    env = data.get('env') if isinstance(data, dict) else None
+    return env if isinstance(env, dict) else {}
+
+
+def foreign_env_keys(env, restore):
+    """The OTEL_EXPORTER_OTLP_* keys of the Claude Code env (also the signal, TRACES and header keys) whose value has no hash
+    in restore.json claude_written. With no record, each such key is foreign. An empty list means WRITABLE."""
+    written = restore.get('claude_written') if isinstance(restore.get('claude_written'), dict) else {}
+    return [key for key, value in env.items() if key.startswith(OTLP_PREFIX) and value_hash(value) not in (written.get(key) or [])]
+
+
+def otel_endpoints(node):
+    """Each value of an `endpoint` key at any depth: otlp-http, otlp-grpc, trace_exporter and any other form."""
+    if isinstance(node, dict):
+        return [found for key, value in node.items() for found in ([value] if key == 'endpoint' else otel_endpoints(value))]
+    if isinstance(node, list):
+        return [found for item in node for found in otel_endpoints(item)]
+    return []
+
+
+def codex_endpoints(text):
+    """The endpoint values of the [otel] table in config.toml text, or None when this Python cannot check the text (NOT_CHECKED).
+    - None without tomllib, or when tomllib cannot parse the text.
+    - tomllib before Python 3.15 reads TOML 1.0, but Codex reads TOML 1.1. A file that tomllib refuses can hold a working endpoint."""
+    if tomllib is None:
+        return None
+    try:
+        return otel_endpoints(tomllib.loads(text).get('otel'))
+    except ValueError:  # tomllib.TOMLDecodeError
+        return None
+
+
+def codex_check(text, restore):
+    """(decision, endpoints, foreign) for config.toml text. foreign lists the endpoints with no hash in restore.json codex_written.
+    - WRITABLE: no [otel] table, a table with no endpoint (exporter = "none"), or only endpoints that this collector wrote.
+    - FOREIGN: any other endpoint. With no record, each endpoint is foreign.
+    - NOT_CHECKED: codex_endpoints gives None. endpoints and foreign are then None."""
+    endpoints = codex_endpoints(text)
+    if endpoints is None:
+        return NOT_CHECKED, None, None
+    written = restore.get('codex_written') if isinstance(restore.get('codex_written'), list) else []
+    foreign = [endpoint for endpoint in endpoints if value_hash(endpoint) not in written]
+    return (FOREIGN if foreign else WRITABLE), endpoints, foreign
+
+
+def url_origin(value):
+    """scheme://host[:port] of a URL, with no user info, path or query. '' when value is not a URL with a host."""
+    parts = urllib.parse.urlsplit(value) if isinstance(value, str) else None
+    try:
+        port = parts.port if parts else None
+    except ValueError:
+        return ''
+    if not parts or not parts.scheme or not parts.hostname:
+        return ''
+    host = f'[{parts.hostname}]' if ':' in parts.hostname else parts.hostname
+    return f'{parts.scheme}://{host}' + (f':{port}' if port else '')
+
+
+def foreign_note(tool, endpoints, names):
+    """The note for a FOREIGN tool. It shows only the origin of each endpoint, or the names when no endpoint is a URL.
+    It never shows a URL path, a query, URL user info or a header value: those can hold a token."""
+    origins = list(dict.fromkeys(origin for origin in map(url_origin, endpoints) if origin))
+    if origins:
+        return f'{tool} sends telemetry to {" and ".join(origins)}. Left as it is.'
+    return f'{tool} has other telemetry settings ({", ".join(names)}). Left as it is.'
+
+
+def codex_unreadable():
+    """Why this Python cannot check ~/.codex/config.toml (NOT_CHECKED)."""
+    if tomllib is None:
+        return 'Python 3.11 or later must check ~/.codex/config.toml'
+    return f'Python {platform.python_version()} cannot read ~/.codex/config.toml'
+
+
 # ---------- timer ----------
 
 def timer_install(python, script):
@@ -1917,7 +2013,8 @@ def backup(path):
 def capture_on(args):
     """Turn capture on for this computer. Safe to run again.
     - db_url: --db-url, else client.json db_url. Required. otlp_url: --otlp-url, else client.json otlp_url, else none.
-    - Telemetry settings (Claude Code env, Codex [otel]) change only with an otlp_url and without --no-telemetry.
+    - Telemetry settings (Claude Code env, Codex [otel]) change only with an otlp_url and without --no-telemetry, and only for a
+      WRITABLE tool. A FOREIGN or NOT_CHECKED tool keeps its settings, and a note says why. The hooks go in for each decision.
     - The password: standard input (--ingest-password-stdin), else ingest.env, else the local db container (local_stack_env)."""
     client_before = load_json(CONFIG / 'client.json', {})
     client_before = client_before if isinstance(client_before, dict) else {}
@@ -1949,10 +2046,24 @@ def capture_on(args):
     # Build and validate every new text first, record the originals, and only then write any config file.
     # setdefault keeps the first original of each key, so a re-run or a newer idb never records a managed value as original.
     restore = load_json(STATE / 'restore.json', None) or {}
-    writes, telemetry_on, notes = [], [], []
+    writes, telemetry_on, unchanged, notes = [], [], [], []
     if CLAUDE_SETTINGS.exists() or CLAUDE_SETTINGS.parent.exists():
         text = CLAUDE_SETTINGS.read_text() if CLAUDE_SETTINGS.exists() else ''
-        new_text, previous_env = merge_env(text, managed_env(host, password, otlp)) if telemetry else (text, {})
+        new_text, previous_env = text, {}
+        if telemetry:
+            env = settings_env(text)
+            foreign = foreign_env_keys(env, restore)
+            if foreign:
+                restore.pop('claude_env', None)
+                restore.pop('claude_written', None)
+                unchanged.append(('Claude Code', FOREIGN))
+                notes.append(foreign_note('Claude Code', [env[key] for key in foreign if key.endswith('ENDPOINT')], foreign))
+            else:
+                managed = managed_env(host, password, otlp)
+                new_text, previous_env = merge_env(text, managed)
+                restore['claude_written'] = {key: written_hashes([value], [env[key]] if key in env else [])
+                                             for key, value in managed.items() if key.startswith(OTLP_PREFIX)}
+                telemetry_on.append('Claude Code')
         new_text, previous_hooks = merge_hooks(new_text, hook_command(script))
         json.loads(new_text)
         restore.setdefault('claude_existed', CLAUDE_SETTINGS.exists())
@@ -1961,63 +2072,109 @@ def capture_on(args):
         for key, value in previous_hooks.items():
             restore.setdefault('claude_hooks', {}).setdefault(key, value)
         writes.append((CLAUDE_SETTINGS, new_text))
-        if telemetry:
-            telemetry_on.append('Claude Code')
+    elif telemetry:
+        unchanged.append(('Claude Code', 'no settings folder'))
     if telemetry and CODEX_CONFIG.parent.exists():
-        if tomllib is None:
-            notes.append('Codex telemetry not changed: Python 3.11 or later must check ~/.codex/config.toml first.')
-        else:
-            text = CODEX_CONFIG.read_text() if CODEX_CONFIG.exists() else ''
+        text = CODEX_CONFIG.read_text() if CODEX_CONFIG.exists() else ''
+        decision, endpoints, foreign = codex_check(text, restore)
+        if decision == WRITABLE:
             new_text, old = replace_otel(text, codex_block(password, otlp))
-            tomllib.loads(new_text)  # never write a config that Codex cannot read
+            new_endpoints = codex_endpoints(new_text)  # never write a config that this Python cannot read back
+            decision = WRITABLE if new_endpoints is not None else NOT_CHECKED
+        if decision == WRITABLE:
             restore.setdefault('codex_existed', CODEX_CONFIG.exists())
             restore.setdefault('codex_otel', old)
+            restore['codex_written'] = written_hashes(new_endpoints, endpoints)
             writes.append((CODEX_CONFIG, new_text))
             telemetry_on.append('Codex')
+        elif decision == FOREIGN:
+            for key in CODEX_RECORDS:
+                restore.pop(key, None)
+            unchanged.append(('Codex', FOREIGN))
+            notes.append(foreign_note('Codex', foreign, ['[otel] endpoint']))
+        else:
+            unchanged.append(('Codex', NOT_CHECKED))
+            notes.append(f'Codex telemetry not checked: {codex_unreadable()}. The file did not change.')
+    elif telemetry:
+        unchanged.append(('Codex', 'no settings folder'))
     write_private(STATE / 'restore.json', json.dumps(restore, indent=2) + '\n')
     for path, new_text in writes:
         backup(path)
         write_private(path, new_text)
     (CONFIG / 'off').unlink(missing_ok=True)
     timer_install(python, script)
-    why = '--no-telemetry' if args.no_telemetry else 'no --otlp-url' if not otlp else 'no Claude Code or Codex settings folder'
-    print(f'idb capture on: host={host}, database {database}. '
-          + (f'{" and ".join(telemetry_on)} telemetry on (new sessions). ' if telemetry_on else f'Telemetry settings not changed ({why}). ')
-          + f'Sweep timer every 60 s. Claude Code {" and ".join(HOOK_EVENTS)} hooks start a sweep after each reply.')
+    if telemetry:
+        reasons = ', '.join(f'{tool} ({reason})' for tool, reason in unchanged)
+        summary = (f'{" and ".join(telemetry_on)} telemetry on (new sessions). ' if telemetry_on else '') \
+            + (f'Telemetry settings not changed: {reasons}. ' if unchanged else '')
+    else:
+        summary = f'Telemetry settings not changed ({"--no-telemetry" if args.no_telemetry else "no --otlp-url"}). '
+    print(f'idb capture on: host={host}, database {database}. {summary}'
+          f'Sweep timer every 60 s. Claude Code {" and ".join(HOOK_EVENTS)} hooks start a sweep after each reply.')
     for note in notes:
         print(f'idb capture on: {note}')
 
 
 def capture_off(_args):
+    """Remove the timer and our hooks, and restore the telemetry settings of each WRITABLE tool (the same test as capture on).
+    A FOREIGN tool keeps its settings, and its records go. A NOT_CHECKED Codex keeps its table, and restore.json then keeps
+    only the Codex records, so a later capture off with a Python that can read the file restores it."""
     CONFIG.mkdir(parents=True, exist_ok=True)
     (CONFIG / 'off').touch()  # a sweep that is already running stops at its next start
     timer_remove()
     restore = load_json(STATE / 'restore.json', None)
+    records = restore if isinstance(restore, dict) else {}
+    left, notes, kept = {}, [], {}
     if CLAUDE_SETTINGS.exists():
         text = CLAUDE_SETTINGS.read_text()
-        new_text = unmerge_env(text, restore['claude_env']) if restore and 'claude_env' in restore else text
+        env = settings_env(text)
+        foreign = foreign_env_keys(env, records)
+        if foreign:
+            left['Claude Code'] = FOREIGN
+            notes.append(foreign_note('Claude Code', [env[key] for key in foreign if key.endswith('ENDPOINT')], foreign))
+        new_text = unmerge_env(text, records['claude_env']) if not foreign and 'claude_env' in records else text
         # The hooks are found by their command, so they go even when restore.json is missing.
-        new_text = unmerge_hooks(new_text, (restore or {}).get('claude_hooks') or {})
+        new_text = unmerge_hooks(new_text, records.get('claude_hooks') or {})
         if new_text != text:
             backup(CLAUDE_SETTINGS)
             # Remove the file only when it did not exist before and nothing else was added since.
-            if restore and not restore.get('claude_existed', True) and json.loads(new_text) == {}:
+            if restore and not records.get('claude_existed', True) and json.loads(new_text) == {}:
                 CLAUDE_SETTINGS.unlink()
             else:
                 write_private(CLAUDE_SETTINGS, new_text)
-    if restore:
-        if 'codex_otel' in restore and CODEX_CONFIG.exists():
+    if CODEX_CONFIG.exists():
+        text = CODEX_CONFIG.read_text()
+        decision, _endpoints, foreign = codex_check(text, records)
+        new_text = restore_otel(text, records['codex_otel']) if decision == WRITABLE and 'codex_otel' in records else text
+        if new_text != text and codex_endpoints(new_text) is None:
+            decision = NOT_CHECKED
+        if decision == FOREIGN:
+            left['Codex'] = FOREIGN
+            notes.append(foreign_note('Codex', foreign, ['[otel] endpoint']))
+        elif decision == NOT_CHECKED:
+            left['Codex'] = NOT_CHECKED
+            kept = {key: records[key] for key in CODEX_RECORDS if key in records}
+            if 'codex_otel' in records:
+                notes.append(f'Codex telemetry not checked: {codex_unreadable()}. The [otel] table of this collector stays in the file, '
+                             'with the ingest password. After ./intellagents uninstall, Codex sends to a port where no collector runs. '
+                             'Remove the table by hand, or run capture off again with a Python that can read the file.')
+        elif new_text != text:
             backup(CODEX_CONFIG)
-            new_text = restore_otel(CODEX_CONFIG.read_text(), restore['codex_otel'])
-            if tomllib:  # without it (Python before 3.11), the restore puts back the original text unchecked
-                tomllib.loads(new_text)
-            if not restore.get('codex_existed', True) and not new_text.strip():
+            if not records.get('codex_existed', True) and not new_text.strip():
                 CODEX_CONFIG.unlink()
             else:
                 write_private(CODEX_CONFIG, new_text)
-        (STATE / 'restore.json').unlink()
-    print('idb capture off: timer and Claude Code hooks removed, Claude Code and Codex telemetry settings restored. '
-          'Running sessions keep their telemetry until they restart.')
+    if restore:
+        if kept:
+            write_private(STATE / 'restore.json', json.dumps(kept, indent=2) + '\n')
+        else:
+            (STATE / 'restore.json').unlink()
+    restored = [tool for tool in ('Claude Code', 'Codex') if tool not in left]
+    done = ['timer and Claude Code hooks removed'] + ([f'{" and ".join(restored)} telemetry settings restored'] if restored else [])
+    done += [f'{tool} telemetry left as it is ({reason})' for tool, reason in left.items()]
+    print(f'idb capture off: {", ".join(done)}. Running sessions keep their telemetry until they restart.')
+    for note in notes:
+        print(f'idb capture off: {note}')
 
 
 def compressed_report(client):
@@ -2035,6 +2192,11 @@ def capture_status(_args):
     settings = load_json(CLAUDE_SETTINGS, {})
     codex = CODEX_CONFIG.read_text() if CODEX_CONFIG.exists() else ''
     client = load_json(CONFIG / 'client.json', {})
+    restore = load_json(STATE / 'restore.json', None)
+    restore = restore if isinstance(restore, dict) else {}
+    env = settings.get('env') if isinstance(settings, dict) else None
+    env = env if isinstance(env, dict) else {}
+    codex_decision, codex_found, _ = codex_check(codex, restore)
     otlp = client.get('otlp_url') or ''
     print('host:            ', client.get('host', '(not enrolled)'))
     print('database:        ', db_url(client) or '(not set: run idb capture on --db-url URL)')
@@ -2044,8 +2206,8 @@ def capture_status(_args):
     print('Codex history:   ', 'all (codex_since 0)' if since == 0 else f'from {datetime.datetime.fromtimestamp(since).isoformat(timespec="minutes")} (codex_since)' if isinstance(since, (int, float)) else '(not set: all)')
     print('compressed Codex:', compressed_report(client)[1])
     print('sweep timer:     ', 'active' if timer_active() else 'inactive')
-    print('Claude telemetry:', 'on' if otlp and (settings.get('env') or {}).get('OTEL_EXPORTER_OTLP_ENDPOINT') == otlp else 'off')
-    print('Codex telemetry: ', 'on' if otlp and f'{otlp}/v1/logs' in codex else 'off')
+    print('Claude telemetry:', FOREIGN if foreign_env_keys(env, restore) else 'on' if otlp and env.get('OTEL_EXPORTER_OTLP_ENDPOINT') == otlp else 'off')
+    print('Codex telemetry: ', codex_decision if codex_decision != WRITABLE else 'on' if otlp and f'{otlp}/v1/logs' in codex_found else 'off')
     events = installed_hook_events(settings)
     print('Claude hooks:    ', ('on (' + ', '.join(events) + ')' if events else 'off') + ('' if len(events) in (0, len(HOOK_EVENTS)) else ' (partial)'))
     print('last sweep:      ', (STATE / 'last_sweep.json').read_text().strip() if (STATE / 'last_sweep.json').exists() else '(none)')

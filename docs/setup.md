@@ -28,7 +28,7 @@ cd intellagents
 2. Writes `.env` on the first run (mode 0600): three free ports, five random database passwords and your time zone. Later runs keep these values.
 3. Builds the app image and starts three containers: ClickHouse (`db`), the OpenTelemetry collector (`ingest`) and the app (`app`). It waits until each one is healthy.
 4. Applies the database schema and checks the SQL functions.
-5. Runs `bin/idb capture on`. That installs the collector in `~/.local/share/intellagents/`, a timer, two Claude Code hooks and (unless `--no-telemetry`) the telemetry settings. See [the collector](collector.md).
+5. Runs `bin/idb capture on`. That installs the collector in `~/.local/share/intellagents/`, a timer, two Claude Code hooks and (unless `--no-telemetry`) the telemetry settings of each tool that does not send telemetry to another address. See [the collector](collector.md).
 6. Starts the first import in the background.
 7. Prints the address and a one-time setup link, and opens your browser.
 
@@ -106,6 +106,7 @@ This starts a separate install with invented sessions on other ports. It does no
 | The build fails while it downloads packages | Check the internet connection and run `./intellagents up` again. It continues from the last step. |
 | The browser shows "Open your setup link" | Use the link that `up` printed. Lost it? Run `./intellagents reset-password`. |
 | No sessions after a few minutes | Run `python3 bin/idb doctor`. It names the failing step. Check that `~/.claude/projects` or `~/.codex/sessions` has files. |
+| `./intellagents status` shows `another address` for telemetry | Claude Code or Codex sends telemetry to another collector, so `up` did not change that setting. The history import works. To move the telemetry, see [the collector](collector.md). |
 | Some old Codex sessions are missing | Your Python cannot read compressed `.jsonl.zst` files. Install Python 3.14 or later (for example with Homebrew or `uv`) and run `./intellagents up` again. |
 | Ask says the model list is unavailable | Run `./intellagents ask` again. Check that the provider runs and that the key is correct. |
 | A container restarts | Run `./intellagents logs app` (or `db`, `ingest`). |
