@@ -1,5 +1,5 @@
 > [!NOTE]
-> **Coming soon.** This repository is private for now. We will make it public when it is ready.
+> **Coming soon.** This repository is private preview for now. We will make it public when it is ready.
 
 <div align="center">
 
@@ -18,7 +18,7 @@
 <img src="docs/images/home.png" alt="The Home screen with totals for a custom date range (25 sessions, 235 tool calls, 16 tool errors, 6.96 dollars of cost), fresh tokens per day split by model, and the cache hit rate." width="900">
 
 *It's intelligence for your agents: **intell**igence + **agents** = **intellagents**!*<br>
-<sub>Yes, it's a pun. Spellcheck filed a complaint. We overruled it.</sub>
+<sub>Yep, spellcheck filed a complaint. We overruled it.</sub>
 
 </div>
 
