@@ -5,6 +5,7 @@ import { scaleLinear } from '@tanstack/charts/scales/linear'
 import { tooltip } from '@tanstack/charts/tooltip'
 import { portal } from '@tanstack/charts/tooltip/portal'
 import { Link } from '@tanstack/react-router'
+import { ArrowRightIcon } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useId, useMemo } from 'react'
 import { useGlobalFilters } from '../../data/client'
 import { formatRate, NO_PROJECT_VALUE } from '../../data/format'
@@ -24,8 +25,10 @@ import { applyFilterPatch, filterSummary, pickFilters } from '../../shell/filter
 import { usePhone } from '../../shell/phone'
 import { Tip } from '../../shell/tip/Tip'
 import { IgnoresNote } from '../../shell/View'
+import { chartCardId } from '../compare/search'
+import { TRENDS_CHART_CARD } from '../trends/TrendsPage'
 import { AskAboutButton } from './AskAboutButton'
-import { Block, QueryBody, TableTwin, TWIN_LINE } from './HomeParts'
+import { Block, morphTo, QueryBody, TableTwin, TWIN_LINE } from './HomeParts'
 import { HomeSlot, useQueuedQuery } from './query-queue'
 import {
   agentPlan,
@@ -46,20 +49,24 @@ import {
   modelPlan,
   projectPlan,
   type SeriesPlan,
+  shareExact,
   type Shares,
   shares,
+  shareShort,
   sharesSummary,
+  shareWithUnit,
   sliceRows,
   SPLIT_LABELS,
   STACK_SERIES,
   TOKEN_TYPE_PLAN,
+  trendsSearchFor,
   UsageSlice,
   withUnit,
 } from './usage-model'
 
 /** The saved queries of the usage cards. */
 export const UsageQuery = {
-  /** Sessions, tool calls, requests and tokens in grouping sets (`queries/home_usage.sql`). */
+  /** Sessions, tool calls, tool errors, requests and tokens in grouping sets (`queries/home_usage.sql`). */
   Usage: 'home_usage',
   /** Cost in grouping sets (`queries/home_cost.sql`). */
   Cost: 'home_cost',
@@ -101,6 +108,14 @@ const DAY_SLICE: Readonly<Record<HomeSplit, UsageSlice>> = {
   [HomeSplit.Project]: UsageSlice.DayProject,
   [HomeSplit.TokenType]: UsageSlice.DayAgent,
 }
+
+/**
+ * The note of the usage cards for {@link HomeMetric.ToolErrors}: Codex tool results have no error flag.
+ */
+const toolErrorsNote = (metric: HomeMetric): string | undefined =>
+  metric === HomeMetric.ToolErrors
+    ? 'Codex results have no error flag. Codex shows no tool errors, but its tool calls still count.'
+    : undefined
 
 const TOOLTIP = { use: tooltip, portal, anchor: 'group-center', placement: ['right', 'left', 'top', 'bottom'] } as const
 const GRID = { stroke: 'var(--border)', strokeWidth: 1 } as const
@@ -273,6 +288,7 @@ export function UsagePerDayCard({ choice }: { choice: HomeChoice }) {
     ? `${info.label} per day split by ${SPLIT_LABELS[choice.split].toLowerCase()}, ${view.stacks.days.length} days, total ${withUnit(choice.metric, total)}. Series: ${view.stacks.series.map((entry) => entry.label).join(', ')}.`
     : undefined
   const onPick = (day: string) => explain({ dim: Dimension.Day, value: day, when: `On ${day}, ${summary}` })
+  const note = toolErrorsNote(choice.metric)
   return (
     <Card
       className="home-card"
@@ -284,6 +300,15 @@ export function UsagePerDayCard({ choice }: { choice: HomeChoice }) {
       actions={
         <>
           <span>Select a day to see its top sessions and tools.</span>
+          <Link
+            to="/trends"
+            search={trendsSearchFor(choice)}
+            className="home-link"
+            onClick={morphTo(TRENDS_CHART_CARD)}
+          >
+            Open in Trends
+            <ArrowRightIcon aria-hidden />
+          </Link>
           <AskAboutButton kind={AgentFocusKind.Chart} title="Usage per day" query={source.query} summary={askSummary} />
         </>
       }
@@ -326,6 +351,7 @@ export function UsagePerDayCard({ choice }: { choice: HomeChoice }) {
               <div className="chart-stage">
                 <DayBars stacks={view.stacks} metric={choice.metric} plan={view.plan} height={height} onPick={onPick} />
               </div>
+              {note ? <p className="home-card-note">{note}</p> : null}
               <TableTwin>
                 <DayTable stacks={view.stacks} metric={choice.metric} onPick={onPick} />
               </TableTwin>
@@ -410,7 +436,7 @@ function ShareTable({
         {result.parts.map((part) => (
           <tr key={part.key}>
             <th scope="row">{part.label}</th>
-            <td>{formatExact(metric, part.value)}</td>
+            <td>{shareExact(metric, part)}</td>
             <td>{formatShare(part.share)}</td>
           </tr>
         ))}
@@ -422,15 +448,21 @@ function ShareTable({
 /** The fixed body height of a share card, so the three cards line up and the placeholder matches. */
 const SHARE_HEIGHT = 196
 
-/** One share card: the title, the "Ask" button, and the body for the loaded shares. */
+/**
+ * One share card: the title, the Compare link, the "Ask" button, and the body for the loaded shares.
+ * - `dim`: the Compare dimension of the card. The link name is "Compare <title>", so each link has its own name.
+ * - `note`: a note for one metric. Tool errors show the Codex note ({@link toolErrorsNote}) instead.
+ */
 function ShareCard({
   title,
+  dim,
   note,
   choice,
   build,
   children,
 }: {
   title: string
+  dim: Dimension
   note?: string
   choice: HomeChoice
   build: (rows: readonly Row[], colorRows: readonly Row[]) => Shares
@@ -438,17 +470,29 @@ function ShareCard({
 }) {
   const { source, ready } = useUsageData(choice)
   const result = useMemo(() => (ready ? build(ready.rows, ready.colorRows) : null), [ready, build])
+  const shownNote = toolErrorsNote(choice.metric) ?? note
   return (
     <Card
       className="home-card home-share"
       title={title}
       actions={
-        <AskAboutButton
-          kind={AgentFocusKind.Chart}
-          title={title}
-          query={source.query}
-          summary={result ? sharesSummary(title, choice.metric, result) : undefined}
-        />
+        <>
+          <Link
+            to="/compare"
+            search={{ metric: choice.metric, dim }}
+            className="home-link"
+            onClick={morphTo(chartCardId(choice.metric, dim))}
+          >
+            Compare {title.toLowerCase()}
+            <ArrowRightIcon aria-hidden />
+          </Link>
+          <AskAboutButton
+            kind={AgentFocusKind.Chart}
+            title={title}
+            query={source.query}
+            summary={result ? sharesSummary(title, choice.metric, result) : undefined}
+          />
+        </>
       }
     >
       <IgnoresNote filters={source.ignored} />
@@ -466,7 +510,7 @@ function ShareCard({
           result && result.total > 0 ? (
             <>
               <div className="home-share-body">{children(result)}</div>
-              {note ? <p className="home-card-note">{note}</p> : null}
+              {shownNote ? <p className="home-card-note">{shownNote}</p> : null}
               <TableTwin>
                 <ShareTable
                   result={result}
@@ -487,8 +531,23 @@ function ShareCard({
   )
 }
 
-/** The center unit of a donut: "fresh tokens", or "total cost". */
-const centerUnit = (metric: HomeMetric) => METRIC_INFO[metric].unit || 'total cost'
+/**
+ * The center unit of a donut: "fresh tokens", or "total cost".
+ * - Tool errors: "tool calls", under "23 of 389" ({@link shareShort}).
+ */
+const centerUnit = (metric: HomeMetric) =>
+  metric === HomeMetric.ToolErrors ? METRIC_INFO[HomeMetric.ToolCalls].unit : METRIC_INFO[metric].unit || 'total cost'
+
+/**
+ * The Donut props of a share card that depend on the metric.
+ * - Tool errors add the tool calls of each part and of the card: "15 of 176".
+ */
+const donutValues = (metric: HomeMetric, result: Shares) => ({
+  total: shareShort(metric, { value: result.total, calls: result.calls }),
+  unit: centerUnit(metric),
+  format: (value: number, key: string) =>
+    shareShort(metric, { value, calls: result.parts.find((part) => part.key === key)?.calls ?? 0 }),
+})
 
 /** "Models": the 5 largest models and "Other" as a donut, in the stack order and colors of "Usage per day". */
 export function ModelsCard({ choice }: { choice: HomeChoice }) {
@@ -510,6 +569,7 @@ export function ModelsCard({ choice }: { choice: HomeChoice }) {
   return (
     <ShareCard
       title="Models"
+      dim={Dimension.Model}
       choice={choice}
       build={build}
       {...(choice.metric === HomeMetric.Sessions ? { note: 'A session that used two models counts for each.' } : {})}
@@ -517,9 +577,7 @@ export function ModelsCard({ choice }: { choice: HomeChoice }) {
       {(result) => (
         <Donut
           parts={result.parts}
-          total={formatShort(choice.metric, result.total)}
-          unit={centerUnit(choice.metric)}
-          format={(value) => formatShort(choice.metric, value)}
+          {...donutValues(choice.metric, result)}
           caption={`${METRIC_INFO[choice.metric].label} by model`}
         />
       )}
@@ -542,6 +600,7 @@ export function AgentsCard({ choice }: { choice: HomeChoice }) {
   return (
     <ShareCard
       title="Agents"
+      dim={Dimension.Harness}
       choice={choice}
       build={build}
       {...(choice.metric === HomeMetric.Cost ? { note: 'Only Claude Code sessions with telemetry have a cost.' } : {})}
@@ -549,9 +608,7 @@ export function AgentsCard({ choice }: { choice: HomeChoice }) {
       {(result) => (
         <Donut
           parts={result.parts}
-          total={formatShort(choice.metric, result.total)}
-          unit={centerUnit(choice.metric)}
-          format={(value) => formatShort(choice.metric, value)}
+          {...donutValues(choice.metric, result)}
           caption={`${METRIC_INFO[choice.metric].label} by agent`}
         />
       )}
@@ -579,7 +636,7 @@ export function ProjectsCard({ choice }: { choice: HomeChoice }) {
     [choice.metric],
   )
   return (
-    <ShareCard title="Projects" choice={choice} build={build}>
+    <ShareCard title="Projects" dim={Dimension.Project} choice={choice} build={build}>
       {(result) => {
         const max = Math.max(...result.parts.map((part) => part.share))
         return (
@@ -588,7 +645,7 @@ export function ProjectsCard({ choice }: { choice: HomeChoice }) {
               const content = (
                 <>
                   <span className="home-rank-name">{part.label}</span>
-                  <span className="home-rank-value">{formatShort(choice.metric, part.value)}</span>
+                  <span className="home-rank-value">{shareShort(choice.metric, part)}</span>
                   <span className="home-rank-share">{formatShare(part.share)}</span>
                   <span className="home-rank-bar" style={barStyle(max > 0 ? part.share / max : 0)} aria-hidden="true" />
                 </>
@@ -606,7 +663,7 @@ export function ProjectsCard({ choice }: { choice: HomeChoice }) {
                           project: part.key === '' ? NO_PROJECT_VALUE : part.key,
                         }) as never
                       }
-                      aria-label={`${part.label}: ${withUnit(choice.metric, part.value)}, ${formatShare(part.share)}. Open its sessions.`}
+                      aria-label={`${part.label}: ${shareWithUnit(choice.metric, part)}, ${formatShare(part.share)}. Open its sessions.`}
                     >
                       {content}
                     </Link>

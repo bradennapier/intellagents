@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { Dimension, Metric } from '../../data/metrics'
 import { NEUTRAL } from '../../gallery/palette'
 import {
   dailyStacks,
@@ -10,8 +11,12 @@ import {
   modelPlan,
   OTHER_KEY,
   projectPlan,
+  shareExact,
   shares,
+  shareShort,
+  shareWithUnit,
   TOKEN_TYPE_PLAN,
+  trendsSearchFor,
 } from './usage-model'
 
 const model = (key: string, fresh: number, requests = fresh) => ({
@@ -41,6 +46,30 @@ describe(effectiveChoice.name, () => {
     expect(effectiveChoice(HomeMetric.Requests, HomeSplit.TokenType, false)).toMatchObject({
       split: HomeSplit.Model,
       tokenTypeAllowed: false,
+    })
+  })
+
+  it('keeps tool errors and turns token type off for them', () => {
+    expect(effectiveChoice(HomeMetric.ToolErrors, HomeSplit.TokenType, false)).toEqual({
+      metric: HomeMetric.ToolErrors,
+      split: HomeSplit.Model,
+      tokenTypeAllowed: false,
+    })
+    expect(effectiveChoice(HomeMetric.ToolErrors, HomeSplit.Agent, true).split).toBe(HomeSplit.Agent)
+  })
+})
+
+describe(trendsSearchFor.name, () => {
+  it('opens the token parts with no split for token type', () => {
+    expect(trendsSearchFor(effectiveChoice(HomeMetric.FreshTokens, HomeSplit.TokenType, false))).toStrictEqual({
+      metric: Metric.TokenParts,
+    })
+  })
+
+  it('keeps the metric and gives the agent split as the harness dimension', () => {
+    expect(trendsSearchFor(effectiveChoice(HomeMetric.ToolErrors, HomeSplit.Agent, false))).toStrictEqual({
+      metric: Metric.ToolErrors,
+      split: Dimension.Harness,
     })
   })
 })
@@ -173,6 +202,41 @@ describe(shares.name, () => {
     expect(result.parts.map((part) => part.key)).toEqual(['claude-opus-5-5', OTHER_KEY])
     expect(result.parts[1]?.share).toBeCloseTo(0.01)
     expect(result.total).toBe(1000)
+  })
+
+  it('sums the tool calls of each part and folds them into "Other" with the part', () => {
+    const tools = (key: string, fresh: number, calls: number, errors: number) => ({
+      ...model(key, fresh),
+      tool_calls: calls,
+      tool_errors: errors,
+    })
+    const rows = [
+      tools('claude-opus-5-5', 900, 2000, 200),
+      tools('claude-fable-5-2', 50, 40, 1),
+      tools('z-ai/glm-5.3', 20, 30, 2),
+      tools('gpt-6-astra', 30, 78, 0),
+    ]
+    const result = shares(rows, modelPlan(rows, rows, HomeMetric.ToolErrors, 5), HomeMetric.ToolErrors, {
+      minShare: 0.01,
+    })
+    expect(result.parts.map(({ key, value, calls }) => ({ key, value, calls }))).toEqual([
+      { key: 'claude-opus-5-5', value: 200, calls: 2000 },
+      { key: OTHER_KEY, value: 3, calls: 148 },
+    ])
+    expect(result).toMatchObject({ total: 203, calls: 2148 })
+  })
+})
+
+describe('share values', () => {
+  it('writes tool errors with their tool calls', () => {
+    expect(shareShort(HomeMetric.ToolErrors, { value: 15, calls: 176 })).toBe('15 of 176')
+    expect(shareWithUnit(HomeMetric.ToolErrors, { value: 15, calls: 176 })).toBe('15 of 176 tool calls')
+    expect(shareExact(HomeMetric.ToolErrors, { value: 1234, calls: 5678 })).toBe('1,234 of 5,678 tool calls')
+  })
+
+  it('writes the other metrics with no tool calls', () => {
+    expect(shareWithUnit(HomeMetric.Sessions, { value: 15, calls: 176 })).toBe('15 sessions')
+    expect(shareExact(HomeMetric.ToolCalls, { value: 1234, calls: 1234 })).toBe('1,234')
   })
 })
 

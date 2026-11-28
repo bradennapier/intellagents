@@ -18,8 +18,11 @@ export interface DonutProps {
   total: string
   /** The unit under the total: "fresh tokens". */
   unit: string
-  /** A part value, formatted for the legend and the center. */
-  format: (value: number) => string
+  /**
+   * A part value, formatted for the legend and the center.
+   * - `key` is the {@link DonutPart.key}, so a caller can add a second number of that part (Home tool errors: "15 of 176").
+   */
+  format: (value: number, key: string) => string
   /** The caption of the legend table, for a screen reader: "Fresh tokens by model". */
   caption: string
 }
@@ -97,7 +100,7 @@ export function Donut({ parts, total, unit, format, caption }: DonutProps) {
           )}
         </svg>
         <p className="donut-center" aria-hidden="true">
-          <span className="donut-center-value">{shown ? format(shown.value) : total}</span>
+          <span className="donut-center-value">{shown ? format(shown.value, shown.key) : total}</span>
           <span className="donut-center-label">{shown ? `${shown.label}, ${formatShare(shown.share)}` : unit}</span>
         </p>
       </div>
@@ -121,7 +124,7 @@ export function Donut({ parts, total, unit, format, caption }: DonutProps) {
                   <span className="donut-name">{part.label}</span>
                 </span>
               </th>
-              <td>{format(part.value)}</td>
+              <td>{format(part.value, part.key)}</td>
               <td>{formatShare(part.share)}</td>
             </tr>
           ))}

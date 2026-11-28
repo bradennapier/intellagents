@@ -1,7 +1,7 @@
 import './home.css'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { ArrowRightIcon } from 'lucide-react'
-import { type MouseEvent, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { QueryPeriod, useGlobalFilters } from '../../data/client'
 import { formatNumber, projectName, toNumber } from '../../data/format'
 import { Dimension, Metric } from '../../data/metrics'
@@ -20,14 +20,13 @@ import {
   filterSummary,
   previousRangeText,
 } from '../../shell/filters'
-import { armSharedElement, SharedElement } from '../../shell/motion'
 import { ResultTable } from '../../shell/table/ResultTable'
 import { TermName, Tip } from '../../shell/tip/Tip'
 import { IgnoresNote, ViewHeader } from '../../shell/View'
 import { chartCardId } from '../compare/search'
 import { SessionResultList } from '../sessions/SessionResult'
 import { AskAboutButton } from './AskAboutButton'
-import { Block, QueryBody, TableBlocks, TableTwin, TWIN_LINE } from './HomeParts'
+import { Block, morphTo, QueryBody, TableBlocks, TableTwin, TWIN_LINE } from './HomeParts'
 import {
   type CostTotals,
   hiddenSessions,
@@ -62,14 +61,14 @@ const HomeQuery = {
 } as const
 
 /**
- * Shared-element ids of the Home chart cards that link to another view (spec "Motion rule": a chart card morphs into its Compare or Trends view).
- * Home arms the id on the clicked card only, just before the navigation ({@link morphTo}). The destination names its card with the same id.
+ * Fixed shared-element ids of the Home chart cards that link to another view (spec "Motion rule": a chart card morphs into its Compare or Trends view).
+ * - Home arms the id on the clicked card only, just before the navigation ({@link morphTo}). The destination names its card with the same id.
+ * - The usage cards (`UsageCards.tsx`) build their ids from the page choice, so they are not here.
  */
 const ChartCardId = {
   /** "Compare tools": the Compare card for tool calls by tool ({@link chartCardId}, U7a). */
   CompareTools: chartCardId(Metric.ToolCalls, Dimension.Tool),
 } as const
-type ChartCardId = (typeof ChartCardId)[keyof typeof ChartCardId]
 
 const TOTALS_PARAMS = { group: Dimension.Harness } as const
 const COST_PARAMS = { group: Dimension.Harness, split: 'none', metric: Metric.CostUsd, top: 0 } as const
@@ -83,14 +82,6 @@ const RECENT_ROWS = 5
 const pickedValue = (pick: ChartPick, column: string): string => {
   const raw = pick.rows[0]?.[column]
   return raw === null || raw === undefined ? '' : String(raw)
-}
-
-const plainClick = (event: MouseEvent) =>
-  event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
-
-/** Arms the chart-card morph on the card around the link, for a plain click only: a new tab does not navigate this page. */
-const morphTo = (target: ChartCardId) => (event: MouseEvent<HTMLAnchorElement>) => {
-  if (plainClick(event)) armSharedElement(SharedElement.ChartCard, target, event.currentTarget.closest('article'))
 }
 
 /** "The Origin filter hides N automated sessions in this time range. Show all sessions" (the old origin note, `explorer/public/pages.js:76-85`). */
@@ -181,7 +172,15 @@ function TotalsTiles({ cost }: { cost: CostTotals | null }) {
     <section className="home-totals" aria-labelledby="home-totals-title" aria-busy={state.isFetching}>
       <header className="home-section-head">
         <h2 id="home-totals-title">Totals</h2>
-        {period ? <span className="home-section-note">Change vs {period}</span> : null}
+        {period ? (
+          <>
+            <span className="home-section-note">Change vs {period}</span>
+            <Link to="/trends" className="home-link">
+              Largest changes
+              <ArrowRightIcon aria-hidden />
+            </Link>
+          </>
+        ) : null}
         <IgnoresNote filters={state.ignored} />
         <AskAboutButton
           kind={AgentFocusKind.Card}

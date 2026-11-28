@@ -21,6 +21,11 @@ export const HomeMetric = {
   /** Distinct top-level sessions. Per value and per day, so a sum over values counts a session once per value. */
   Sessions: Metric.Sessions,
   ToolCalls: Metric.ToolCalls,
+  /**
+   * Tool results with the error flag.
+   * - Codex results have no error flag, so Codex shows 0. Its tool calls still count in {@link SharePart.calls}.
+   */
+  ToolErrors: Metric.ToolErrors,
   /** US dollars from Claude Code telemetry (`home_cost`). Offered only when the range has a cost. */
   Cost: Metric.CostUsd,
 } as const
@@ -69,6 +74,7 @@ export const METRIC_INFO: Readonly<Record<HomeMetric, MetricInfo>> = {
   [HomeMetric.Requests]: { label: 'Requests', unit: 'requests', term: GlossaryTerm.Requests },
   [HomeMetric.Sessions]: { label: 'Sessions', unit: 'sessions', term: GlossaryTerm.Session },
   [HomeMetric.ToolCalls]: { label: 'Tool calls', unit: 'tool calls', term: GlossaryTerm.ToolCalls },
+  [HomeMetric.ToolErrors]: { label: 'Tool errors', unit: 'tool errors', term: GlossaryTerm.ToolCalls },
   [HomeMetric.Cost]: { label: 'Cost', unit: '', term: GlossaryTerm.CostUsd },
 }
 
@@ -94,6 +100,36 @@ export const withUnit = (metric: HomeMetric, value: number): string => {
 /** A share 0 to 1 as "92.3%", or "<0.1%" for a share above 0 that rounds to 0. */
 export const formatShare = (share: number): string =>
   share > 0 && share < 0.001 ? '<0.1%' : `${(share * 100).toFixed(share >= 0.1 ? 0 : 1)}%`
+
+/**
+ * A tool error count with its tool calls: "15 of 176". Only for {@link HomeMetric.ToolErrors}: the count alone hides the rate.
+ */
+const ofCalls = (value: string, calls: string) => `${value} of ${calls}`
+
+/**
+ * A share value, short: "1.2M". Tool errors: "15 of 176".
+ * - For donut legends, the donut center and the project rows.
+ */
+export const shareShort = (metric: HomeMetric, part: Pick<SharePart, 'value' | 'calls'>): string =>
+  metric === HomeMetric.ToolErrors
+    ? ofCalls(formatCompact(part.value), formatCompact(part.calls))
+    : formatShort(metric, part.value)
+/**
+ * A share value with its unit: "1.2M fresh tokens". Tool errors: "15 of 176 tool calls".
+ * - For accessible names and the "Ask about" summary.
+ */
+export const shareWithUnit = (metric: HomeMetric, part: Pick<SharePart, 'value' | 'calls'>): string =>
+  metric === HomeMetric.ToolErrors
+    ? `${shareShort(metric, part)} ${METRIC_INFO[HomeMetric.ToolCalls].unit}`
+    : withUnit(metric, part.value)
+/**
+ * A share value, exact: "1,234,567". Tool errors: "1,234 of 5,678 tool calls".
+ * - For the table twin.
+ */
+export const shareExact = (metric: HomeMetric, part: Pick<SharePart, 'value' | 'calls'>): string =>
+  metric === HomeMetric.ToolErrors
+    ? `${ofCalls(formatNumber(part.value), formatNumber(part.calls))} ${METRIC_INFO[HomeMetric.ToolCalls].unit}`
+    : formatExact(metric, part.value)
 
 /** What the page draws for the URL choices. */
 export interface HomeChoice {
@@ -122,6 +158,25 @@ export function effectiveChoice(
     split: wanted === HomeSplit.TokenType && !tokenTypeAllowed ? HomeSplit.Model : wanted,
     tokenTypeAllowed,
   }
+}
+
+/**
+ * The Trends search of "Open in Trends": the same metric and split.
+ */
+export interface TrendsChoice {
+  metric: Metric
+  /**
+   * Absent for token type: Trends draws the token parts of `token_parts` with no split.
+   */
+  split?: Dimension
+}
+
+/**
+ * The Trends view that shows the Home choice. Token type gives `token_parts` with no split.
+ */
+export function trendsSearchFor(choice: HomeChoice): TrendsChoice {
+  if (choice.split === HomeSplit.TokenType) return { metric: Metric.TokenParts }
+  return { metric: choice.metric, split: choice.split }
 }
 
 /** The rows of one grouping set. */
@@ -364,6 +419,10 @@ export function dailyStacks(
 /** One part of a share card. */
 export interface SharePart extends SeriesEntry {
   value: number
+  /**
+   * The `tool_calls` of the part. Tool errors show it as "15 of 176" ({@link shareShort}).
+   */
+  calls: number
   /** 0 to 1 of the card total. */
   share: number
 }
@@ -372,6 +431,10 @@ export interface Shares {
   /** In plan order, then "Other" last. Parts with 0 are left out. */
   parts: SharePart[]
   total: number
+  /**
+   * The `tool_calls` of every row, also of the values with no part (Codex for tool errors).
+   */
+  calls: number
 }
 
 /**
@@ -386,28 +449,40 @@ export function shares(
   { minShare = 0, ranked = false }: { minShare?: number; ranked?: boolean } = {},
 ): Shares {
   const values = new Map<string, number>()
+  const calls = new Map<string, number>()
   for (const row of rows) {
     const key = plan.seriesOf(String(row.key ?? ''))
     values.set(key, (values.get(key) ?? 0) + num(row, metric))
+    calls.set(key, (calls.get(key) ?? 0) + num(row, HomeMetric.ToolCalls))
   }
-  const total = [...values.values()].reduce((sum, value) => sum + value, 0)
+  const sum = (map: ReadonlyMap<string, number>) => [...map.values()].reduce((all, value) => all + value, 0)
+  const total = sum(values)
   let other = values.get(OTHER_KEY) ?? 0
+  let otherCalls = calls.get(OTHER_KEY) ?? 0
   const parts: SharePart[] = []
   for (const entry of plan.list) {
     if (entry.key === OTHER_KEY) continue
     const value = values.get(entry.key) ?? 0
     if (value <= 0) continue
-    if (total > 0 && value / total < minShare) other += value
-    else parts.push({ ...entry, value, share: total > 0 ? value / total : 0 })
+    const partCalls = calls.get(entry.key) ?? 0
+    if (total > 0 && value / total < minShare) {
+      other += value
+      otherCalls += partCalls
+      continue
+    }
+    parts.push({ ...entry, value, calls: partCalls, share: total > 0 ? value / total : 0 })
   }
   if (ranked) parts.sort((a, b) => b.value - a.value)
-  if (other > 0) parts.push({ ...OTHER_ENTRY, value: other, share: total > 0 ? other / total : 0 })
-  return { parts, total }
+  if (other > 0) parts.push({ ...OTHER_ENTRY, value: other, calls: otherCalls, share: total > 0 ? other / total : 0 })
+  return { parts, total, calls: sum(calls) }
 }
 
-/** The "Ask about" summary of a share card: "Opus 5.5 82% (1.2M), Fable 5.2 9% (130K)". */
+/**
+ * The "Ask about" summary of a share card: "Opus 5.5 82% (1.2M), Fable 5.2 9% (130K)".
+ * - Tool errors: "Opus 5.5 87% (20 of 246)".
+ */
 export const sharesSummary = (title: string, metric: HomeMetric, result: Shares): string =>
-  `${title} by ${METRIC_INFO[metric].label.toLowerCase()}, total ${withUnit(metric, result.total)}: ${result.parts.map((part) => `${part.label} ${Math.round(part.share * 100)}% (${formatShort(metric, part.value)})`).join(', ')}.`
+  `${title} by ${METRIC_INFO[metric].label.toLowerCase()}, total ${shareWithUnit(metric, { value: result.total, calls: result.calls })}: ${result.parts.map((part) => `${part.label} ${Math.round(part.share * 100)}% (${shareShort(metric, part)})`).join(', ')}.`
 
 /** One cell of the weekday-by-hour heatmap. */
 export interface HeatCell {

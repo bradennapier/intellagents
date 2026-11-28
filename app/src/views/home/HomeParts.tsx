@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react'
+import type { MouseEvent, ReactNode } from 'react'
 import type { QueryResult, useSavedQuery } from '../../data/client'
+import { armSharedElement, SharedElement } from '../../shell/motion'
+import { plainClick } from '../sessions/SessionResult'
 
 type SavedQueryState = Pick<
   ReturnType<typeof useSavedQuery>,
@@ -76,4 +78,13 @@ const TABLE_ROW = 28
 /** A table placeholder: the header and `rows` rows at their final heights. */
 export function TableBlocks({ rows }: { rows: number }) {
   return <Block height={TABLE_HEAD + rows * TABLE_ROW} />
+}
+
+/**
+ * Arms the chart-card morph on the card around the link, for a plain click only: a new tab does not navigate this page.
+ * - `target` is the id that the destination card reads: `TRENDS_CHART_CARD` (`trends/TrendsPage.tsx`) or `chartCardId(metric, dim)` (`compare/search.ts`).
+ * - Use it only on a link inside a card: the source of the morph is the closest `<article>`.
+ */
+export const morphTo = (target: string) => (event: MouseEvent<HTMLAnchorElement>) => {
+  if (plainClick(event)) armSharedElement(SharedElement.ChartCard, target, event.currentTarget.closest('article'))
 }
