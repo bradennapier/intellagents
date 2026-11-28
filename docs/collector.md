@@ -67,10 +67,10 @@ Both send to the local collector at `http://127.0.0.1:<port>`. A running session
 
 Claude Code and Codex send telemetry to one address only. So the collector changes the settings of a tool only when they are not set or are its own:
 
-| Tool        | The collector changes the settings when                                                            | Else                                                                 |
-| ----------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Claude Code | `env` has no `OTEL_EXPORTER_OTLP_*` key, or each such key holds the value that the collector wrote | It leaves `env` as it is, except the ingest password of this install |
-| Codex       | The `[otel]` table has no `endpoint` value, or only the endpoint that the collector wrote          | It leaves the table as it is                                         |
+| Tool        | The collector changes the settings when                                                            | Else                                                                                                                                     |
+| ----------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | `env` has no `OTEL_EXPORTER_OTLP_*` key, or each such key holds the value that the collector wrote | It leaves `env` as it is. When another endpoint is set, it removes `OTEL_EXPORTER_OTLP_HEADERS` with the ingest password of this install |
+| Codex       | The `[otel]` table has no `endpoint` value, or only the endpoint that the collector wrote          | It leaves the table as it is                                                                                                             |
 
 - `capture on` and `capture off` use the same rule. The hooks and the history import work in each case.
 - `~/.local/state/intellagents/restore.json` keeps a SHA-256 hash of each value that the collector wrote, not the value.

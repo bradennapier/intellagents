@@ -1618,7 +1618,9 @@ def is_our_hook(handler):
         parts = shlex.split(str(handler.get('command') or ''))
     except ValueError:
         return False
-    return (len(parts) == 3 and os.path.isabs(parts[0]) and bool(re.fullmatch(r'python[0-9.]*', os.path.basename(parts[0])))
+    command = str(handler.get('command') or '')
+    return (len(parts) == 3 and command == ' '.join(shlex.quote(part) for part in parts)  # no ; && | $( ) inside a token
+            and os.path.isabs(parts[0]) and bool(re.fullmatch(r'(python|pypy)[0-9.]*t?', os.path.basename(parts[0])))
             and parts[1].endswith('/.local/share/intellagents/collector') and parts[2] == 'kick')
 
 
@@ -1803,7 +1805,7 @@ CODEX_PASSWORD_LEFT = ('The Codex [otel] table holds the ingest password of this
                        'Remove that authorization header by hand.')
 
 
-def strip_our_headers(text, restore, foreign, password):
+def strip_our_headers(text, restore, foreign, password, own_endpoint):
     """(settings.json text, removed) for a FOREIGN Claude Code env: the text without OTEL_EXPORTER_OTLP_HEADERS when a foreign
     key is an endpoint and the header is ours (a hash in claude_written, or the header of the current ingest password, which
     also covers a run that stopped after restore.json).
@@ -1814,13 +1816,21 @@ def strip_our_headers(text, restore, foreign, password):
     data = json.loads(text) if text.strip() else {}
     env = data.get('env') if isinstance(data, dict) else None
     written = restore.get('claude_written') if isinstance(restore.get('claude_written'), dict) else {}
-    if not any(key.endswith('ENDPOINT') for key in foreign) or not isinstance(env, dict) or HEADERS_KEY not in env:
+    if not isinstance(env, dict) or HEADERS_KEY not in env:
+        return text, False
+    if not any(key.endswith('ENDPOINT') and env.get(key) != own_endpoint for key in foreign):
         return text, False
     value = env[HEADERS_KEY]
     if value_hash(value) not in (written.get(HEADERS_KEY) or []) and not (password and value == f'Authorization=Bearer {password}'):
         return text, False
     del env[HEADERS_KEY]
     return json.dumps(data, indent=2, ensure_ascii=False) + '\n', True
+
+
+def own_otlp_url():
+    """The otlp_url of this install from client.json, or ''."""
+    client = load_json(CONFIG / 'client.json', {})
+    return client.get('otlp_url') or '' if isinstance(client, dict) else ''
 
 
 def codex_password_at_foreign_endpoint(text, password, restore):
@@ -1839,7 +1849,7 @@ def codex_password_at_foreign_endpoint(text, password, restore):
     def exposed(node):
         if isinstance(node, dict):
             endpoint = node.get('endpoint')
-            if isinstance(endpoint, str) and value_hash(endpoint) not in written and bearer in json.dumps(node):
+            if isinstance(endpoint, str) and value_hash(endpoint) not in written and bearer in json.dumps(node.get('headers')):
                 return True
             return any(exposed(value) for value in node.values())
         return isinstance(node, list) and any(exposed(item) for item in node)
@@ -2056,7 +2066,7 @@ def capture_on(args):
             env = settings_env(text)
             foreign = foreign_env_keys(env, restore)
             if foreign:
-                new_text, removed = strip_our_headers(text, restore, foreign, password)
+                new_text, removed = strip_our_headers(text, restore, foreign, password, otlp)
                 restore.pop('claude_env', None)
                 restore.pop('claude_written', None)
                 unchanged.append(('Claude Code', FOREIGN))
@@ -2140,7 +2150,7 @@ def capture_off(_args):
         if foreign:
             left['Claude Code'] = FOREIGN
             notes.append(foreign_note('Claude Code', [env[key] for key in foreign if key.endswith('ENDPOINT')], foreign))
-            new_text, removed = strip_our_headers(text, records, foreign, ingest_password())
+            new_text, removed = strip_our_headers(text, records, foreign, ingest_password(), own_otlp_url())
             if removed:
                 notes.append(HEADERS_REMOVED)
         else:

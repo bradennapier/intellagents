@@ -332,8 +332,19 @@ class ConfigEdits(unittest.TestCase):
         self.assertFalse(idb.is_our_hook({'type': 'prompt', 'prompt': 'idb kick'}))
         for command in ('echo /home/u/.local/share/intellagents/collector kick',
                         'notify-send done; /usr/bin/python3 /home/u/.local/share/intellagents/collector kick',
-                        '/usr/bin/python3 /home/u/.local/share/intellagents/collector kick-off'):
+                        '/usr/bin/python3 /home/u/.local/share/intellagents/collector kick-off',
+                        '/home/u/x;/usr/bin/python3 /home/u/.local/share/intellagents/collector kick',
+                        '/home/u/x&&/usr/bin/python3 /home/u/.local/share/intellagents/collector kick',
+                        '/home/u/x|/usr/bin/python3 /home/u/.local/share/intellagents/collector kick',
+                        '/usr/bin/python3 $(/home/u/x)/.local/share/intellagents/collector kick',
+                        '/usr/bin/python3 `/home/u/x`/.local/share/intellagents/collector kick',
+                        '/usr/bin/python3 /home/u/x.py;/home/u/.local/share/intellagents/collector kick'):
             self.assertFalse(idb.is_our_hook({'type': 'command', 'command': command}), command)
+        for launcher in ('/usr/bin/python3', '/opt/homebrew/bin/python3', '/home/a b/.local/share/mise/shims/python3', '/opt/venv/bin/python',
+                         '/usr/bin/python3.13t', '/usr/bin/pypy3'):
+            with patch.object(idb, 'hook_python', return_value=launcher):
+                command = idb.hook_command(Path("/home/o'b ü/.local/share/intellagents/collector"))
+            self.assertTrue(idb.is_our_hook({'type': 'command', 'command': command}), command)
         shared = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': '/usr/bin/python3 /x/.local/share/intellagents/collector kick'}, {'type': 'command', 'command': 'say hi'}]}]}}
         text = json.dumps(shared, indent=2) + '\n'
         self.assertEqual(json.loads(idb.unmerge_hooks(text, {'Stop': True}))['hooks']['Stop'], [{'hooks': [{'type': 'command', 'command': 'say hi'}]}])
@@ -1066,6 +1077,40 @@ class Sandbox(unittest.TestCase):
                 idb.CLAUDE_SETTINGS.write_text('{}\n')
                 (idb.STATE / 'restore.json').unlink(missing_ok=True)
 
+    def test_our_header_stays_when_no_other_endpoint_is_set(self):
+        self.on()
+        data = self.settings()
+        data['env']['OTEL_EXPORTER_OTLP_PROTOCOL'] = 'grpc'
+        idb.CLAUDE_SETTINGS.write_text(json.dumps(data, indent=2) + '\n')
+        out = self.on()
+        self.assertIn('OTEL_EXPORTER_OTLP_HEADERS', self.settings()['env'])
+        self.assertNotIn(idb.HEADERS_REMOVED, out)
+
+    def test_our_header_goes_also_with_no_record(self):
+        env = {'OTEL_EXPORTER_OTLP_ENDPOINT': 'https://ingest.example.com', 'OTEL_EXPORTER_OTLP_HEADERS': 'Authorization=Bearer pw'}
+        idb.CLAUDE_SETTINGS.write_text(json.dumps({'env': env}, indent=2) + '\n')
+        out = self.on()
+        self.assertEqual(self.settings()['env'], {'OTEL_EXPORTER_OTLP_ENDPOINT': 'https://ingest.example.com'})
+        self.assertIn(idb.HEADERS_REMOVED, out)
+
+    def test_our_header_stays_next_to_our_own_endpoint(self):
+        env = {'OTEL_EXPORTER_OTLP_ENDPOINT': OTLP, 'OTEL_EXPORTER_OTLP_HEADERS': 'Authorization=Bearer pw'}
+        idb.CLAUDE_SETTINGS.write_text(json.dumps({'env': env}, indent=2) + '\n')
+        out = self.on()
+        self.assertEqual(self.settings()['env'], env)
+        self.assertNotIn(idb.HEADERS_REMOVED, out)
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_codex_note_only_for_our_header_at_another_endpoint(self):
+        idb.CODEX_CONFIG.write_text('model = "x"\n')
+        self.on()
+        codex = idb.CODEX_CONFIG.read_text().replace('trace_exporter = "none"',
+                                                     'trace_exporter = { otlp-http = { endpoint = "https://traces.example.com/v1/traces" } }')
+        idb.CODEX_CONFIG.write_text(codex)
+        out = self.on()
+        self.assertIn('Codex sends telemetry to https://traces.example.com', out)
+        self.assertNotIn(idb.CODEX_PASSWORD_LEFT, out)
+
     @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
     def test_codex_warns_when_our_password_stays_next_to_another_address(self):
         idb.CODEX_CONFIG.write_text('model = "x"\n')
@@ -1385,6 +1430,7 @@ class Kick(unittest.TestCase):
 
     def test_iter_files_lists_no_hook_firing_journal(self):
         home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
         state = home / '.local/state/intellagents'
         (state / 'hook-firings').mkdir(parents=True)
         (state / 'hook-firings/2026-11-20.jsonl').write_text('{"type": "idb_hook", "event": "Stop"}\n')
