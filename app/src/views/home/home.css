@@ -22,7 +22,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) var(--space-3);
+  gap: var(--space-1_5) var(--space-3);
   margin-block-end: var(--space-2);
 }
 
@@ -500,4 +500,14 @@ span.home-rank-row .home-rank-bar {
     flex: 1 1 auto;
     justify-content: center;
   }
+}
+
+/* The legend names the order switch for assistive technology. On the screen the option names say enough, and the card head stays one line. */
+.home-card .data-card-actions .segmented legend {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

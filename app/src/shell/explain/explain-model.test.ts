@@ -87,10 +87,10 @@ describe('sliceFilter', () => {
     })
     expect(
       sliceFilter({ dim: Dimension.Origin, value: FilterOrigin.Interactive }, { origin: FilterOrigin.Automated }),
-    ).toEqual({ origin: undefined })
+    ).toStrictEqual({ origin: undefined })
     expect(
       sliceFilter({ dim: Dimension.Origin, value: FilterOrigin.Interactive }, { origin: FilterOrigin.All }),
-    ).toEqual({ origin: undefined })
+    ).toStrictEqual({ origin: undefined })
     expect(sliceFilter({ dim: Dimension.Origin, value: 'robot' }, none)).toBeNull()
     expect(sliceFilter({ dim: Dimension.Origin, value: FilterOrigin.All }, none)).toBeNull()
     expect(sliceFilter({ dim: Dimension.Origin, value: '' }, none)).toBeNull()

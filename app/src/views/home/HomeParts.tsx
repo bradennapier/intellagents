@@ -82,7 +82,7 @@ export function TableBlocks({ rows }: { rows: number }) {
 
 /**
  * Arms the chart-card morph on the card around the link, for a plain click only: a new tab does not navigate this page.
- * - `target` is the id that the destination card reads: `TRENDS_CHART_CARD` (`trends/TrendsPage.tsx`) or `chartCardId(metric, dim)` (`compare/search.ts`).
+ * - `target` is the id that the destination card reads: `TRENDS_CHART_CARD` (`trends/search.ts`) or `chartCardId(metric, dim)` (`compare/search.ts`).
  * - Use it only on a link inside a card: the source of the morph is the closest `<article>`.
  */
 export const morphTo = (target: string) => (event: MouseEvent<HTMLAnchorElement>) => {

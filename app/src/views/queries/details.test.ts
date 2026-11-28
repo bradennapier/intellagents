@@ -1,20 +1,23 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { indexOrder, QUERY_INDEX_ORDER, QueryName } from './details'
+import { IndexQuery, indexOrder, QUERY_INDEX_ORDER } from './details'
 
 const queriesDir = join(import.meta.dirname, '../../../../queries')
 
 const entry = (name: string, hidden = false) => ({ name, hidden })
 
-/** A server-order list (by file name) with a hidden query, a listed query out of place and unlisted queries. */
+/**
+ * A list with a hidden query, listed queries and unlisted queries.
+ * - Mostly in file-name order. `top_sessions`, `home_usage` and `distributions` come late, so the tests prove the reorder and the sort.
+ */
 const sample = [
-  entry('compare_cost'),
+  entry(IndexQuery.CompareCost),
   entry('explain_slice'),
   entry('filter_values', true),
-  entry('overview_totals'),
+  entry(IndexQuery.OverviewTotals),
   entry('search'),
-  entry('top_sessions'),
+  entry(IndexQuery.TopSessions),
   entry('home_usage', true),
   entry('distributions'),
 ]
@@ -25,7 +28,7 @@ describe('indexOrder', () => {
       indexOrder(sample)
         .map((query) => query.name)
         .slice(0, 3),
-    ).toEqual([QueryName.OverviewTotals, QueryName.CompareCost, QueryName.TopSessions])
+    ).toEqual([IndexQuery.OverviewTotals, IndexQuery.CompareCost, IndexQuery.TopSessions])
   })
 
   it('puts the other queries after them, by name', () => {
@@ -48,7 +51,7 @@ describe('indexOrder', () => {
   })
 
   it('never shows a hidden query, even a listed one', () => {
-    const names = indexOrder([entry('overview_totals', true), entry('search')]).map((query) => query.name)
+    const names = indexOrder([entry(IndexQuery.OverviewTotals, true), entry('search')]).map((query) => query.name)
     expect(names).toEqual(['search'])
   })
 
@@ -60,7 +63,7 @@ describe('indexOrder', () => {
 describe('QUERY_INDEX_ORDER', () => {
   it('has each name once', () => {
     expect(new Set(QUERY_INDEX_ORDER).size).toBe(QUERY_INDEX_ORDER.length)
-    expect(QUERY_INDEX_ORDER).toHaveLength(Object.keys(QueryName).length)
+    expect(QUERY_INDEX_ORDER).toHaveLength(Object.keys(IndexQuery).length)
   })
 
   it('has a file in queries/ for each name', () => {

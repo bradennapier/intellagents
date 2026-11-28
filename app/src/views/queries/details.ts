@@ -41,7 +41,7 @@ export function useQueryDetails() {
  * - Each value has a file in `queries/`. {@link QUERY_INDEX_ORDER} uses them.
  * - `details.test.ts` fails when a file is renamed.
  */
-export const QueryName = {
+export const IndexQuery = {
   OverviewTotals: 'overview_totals',
   CompareCost: 'compare_cost',
   TopSessions: 'top_sessions',
@@ -54,24 +54,27 @@ export const QueryName = {
   Tickets: 'tickets',
   Prs: 'prs',
 } as const
+export type IndexQuery = (typeof IndexQuery)[keyof typeof IndexQuery]
 
 /**
  * The queries that answer the same questions as Home, in the order that the Queries index and the side list show them.
  * - Every other visible query follows, by name.
  */
-export const QUERY_INDEX_ORDER: readonly string[] = [
-  QueryName.OverviewTotals,
-  QueryName.CompareCost,
-  QueryName.TopSessions,
-  QueryName.Tools,
-  QueryName.ShellPrograms,
-  QueryName.OverviewDaily,
-  QueryName.CompareTokens,
-  QueryName.CompareActivity,
-  QueryName.Subagents,
-  QueryName.Tickets,
-  QueryName.Prs,
+export const QUERY_INDEX_ORDER: readonly IndexQuery[] = [
+  IndexQuery.OverviewTotals,
+  IndexQuery.CompareCost,
+  IndexQuery.TopSessions,
+  IndexQuery.Tools,
+  IndexQuery.ShellPrograms,
+  IndexQuery.OverviewDaily,
+  IndexQuery.CompareTokens,
+  IndexQuery.CompareActivity,
+  IndexQuery.Subagents,
+  IndexQuery.Tickets,
+  IndexQuery.Prs,
 ]
+
+const LISTED: ReadonlySet<string> = new Set(QUERY_INDEX_ORDER)
 
 /**
  * The visible queries in index order: the listed names first, then the rest by name.
@@ -82,7 +85,7 @@ export function indexOrder<T extends { name: string; hidden: boolean }>(queries:
   const visible = queries.filter((query) => !query.hidden)
   const listed = QUERY_INDEX_ORDER.flatMap((name) => visible.filter((query) => query.name === name))
   const rest = visible
-    .filter((query) => !QUERY_INDEX_ORDER.includes(query.name))
+    .filter((query) => !LISTED.has(query.name))
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   return [...listed, ...rest]
 }

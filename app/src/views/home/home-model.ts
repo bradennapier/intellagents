@@ -112,11 +112,11 @@ export function topRows(rows: readonly Row[], metric: string, limit = 8, key = '
  */
 export const HomeSessions = {
   /**
-   * The newest activity first: the default sort of `sessions_list`. Title "Recent sessions".
+   * The newest activity first: the default sort of `sessions_list`.
    */
   Newest: 'newest',
   /**
-   * The most fresh tokens first. Title "Largest sessions".
+   * The most fresh tokens first.
    * - Fresh tokens count Claude Code and Codex. Cost counts Claude Code only, so it does not set this order.
    */
   Largest: 'largest',
@@ -128,7 +128,7 @@ const LARGEST_PARAMS = { sort: SessionSort.FreshTokens } as const
 
 /**
  * The `sessions_list` params of a sessions order.
- * - Each order gives one module constant, so the query key and the memos stay stable.
+ * - Each order gives one module constant, so the memos of `useSavedQuery` stay stable.
  * - The query, the Ask focus and the "Open Sessions" link use the same object. The `/sessions` URL reads the same `sort` key.
  */
 export const sessionsParams = (order: HomeSessions): { readonly sort?: SessionSort } =>

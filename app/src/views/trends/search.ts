@@ -22,15 +22,25 @@ export const trendsSearchSchema = z.object({
     .enum(Object.values(TrendBucket) as [TrendBucket, ...TrendBucket[]])
     .optional()
     .catch(undefined),
-  /** "Split by": one of the 14 non-time dimensions. Absent or `none`: no split. */
+  /**
+   * "Split by": a value of {@link TREND_SPLIT_DIMENSIONS}. Absent or `none`: no split.
+   */
   split: z
     .enum([NO_SPLIT, ...(TREND_SPLIT_DIMENSIONS as [Dimension, ...Dimension[]])])
     .optional()
     .catch(undefined),
-  /** "Largest changes by": one of the 14 non-time dimensions. */
+  /**
+   * "Largest changes by": a value of {@link MOVER_DIMENSIONS}.
+   */
   movers: z
     .enum(MOVER_DIMENSIONS as [Dimension, ...Dimension[]])
     .optional()
     .catch(undefined),
 })
 export type TrendsSearch = z.infer<typeof trendsSearchSchema>
+
+/**
+ * The id that a source card arms with `armSharedElement(SharedElement.ChartCard, …)` to morph into the Trends chart card.
+ * - It lives here, not in `TrendsPage.tsx`, so Home imports no page module.
+ */
+export const TRENDS_CHART_CARD = 'trends'

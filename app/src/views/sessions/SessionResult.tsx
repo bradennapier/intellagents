@@ -89,7 +89,11 @@ export interface SessionResultProps {
   showFlags?: boolean
   /** The id of the title link. The Sessions table names its row header with it (`aria-labelledby`), so the row header is the title alone. */
   titleId?: string
-  /** Items at the start of the tag line, before the origin chip and the flags: the group control of a grouped row (SessionsPage `GroupToggle`). */
+  /**
+   * Items at the start of the tag line, before the origin chip and the flags.
+   * - The Sessions page: the group control of a grouped row (`GroupToggle`).
+   * - Home "Largest sessions": the fresh-tokens chip.
+   */
   lead?: ReactNode
 }
 

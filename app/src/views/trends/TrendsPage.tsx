@@ -31,14 +31,11 @@ import { SharedElement, useSharedElement } from '../../shell/motion'
 import { Tip } from '../../shell/tip/Tip'
 import { IgnoresNote, ViewHeader } from '../../shell/View'
 import { MoverTable, PartMoverTable } from './MoverTables'
-import type { TrendsSearch } from './search'
+import { TRENDS_CHART_CARD, type TrendsSearch } from './search'
 import { buildMovers, buildPartMovers, changeText, metricTotal, MOVER_ROWS, previousPeriod } from './trends-model'
 import { useShownValue } from './useShownValue'
 
 const trendsRoute = getRouteApi('/trends')
-
-/** The id that a source card arms with `armSharedElement(SharedElement.ChartCard, …)` to morph into the Trends chart card. */
-export const TRENDS_CHART_CARD = 'trends'
 
 const BUCKET_OPTIONS = [
   { value: TrendBucket.Day, label: 'Day' },
@@ -242,7 +239,7 @@ export function TrendsPage() {
             onChange={(next) => setSearch({ split: isDimension(next) ? next : undefined })}
             dimensions={TREND_SPLIT_DIMENSIONS}
             allowed={allowed}
-            explainDisabled
+            explainDisabled={known}
             noSplit
           />
         </div>
@@ -346,7 +343,7 @@ export function TrendsPage() {
                 }
                 dimensions={MOVER_DIMENSIONS}
                 allowed={allowed}
-                explainDisabled
+                explainDisabled={known}
               />
             </div>
           }

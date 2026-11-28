@@ -287,7 +287,8 @@ function TopToolsCard() {
 /**
  * The first 5 session trees of `sessions_list` in the "Order" choice: the newest activity or the most fresh tokens ({@link sessionsParams}). They show as the result rows of the Sessions page with no stat columns.
  * - A change of order replaces the history entry, as "Show" does.
- * - While the other order loads, the Ask button is off: the old rows do not match the new title.
+ * - While new rows load (a new order or new filters), the Ask button is off: the old rows do not match the new title or params.
+ * - The list label and the fresh-tokens chip follow the order of the rows on screen (`rowsOrder`), so old rows never get the new name or the chip.
  *
  * <agent>Both orders use `HomeSlot.Sessions`, so one run happens at a time. Do not add a slot (`HOME_QUERY_LIMIT`, `query-queue.ts`).</agent>
  */
@@ -296,6 +297,8 @@ function SessionsCard({ order }: { order: HomeSessions }) {
   const params = sessionsParams(order)
   const title = sessionsTitle(order)
   const state = useQueuedQuery(HomeSlot.Sessions, HomeQuery.Sessions, { params })
+  const [rowsOrder, setRowsOrder] = useState(order)
+  if (state.data && !state.isPlaceholderData && rowsOrder !== order) setRowsOrder(order)
   const shown = useMemo(
     () => (state.data ? { ...state.data, rows: state.data.rows.slice(0, SESSION_ROWS) } : null),
     [state.data],
@@ -334,8 +337,8 @@ function SessionsCard({ order }: { order: HomeSessions }) {
           shown?.rows.length ? (
             <SessionResultList
               rows={shown.rows}
-              label={title}
-              {...(order === HomeSessions.Largest ? { lead: freshTokensLead } : {})}
+              label={sessionsTitle(rowsOrder)}
+              {...(rowsOrder === HomeSessions.Largest ? { lead: freshTokensLead } : {})}
             />
           ) : (
             <p className="chart-empty">No sessions for these filters.</p>

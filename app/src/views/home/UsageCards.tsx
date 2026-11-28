@@ -26,7 +26,7 @@ import { usePhone } from '../../shell/phone'
 import { Tip } from '../../shell/tip/Tip'
 import { IgnoresNote } from '../../shell/View'
 import { chartCardId } from '../compare/search'
-import { TRENDS_CHART_CARD } from '../trends/TrendsPage'
+import { TRENDS_CHART_CARD } from '../trends/search'
 import { AskAboutButton } from './AskAboutButton'
 import { Block, morphTo, QueryBody, TableTwin, TWIN_LINE } from './HomeParts'
 import { HomeSlot, useQueuedQuery } from './query-queue'
@@ -62,6 +62,7 @@ import {
   trendsSearchFor,
   UsageSlice,
   withUnit,
+  OTHER_KEY,
 } from './usage-model'
 
 /** The saved queries of the usage cards. */
@@ -652,7 +653,7 @@ export function ProjectsCard({ choice }: { choice: HomeChoice }) {
               )
               return (
                 <li key={part.key}>
-                  {part.key === 'other' ? (
+                  {part.key === OTHER_KEY ? (
                     <span className="home-rank-row">{content}</span>
                   ) : (
                     <Link

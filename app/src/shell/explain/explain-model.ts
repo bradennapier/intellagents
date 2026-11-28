@@ -66,7 +66,7 @@ const DATE_TEXT = /^(\d{4})-(\d{2})-(\d{2})$/
 
 /**
  * A custom range from local midnight of the `YYYY-MM-DD` day to local midnight `days` later, or null when the text is not a real date.
- * - The days are added with `Date.UTC` on the date text, so a clock change does not move the date.
+ * - `Date.UTC` adds the days to the date text, so a clock change does not move the date.
  * - `from` and `to` have no zone. The browser reads them in its own time zone (`effectiveFilters` in `shell/filters.ts`), as it reads the filter bar's own values.
  */
 function dateRange(text: string, days: number): FilterPatch | null {
@@ -104,7 +104,10 @@ function slicePatch({ dim, value }: ExplainSlice): FilterPatch | null {
   }
 }
 
-/** The URL value of a filter key. An explicit `origin=interactive` reads as absent, because both mean interactive. */
+/**
+ * The URL value of a filter key.
+ * - An explicit `origin=interactive` reads as absent, because both mean interactive.
+ */
 const currentValue = (filters: GlobalFilters, key: FilterKey): string | undefined =>
   key === 'origin' && filters.origin === FilterOrigin.Interactive ? undefined : filters[key]
 

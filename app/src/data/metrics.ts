@@ -1,9 +1,10 @@
 /**
- * The metrics and dimensions of Compare and Trends: a port of the old explorer's `METRIC_GROUPS`, `DIMENSIONS` and `MOVER_DIMS` (`explorer/public/pages.js`).
+ * The metrics and dimensions of Compare and Trends: a port of the old explorer's `METRIC_GROUPS` and `DIMENSIONS` (`explorer/public/pages.js`). The Trends lists are wider than its `MOVER_DIMS`.
  *
  * <agent>
  * - U7a (Compare) and U7b (Trends) both read this file, and their `search.ts` files validate URL keys against it. Change a value here only together with both views.
  * - Which dimensions a metric allows comes from the saved query's `group.options` at run time (`GET /api/queries`), not from here: see `GroupSelect` in `shell/metrics/`.
+ * - A new `Dimension` value goes into the Trends selects and the Trends URL schema with no other change. It shows disabled until a `compare_*` query accepts it.
  * </agent>
  */
 
@@ -131,14 +132,17 @@ export const NO_SPLIT = 'none'
 
 /**
  * "Split by" options of Trends: every dimension that is not a time bucket, in the {@link Dimension} order.
- * - The `compare_*` queries accept each of them with `day` and `week`.
- * - A metric whose query does not accept one shows it disabled.
+ * - Each `compare_*` query lists the same dimensions in `@group` and `@split`, so each split that a query accepts also works per `day` and `week`.
+ * - A metric whose query does not accept a dimension shows it disabled.
  */
 export const TREND_SPLIT_DIMENSIONS: readonly Dimension[] = DIMENSIONS.filter(
   (dimension) => !TIME_DIMENSIONS.has(dimension),
 )
 
-/** "Largest changes by" options of Trends: the same 14 values and order as {@link TREND_SPLIT_DIMENSIONS}. */
+/**
+ * "Largest changes by" options of Trends.
+ * @see {@link TREND_SPLIT_DIMENSIONS}
+ */
 export const MOVER_DIMENSIONS: readonly Dimension[] = TREND_SPLIT_DIMENSIONS
 
 /** The bucket of a Trends chart. */
