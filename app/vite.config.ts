@@ -1,4 +1,4 @@
-import { explorerDevConfig } from './vite.explorer'
+import { explorerDevConfig } from './vite.explorer.ts'
 import { globSync, readFileSync, realpathSync } from 'node:fs'
 import { findPackageJSON } from 'node:module'
 import { dirname, join } from 'node:path'
