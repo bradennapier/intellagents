@@ -5,7 +5,7 @@ name: ${COMPOSE_PROJECT_NAME:-intellagents}
 
 services:
   db:
-    image: clickhouse/clickhouse-server:26.3.64.3@sha256:deadd72fe8b8b8608f8b7d6a988fcb5a8aee21dfaadc0f106c75f21bb9536395
+    image: clickhouse/clickhouse-server:26.11.5.8@sha256:32c69c954eaaf66b5a37522f9883b918131f126209caa913af97b81f705d2da9
     environment:
       TZ: ${TZ:-UTC}
       IDB_INGEST_PASSWORD: ${IDB_INGEST_PASSWORD:?Run ./intellagents up}
@@ -31,7 +31,7 @@ services:
     restart: unless-stopped
 
   ingest:
-    image: otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
+    image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
     command: [--config=/etc/otelcol/collector.yaml]
     environment:
       IDB_OTEL_PASSWORD: ${IDB_OTEL_PASSWORD:?Run ./intellagents up}
@@ -82,7 +82,13 @@ services:
     depends_on:
       db: { condition: service_healthy }
     healthcheck:
-      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      test:
+        [
+          CMD,
+          node,
+          -e,
+          "fetch('http://127.0.0.1:8080/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
       interval: 5s
       timeout: 5s
       retries: 30

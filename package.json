@@ -2,7 +2,7 @@
   "name": "intellagents",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.15.0",
+  "packageManager": "pnpm@12.23.0",
   "engines": {
     "node": ">=26"
   },
@@ -11,6 +11,6 @@
     "fmt:check": "vp fmt --check"
   },
   "devDependencies": {
-    "vite-plus": "1.7.0"
+    "vite-plus": "1.8.0"
   }
 }

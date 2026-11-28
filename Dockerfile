@@ -5,8 +5,8 @@
 #   /app/server-ai                 app/dist-server (Ask, sign-in)
 #   /queries                       queries/ (saved SQL)
 
-FROM node:26.12.0-bookworm-slim AS build
-RUN npm install --global pnpm@12.15.0
+FROM node:26.13.1-trixie-slim AS build
+RUN npm install --global pnpm@12.23.0
 WORKDIR /src/app
 COPY app/package.json app/pnpm-lock.yaml app/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
@@ -16,7 +16,7 @@ COPY queries/ /src/queries/
 # `pnpm build` also runs the type check. The image skips it: CI and `pnpm build` in a checkout run it.
 RUN pnpm exec vite build && pnpm run build:server
 
-FROM node:26.12.0-bookworm-slim
+FROM node:26.13.1-trixie-slim
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --chown=root:root explorer/ ./
