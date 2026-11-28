@@ -13,7 +13,7 @@ const metrics = Object.keys(METRIC_QUERY) as [Metric, ...Metric[]]
 
 /**
  * Search params of `/trends`: the old Trends page's keys (`explorer/public/pages.js:459-462`). U7b owns this file. Never add a global filter key here.
- * Absent keys take the old defaults: metric `token_parts`, per day, no stack, movers by project.
+ * Absent keys take the old defaults: metric `token_parts`, per day, no split, movers by project.
  */
 export const trendsSearchSchema = z.object({
   metric: z.enum(metrics).optional().catch(undefined),
@@ -22,12 +22,12 @@ export const trendsSearchSchema = z.object({
     .enum(Object.values(TrendBucket) as [TrendBucket, ...TrendBucket[]])
     .optional()
     .catch(undefined),
-  /** "Stack by". Absent or `none`: no stack. */
+  /** "Split by": one of the 14 non-time dimensions. Absent or `none`: no split. */
   split: z
     .enum([NO_SPLIT, ...(TREND_SPLIT_DIMENSIONS as [Dimension, ...Dimension[]])])
     .optional()
     .catch(undefined),
-  /** "Biggest movers by". */
+  /** "Largest changes by": one of the 14 non-time dimensions. */
   movers: z
     .enum(MOVER_DIMENSIONS as [Dimension, ...Dimension[]])
     .optional()

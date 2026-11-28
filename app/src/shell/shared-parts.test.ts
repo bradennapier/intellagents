@@ -173,11 +173,17 @@ describe('search params', () => {
       split: 'model',
       movers: 'tool',
     })
-    expect(trendsSearchSchema.parse({ bucket: 'month', split: 'tool' })).toEqual({})
+    expect(trendsSearchSchema.parse({ split: 'tool', movers: 'git_branch' })).toEqual({
+      split: 'tool',
+      movers: 'git_branch',
+    })
+    expect(trendsSearchSchema.parse({ bucket: 'month', split: 'day', movers: 'week' })).toEqual({})
   })
 
   it('keeps the p.<name> keys of a saved query', () => {
-    expect(validateQuerySearch({ m: 'calls', 'p.program': 'git', 'p.': 'x', project: 'storefront', group: 'tool' })).toEqual({
+    expect(
+      validateQuerySearch({ m: 'calls', 'p.program': 'git', 'p.': 'x', project: 'storefront', group: 'tool' }),
+    ).toEqual({
       m: 'calls',
       group: 'tool',
       'p.program': 'git',

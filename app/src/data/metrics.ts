@@ -117,7 +117,7 @@ export const Dimension = {
 } as const
 export type Dimension = (typeof Dimension)[keyof typeof Dimension]
 
-/** "Compare by" and "Split each bar by" options, in the old order. */
+/** "Compare by" and "Split each bar by" options. Trends offers these without the time buckets. */
 export const DIMENSIONS: readonly Dimension[] = Object.values(Dimension)
 
 export const isDimension = (value: unknown): value is Dimension =>
@@ -129,26 +129,17 @@ export const TIME_DIMENSIONS: ReadonlySet<Dimension> = new Set([Dimension.Day, D
 /** The `split` value for "No split". Absent in the URL. */
 export const NO_SPLIT = 'none'
 
-/** "Stack by" options of Trends, in the old order. */
-export const TREND_SPLIT_DIMENSIONS: readonly Dimension[] = [
-  Dimension.Project,
-  Dimension.Model,
-  Dimension.Origin,
-  Dimension.Automation,
-  Dimension.Harness,
-  Dimension.Host,
-  Dimension.AgentType,
-]
+/**
+ * "Split by" options of Trends: every dimension that is not a time bucket, in the {@link Dimension} order.
+ * - The `compare_*` queries accept each of them with `day` and `week`.
+ * - A metric whose query does not accept one shows it disabled.
+ */
+export const TREND_SPLIT_DIMENSIONS: readonly Dimension[] = DIMENSIONS.filter(
+  (dimension) => !TIME_DIMENSIONS.has(dimension),
+)
 
-/** "Biggest movers by" options of Trends, in the old order. */
-export const MOVER_DIMENSIONS: readonly Dimension[] = [
-  Dimension.Project,
-  Dimension.Model,
-  Dimension.Tool,
-  Dimension.Program,
-  Dimension.AgentType,
-  Dimension.Origin,
-]
+/** "Largest changes by" options of Trends: the same 14 values and order as {@link TREND_SPLIT_DIMENSIONS}. */
+export const MOVER_DIMENSIONS: readonly Dimension[] = TREND_SPLIT_DIMENSIONS
 
 /** The bucket of a Trends chart. */
 export const TrendBucket = {

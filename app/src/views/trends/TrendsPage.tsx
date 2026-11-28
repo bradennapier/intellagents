@@ -242,6 +242,7 @@ export function TrendsPage() {
             onChange={(next) => setSearch({ split: isDimension(next) ? next : undefined })}
             dimensions={TREND_SPLIT_DIMENSIONS}
             allowed={allowed}
+            explainDisabled
             noSplit
           />
         </div>
@@ -345,6 +346,7 @@ export function TrendsPage() {
                 }
                 dimensions={MOVER_DIMENSIONS}
                 allowed={allowed}
+                explainDisabled
               />
             </div>
           }
