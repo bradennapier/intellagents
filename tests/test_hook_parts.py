@@ -25,7 +25,7 @@ class HookParts(unittest.TestCase):
         with urlopen(Request(url, data=sql.encode()), timeout=10) as response:
             return [json.loads(line) for line in response.read().splitlines()]
 
-    def test_native_records_and_local_invocations_become_distinct_parts(self):
+    def test_hook_records_become_parts_except_collector_hooks(self):
         self.fixture = 'idb-hook-test-' + uuid4().hex
         self.query('CREATE TEMPORARY TABLE raw_hook_fixtures AS idb.raw_lines ENGINE = Memory')
 
@@ -40,6 +40,8 @@ class HookParts(unittest.TestCase):
             ('idb-hook', {'type': 'idb_hook', 'event': 'SessionEnd', 'emitter': '/opt/bin/idb', 'launcher': '/usr/bin/python3', 'emitterVersion': '0.4.1'}),
             ('.claude', {'type': 'user', 'uuid': 'normal-user', 'message': {'role': 'user', 'content': 'This mentions hook_success.'}}),
             ('.claude', {'type': 'idb_hook', 'event': 'Stop'}),
+            ('.claude', native('collector', 'hook_non_blocking_error', hookName='Stop', command='/usr/bin/python3 /home/u/.local/share/intellagents/collector kick',
+                               exitCode=127, durationMs=4, stderr='Could not start.')),
         ]
         rows = [dict(ts='2026-11-18 12:00:00.000', host='fixture', harness='claude-code', profile=profile,
                      client_version='2.1.326' if profile == '.claude' else '', file_key=profile,
@@ -49,11 +51,12 @@ class HookParts(unittest.TestCase):
 
         body = (ROOT / 'stack/sql/mv/parts.sql').read_text().replace('__SRC__', 'raw_hook_fixtures')
         parts = self.query(f'SELECT * FROM ({body}) ORDER BY offset FORMAT JSONEachRow')
-        self.assertEqual([p['part_type'] for p in parts], ['hook', 'hook', 'hook', 'hook', 'hook', 'text'])
-        self.assertEqual([p['part_uid'] for p in parts[:5]], ['stop:0', 'context:0', 'success:0', 'idb-hook:3:0', 'idb-hook:4:0'])
+        # The firing lines (offsets 3 and 4) and the hook of the collector (offset 7) make no part.
+        self.assertEqual([int(p['offset']) for p in parts], [0, 1, 2, 5])
+        self.assertEqual([p['part_type'] for p in parts], ['hook', 'hook', 'hook', 'text'])
+        self.assertEqual([p['part_uid'] for p in parts[:3]], ['stop:0', 'context:0', 'success:0'])
         self.assertEqual([p['text'] for p in parts[:3]], ['Could not start.', 'First note.\n\nSecond note.', 'Used local cache.'])
-        self.assertEqual([p['is_error'] for p in parts[:5]], [1, 0, 0, 0, 0])
-        self.assertEqual(json.loads(parts[0]['tool_input'])['emitter'], '/home/u/intelligents-db/idb')
+        self.assertEqual([p['is_error'] for p in parts[:3]], [1, 0, 0])
+        self.assertEqual([sorted(json.loads(p['tool_input'])) for p in parts[:3]],
+                         [['clientVersion', 'durationMs', 'exitCode', 'kind', 'launcher', 'name', 'source']] * 3)
         self.assertNotIn('example-private-argument', json.dumps(parts))
-        self.assertEqual(json.loads(parts[3]['tool_input'])['version'], '0.4.1')
-        self.assertEqual(parts[3]['tool_name'], 'SessionEnd')

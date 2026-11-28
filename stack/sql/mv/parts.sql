@@ -8,7 +8,10 @@ WITH
   JSONExtractString(attachment, 'command') AS hook_command,
   -- The first literal path is the configured launcher. The other command arguments can contain secrets.
   extract(hook_command, '^(/[-A-Za-z0-9_./]+)(?: |$)') AS hook_launcher,
-  extract(hook_command, '^/[-A-Za-z0-9_./]+ +(/[-A-Za-z0-9_./]+/intelligents-db/idb) +kick$') AS idb_hook_script,
+  -- The hook of either collector that can run as this user (the 2 script paths below), as hook_command (bin/idb) writes it:
+  -- a python3 launcher, the script path and kick, with shlex.quote quotes. Such a hook only starts a sweep, so it makes no part.
+  -- This also hides its failures. Only a whole-command match counts: a chained or echoed command that names a script makes a part.
+  match(hook_command, '^(\'/[^\']*/python3(\\.[0-9]+)?\'|/([-A-Za-z0-9_@%+=:,./]*/)?python3(\\.[0-9]+)?) +(\'[^\']*/\\.local/share/(intelligents-db/idb|intellagents/collector)\'|[-A-Za-z0-9_@%+=:,./]*/\\.local/share/(intelligents-db/idb|intellagents/collector)) +kick *$') AS collector_hook,
   if(JSONType(attachment, 'content') = 'Array', arrayStringConcat(JSONExtract(attachment, 'content', 'Array(String)'), '\n\n'),
     JSONExtractString(attachment, 'content')) AS hook_content,
   arrayStringConcat(arrayDistinct(arrayFilter(s -> s != '', [hook_content, JSONExtractString(attachment, 'stdout'), JSONExtractString(attachment, 'stderr')])), '\n\n') AS hook_output
@@ -59,19 +62,13 @@ ARRAY JOIN arrayMap((x, i) -> (i - 1, x.1, x.2, x.3, x.4, x.5, x.6, x.7, x.8, x.
         ), JSONExtractArrayRaw(line, 'message', 'content'))),
     harness = 'claude-code' AND JSONExtractString(line, 'type') = 'attachment' AND JSONExtractString(line, 'attachment', 'type') = 'poll_events',
       arrayMap(e -> ('tool', 'event', e, 0, 0, '', 'Poll', '', 0), JSONExtract(line, 'attachment', 'envelopes', 'Array(String)')),
-    harness = 'claude-code' AND JSONExtractString(line, 'type') = 'attachment' AND startsWith(attachment_type, 'hook_') AND hook_event != '',
+    harness = 'claude-code' AND JSONExtractString(line, 'type') = 'attachment' AND startsWith(attachment_type, 'hook_') AND hook_event != '' AND NOT collector_hook,
       [('system', 'hook', hook_output, 0, 0, JSONExtractString(attachment, 'toolUseID'), hook_event,
         toJSONString(map('name', JSONExtractString(attachment, 'hookName'), 'source', 'transcript',
-          'kind', attachment_type, 'launcher', hook_launcher, 'emitter', idb_hook_script, 'clientVersion', client_version,
+          'kind', attachment_type, 'launcher', hook_launcher, 'clientVersion', client_version,
           'durationMs', JSONExtractRaw(attachment, 'durationMs'), 'exitCode', JSONExtractRaw(attachment, 'exitCode'))),
         toUInt8(attachment_type IN ('hook_non_blocking_error', 'hook_error', 'hook_blocking_error') OR
           ifNull(toInt64OrNull(JSONExtractRaw(attachment, 'exitCode')) != 0, false)))],
-    harness = 'claude-code' AND profile = 'idb-hook' AND JSONExtractString(line, 'type') = 'idb_hook' AND
-      JSONExtractString(line, 'event') IN ('Stop', 'SessionEnd'),
-      [('system', 'hook', '', 0, 0, '', JSONExtractString(line, 'event'),
-        toJSONString(map('name', 'idb kick', 'source', 'collector', 'kind', 'invocation',
-          'launcher', JSONExtractString(line, 'launcher'), 'emitter', JSONExtractString(line, 'emitter'),
-          'version', JSONExtractString(line, 'emitterVersion'))), 0)],
     harness = 'codex' AND copied = 0 AND JSONExtractString(line, 'type') = 'response_item',
       multiIf(
         JSONExtractString(line, 'payload', 'type') = 'message',

@@ -39,7 +39,7 @@ The main tables are `idb.parts` (one row per content part), `idb.usage_unique` (
 ## How it runs
 
 1. A timer starts `idb sweep` every 60 seconds at idle CPU and disk priority. Linux uses the systemd user timer `intellagents-sweep.timer`. macOS uses the launchd agent `local.intellagents.sweep`, which runs as a background process.
-2. Claude Code `Stop` and `SessionEnd` hooks run `idb kick`. That asks the timer for one extra sweep, so a reply shows up within seconds. The hook exits at once and prints nothing.
+2. Claude Code `Stop` and `SessionEnd` hooks run `idb kick`. That asks the timer for one extra sweep, so a reply shows up within seconds. The hook exits at once and prints nothing. The app does not show the records of these hooks, also not the records of a collector at `~/.local/share/intelligents-db/idb`. So their failures do not show either. Every other hook shows.
 3. The sweep reads only new lines. It keeps an offset for each file in `~/.local/state/intellagents/`.
 4. When the database is down, nothing is lost. The files are the queue. The next sweep continues from the stored offsets.
 

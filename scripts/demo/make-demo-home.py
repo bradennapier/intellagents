@@ -31,6 +31,8 @@ Usage:
 - Continued and delegated sessions exist only as T3 Code links (bin/idb t3_links). A Codex child of a Claude session needs a
   delegate() call, which records the T3 Code rows that write_t3 writes.
 - pace (story key) multiplies model request times. Only the showcase sets it, so its subagent bars are long enough to see.
+- collector_hook (story key): add_collector_hook_failure gives that session one failure of the collector's own Stop hook, after
+  every seeded record and with fixed values. stack/sql/mv/parts.sql makes no part for it, so the Transcript does not show it.
 </agent>
 """
 import argparse
@@ -234,6 +236,7 @@ class World:
         self.events = []
         self.t3 = {'projects': {}, 'threads': [], 'natives': [], 'delegations': []}
         self.showcase = None
+        self.collector_hook_file = None
 
     def event(self, name, when, log, attrs):
         """Keep one Claude Code telemetry event (--otlp-out). The attribute names are the names that Claude Code sends.
@@ -704,7 +707,34 @@ def build_claude(world, story, start, t3=None):
         log.turn(turn)
     world.write_jsonl(log.path, log.lines, log.t)
     world.counts['claude_sessions'] += 1
+    if story.get('collector_hook'):
+        world.collector_hook_file = log.path
     return sid, log.t
+
+
+COLLECTOR_HOOK_UUID = '7f3c9a2e-5b1d-4e8a-9c6f-0d2b4a6e8c10'
+COLLECTOR_HOOK_TOOL_USE_ID = '2d8e4b6a-9f1c-4a7e-8b3d-5c0e7f9a1b24'
+
+
+def add_collector_hook_failure(world):
+    """Add one failure of the collector's own Stop hook (exit 127) after the last normal Stop hook of the collector_hook story.
+    It runs after every seeded record and draws nothing from world.rng, so every other record stays the same for one --seed.
+    It keeps the time of that Stop hook, so no session time changes."""
+    path = world.collector_hook_file
+    lines = path.read_text(encoding='utf-8').splitlines(keepends=True)
+    records = [json.loads(raw) for raw in lines]
+    index = max(i for i, rec in enumerate(records)
+                if rec.get('type') == 'attachment' and rec['attachment'].get('type') == 'hook_success' and rec['attachment'].get('hookEvent') == 'Stop')
+    stop = records[index]
+    attachment = {'type': 'hook_non_blocking_error', 'hookName': 'Stop', 'toolUseID': COLLECTOR_HOOK_TOOL_USE_ID, 'hookEvent': 'Stop',
+                  'stderr': '/bin/sh: line 1: /usr/bin/python3: No such file or directory', 'stdout': '', 'exitCode': 127,
+                  'command': f'/usr/bin/python3 {HOME}/.local/share/intellagents/collector kick', 'durationMs': 4}
+    record = {**stop, 'parentUuid': stop['uuid'], 'attachment': attachment, 'uuid': COLLECTOR_HOOK_UUID}
+    lines.insert(index + 1, json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n')
+    mtime = path.stat().st_mtime_ns
+    path.write_text(''.join(lines), encoding='utf-8')
+    os.utime(path, ns=(mtime, mtime))
+    world.counts['hook_records'] += 1
 
 
 # ---------- Codex transcripts ----------
@@ -1924,7 +1954,7 @@ def render_current(data: dict, units: str) -> str:
              '  ...\n  File "/home/alex/projects/weather-cli/weather/cli.py", line 20, in main\n    click.echo(render_current(data, units))\n'
              '  File "/home/alex/projects/weather-cli/weather/format.py", line 6, in render_current\n    temp = data["main"]["temp"]\nKeyError: \'main\'')
     not_found = {
-        'harness': 'claude', 'cwd': WX, 'branch': 'fix/city-not-found', 'hooks': {'Stop': 'ok'},
+        'harness': 'claude', 'cwd': WX, 'branch': 'fix/city-not-found', 'hooks': {'Stop': 'ok'}, 'collector_hook': True,
         'turns': [
             T('`weather Atlantis` crashes with a KeyError instead of saying the city doesn\'t exist. Screenshot of my terminal: [Image #1]. '
               'Can you make it print a proper error?',
@@ -3663,6 +3693,7 @@ def main(argv=None):
         else:
             build_codex(world, story, start)
     write_t3(world)
+    add_collector_hook_failure(world)
     c = world.counts
     summary = {
         'output': str(out), 'now': iso(now), 'first_record': iso(world.first_ts), 'last_record': iso(world.last_ts),

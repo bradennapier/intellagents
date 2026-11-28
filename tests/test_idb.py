@@ -1337,62 +1337,24 @@ class Kick(unittest.TestCase):
         result = subprocess.run([sys.executable, str(ROOT / 'bin/idb'), 'kick'], capture_output=True, env={'HOME': str(home), 'PATH': ''})
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
         self.assertLess(time.monotonic() - started, 1)
+        hook_input = {'session_id': '5b8d2e17-6c4a-4f93-a1d0-8e7f3c2b9d64', 'cwd': '/work/source', 'hook_event_name': 'Stop',
+                      'last_assistant_message': 'marker from a private reply'}
+        result = subprocess.run([sys.executable, str(ROOT / 'bin/idb'), 'kick'], capture_output=True, input=line(hook_input),
+                                env={'HOME': str(home), 'PATH': ''})
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
+        self.assertFalse((home / '.local/state/intellagents').exists())
 
-    def test_hook_firings_are_journaled_and_retried_without_storing_input(self):
-        from unittest.mock import patch
-
-        with tempfile.TemporaryDirectory() as temp:
-            home = Path(temp)
-            session = '5b8d2e17-6c4a-4f93-a1d0-8e7f3c2b9d64'
-            payload = {
-                'session_id': session, 'cwd': '/work/source', 'transcript_path': '/tmp/transcript.jsonl',
-                'last_assistant_message': 'marker from a private reply',
-            }
-            for event in ('Stop', 'SessionEnd', 'UserPromptSubmit', 'Stop'):
-                result = subprocess.run([sys.executable, str(ROOT / 'bin/idb'), 'kick'], capture_output=True,
-                                        input=line({**payload, 'hook_event_name': event}), env={'HOME': str(home), 'PATH': ''})
-                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
-
-            state_dir = home / '.local/state/intellagents'
-            with patch.object(idb, 'STATE', state_dir), patch.object(idb, 'HOME', home):
-                files = list(idb.iter_files(14))
-                self.assertEqual(len(files), 1)
-                harness, profile, path, file_key = files[0]
-                self.assertEqual((harness, profile), ('claude-code', 'idb-hook'))
-                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-
-                state = idb.State(state_dir / 'test.sqlite3')
-                with self.assertRaises(urllib.error.URLError):
-                    idb.ship_file(harness, profile, path, file_key, state, 'fixture', 'pw', post=FakePost(fail=True))
-                post = FakePost()
-                idb.ship_file(harness, profile, path, file_key, state, 'fixture', 'pw', post=post)
-                idb.ship_file(harness, profile, path, file_key, state, 'fixture', 'pw', post=post)
-                state.db.close()
-
-            self.assertEqual([row['session_id'] for row in post.rows], [session] * 3)
-            records = [json.loads(row['line']) for row in post.rows]
-            self.assertEqual([row['event'] for row in records], ['Stop', 'SessionEnd', 'Stop'])
-            self.assertEqual({row['emitterVersion'] for row in records}, {idb.VERSION})
-            self.assertEqual({row['emitter'] for row in records}, {str(ROOT / 'bin/idb')})
-            self.assertNotIn('marker from a private reply', path.read_text())
-            self.assertNotIn(payload['cwd'], path.read_text())
-            self.assertNotIn(payload['transcript_path'], path.read_text())
-
-    def test_hook_record_after_partial_append_starts_on_a_new_line(self):
-        from unittest.mock import patch
-
-        payload = {'session_id': '5b8d2e17-6c4a-4f93-a1d0-8e7f3c2b9d64',
-                   'cwd': '/work/source', 'hook_event_name': 'Stop'}
-        with tempfile.TemporaryDirectory() as temp, patch.object(idb, 'STATE', Path(temp)):
-            idb.record_hook_firing(payload)
-            path, = (Path(temp) / 'hook-firings').glob('*.jsonl')
-            with path.open('ab') as journal:
-                journal.write(b'{"type": "idb_hook"')
-            idb.record_hook_firing({**payload, 'hook_event_name': 'SessionEnd'})
-            stop, partial, end = path.read_bytes().splitlines()
-            self.assertEqual(json.loads(stop)['event'], 'Stop')
-            self.assertEqual(partial, b'{"type": "idb_hook"')
-            self.assertEqual(json.loads(end)['event'], 'SessionEnd')
+    def test_iter_files_lists_no_hook_firing_journal(self):
+        home = Path(tempfile.mkdtemp())
+        state = home / '.local/state/intellagents'
+        (state / 'hook-firings').mkdir(parents=True)
+        (state / 'hook-firings/2026-11-20.jsonl').write_text('{"type": "idb_hook", "event": "Stop"}\n')
+        transcript = home / '.claude/projects/p/s.jsonl'
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text('{}\n')
+        with patch.object(idb, 'HOME', home), patch.object(idb, 'STATE', state), patch.dict(os.environ):
+            os.environ.pop('CLAUDE_CONFIG_DIR', None)
+            self.assertEqual([path for _harness, _profile, path, _key in idb.iter_files(0)], [transcript])
 
 
 class MacPrivacy(unittest.TestCase):

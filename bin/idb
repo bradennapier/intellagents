@@ -33,7 +33,6 @@ import os
 from pathlib import Path
 import platform
 import re
-import select
 import shlex
 import shutil
 import socket
@@ -74,9 +73,6 @@ LAUNCHD_LABEL = 'local.intellagents.sweep'
 # Claude Code hook events that run `idb kick`: after each reply, and when a session ends.
 HOOK_EVENTS = ('Stop', 'SessionEnd')
 HOOK_TIMEOUT = 3  # seconds. SessionEnd hooks share a 1.5 s budget, which a longer timeout raises (Claude Code hooks docs).
-HOOK_INPUT_LIMIT = 1 << 20
-HOOK_INPUT_WAIT = 0.05
-HOOK_SESSION_ID = re.compile(r'[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}')
 COLUMNS = ('host', 'harness', 'profile', 'file_key', 'offset', 'ts', 'session_id', 'parent_session_id', 'parent_agent_id',
            'spawn_tool_call_id', 'agent_type', 'agent_description', 'client', 'client_version', 'provider', 'model',
            'copied', 'usage_line', 'cwd', 'repo', 'git_branch', 'line', 'truncated')
@@ -410,9 +406,6 @@ def iter_files(max_age_days, codex_since=0.0):
         for path in root.rglob('*.jsonl'):
             if (mtime(path) or -1) >= cutoff:
                 yield 'claude-code', profile, path, str(path)
-    for path in sorted((STATE / 'hook-firings').glob('*.jsonl')):
-        if not path.is_symlink() and (mtime(path) or -1) >= cutoff:
-            yield 'claude-code', 'idb-hook', path, str(path)
     newest = {}
     for folder in (HOME / '.codex/sessions', HOME / '.codex/archived_sessions'):
         if folder.is_dir():
@@ -1705,6 +1698,7 @@ def installed_script():
 
 
 def hook_command(script):
+    """stack/sql/mv/parts.sql hides the transcript rows of a hook command in exactly this form. Keep the two in step."""
     return f'{shlex.quote(hook_python())} {shlex.quote(str(script))} kick'
 
 
@@ -1927,50 +1921,6 @@ def timer_remove():
     subprocess.run(['systemctl', '--user', 'daemon-reload'], capture_output=True)
 
 
-def read_hook_input():
-    """Read short, bounded input from a hook without making a manual kick wait for input."""
-    if sys.stdin.isatty():
-        return None
-    deadline = time.monotonic() + HOOK_INPUT_WAIT
-    payload = bytearray()
-    stream = sys.stdin.fileno()
-    while len(payload) <= HOOK_INPUT_LIMIT:
-        remaining = max(0, deadline - time.monotonic())
-        if not select.select([stream], [], [], remaining)[0]:
-            return None
-        chunk = os.read(stream, min(65536, HOOK_INPUT_LIMIT + 1 - len(payload)))
-        if not chunk:
-            return json.loads(payload) if payload else None
-        payload.extend(chunk)
-    return None
-
-
-def record_hook_firing(payload):
-    """Record an invocation and its emitter. Hook input can contain private conversation text."""
-    if not isinstance(payload, dict) or payload.get('hook_event_name') not in HOOK_EVENTS:
-        return
-    session = payload.get('session_id')
-    cwd = payload.get('cwd')
-    if not isinstance(session, str) or not HOOK_SESSION_ID.fullmatch(session) or not isinstance(cwd, str) or mac_protected(cwd):
-        return
-    time_now = now_utc()
-    row = {'type': 'idb_hook', 'event': payload['hook_event_name'], 'sessionId': session,
-           'timestamp': time_now.isoformat(timespec='milliseconds'), 'launcher': sys.executable,
-           'emitter': str(Path(__file__).absolute()), 'emitterVersion': VERSION}
-    directory = STATE / 'hook-firings'
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path = directory / f'{time_now.date()}.jsonl'
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        size = os.fstat(fd).st_size
-        # Keep the next record separate if an earlier write ended before its newline.
-        separator = b'\n' if size and os.pread(fd, 1, size - 1) != b'\n' else b''
-        os.write(fd, separator + (json.dumps(row) + '\n').encode())
-    finally:
-        os.close(fd)
-
-
 def kick(_args=None):
     """Start one sweep and return at once, without waiting for the start command. The Claude Code Stop and SessionEnd
     hooks run this, so it prints nothing, never raises and always exits 0 (exit code 2 would block a Stop hook).
@@ -1981,10 +1931,6 @@ def kick(_args=None):
     try:
         if (CONFIG / 'off').exists():
             return 0
-        try:
-            record_hook_firing(read_hook_input())
-        except (OSError, ValueError):
-            pass  # A failed journal write must not prevent the existing sweep.
         if platform.system() == 'Darwin':
             command = ['launchctl', 'kickstart', f'gui/{os.getuid()}/{LAUNCHD_LABEL}']
         else:

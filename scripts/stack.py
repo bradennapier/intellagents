@@ -358,8 +358,8 @@ def rebuild(_args):
 def backfill_hooks(_args):
     """Add hook parts from stored transcripts while keeping the existing parts available."""
     body = mv_body('parts', "(SELECT * FROM idb.raw_lines FINAL WHERE harness = 'claude-code' AND "
-                   "(profile = 'idb-hook' OR (JSONExtractString(line, 'type') = 'attachment' AND "
-                   "startsWith(JSONExtractString(line, 'attachment', 'type'), 'hook_'))))")
+                   "JSONExtractString(line, 'type') = 'attachment' AND "
+                   "startsWith(JSONExtractString(line, 'attachment', 'type'), 'hook_'))")
     hooks = f"SELECT * FROM ({body}) WHERE part_type = 'hook' AND session_id != ''"
     key = 'session_id, host, file_key, offset, part_index'
     missing = f"{hooks} AND ({key}) NOT IN (SELECT {key} FROM idb.parts WHERE part_type = 'hook')"
