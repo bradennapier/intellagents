@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ignoresFilters, MORE_ITEMS, NAV_ITEMS, navOwner, routeTitle, TAB_PATHS } from './nav'
+import { ignoresFilters, MORE_ITEMS, NAV_ITEMS, navOwner, RAIL_ITEMS, routeTitle, TAB_PATHS } from './nav'
 
 describe(navOwner.name, () => {
   it('marks Sessions for a session page and Queries for one query', () => {
@@ -30,7 +30,7 @@ describe('MORE_ITEMS', () => {
 
   it('holds every rail page that has no tab, so no page is out of reach on a phone', () => {
     const reachable = new Set<string>([...TAB_PATHS, ...MORE_ITEMS.map((item) => item.to)])
-    expect(NAV_ITEMS.every((item) => reachable.has(item.to))).toBe(true)
+    expect(RAIL_ITEMS.every((item) => reachable.has(item.to))).toBe(true)
     expect(MORE_ITEMS.some((item) => (TAB_PATHS as readonly string[]).includes(item.to))).toBe(false)
   })
 })

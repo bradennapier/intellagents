@@ -13,6 +13,7 @@ import {
   SquareTerminalIcon,
   TrendingUpIcon,
 } from 'lucide-react'
+import { hasExportFiles } from '../gallery/export-files'
 
 /**
  * The old vanilla explorer, served at `/classic/` since U5.
@@ -55,8 +56,14 @@ export type NavPath = (typeof NAV_ITEMS)[number]['to']
 /** The page links of the phone tab bar (`TabBar.tsx`), in tab order. "Ask" and "More" follow them as buttons. */
 export const TAB_PATHS = ['/', '/sessions', '/search'] as const satisfies readonly NavPath[]
 
+/**
+ * The pages that the rail and the phone menus show: {@link NAV_ITEMS} without Charts when the build has no chart export files.
+ * - Charts shows only exported query results (`app/src/gallery/data/`). Without them the page can only say "No chart data yet". The `/charts` route stays for old links.
+ */
+export const RAIL_ITEMS = NAV_ITEMS.filter((item) => item.to !== '/charts' || hasExportFiles)
+
 /** The pages of the phone "More" sheet: every rail page that has no tab, in rail order. The Classic link ({@link CLASSIC_HREF}) follows them. */
-export const MORE_ITEMS = NAV_ITEMS.filter((item) => !(TAB_PATHS as readonly string[]).includes(item.to))
+export const MORE_ITEMS = RAIL_ITEMS.filter((item) => !(TAB_PATHS as readonly string[]).includes(item.to))
 
 /**
  * The rail page that a path belongs to, for the current-page mark of the tab bar. `/session/$id` belongs to Sessions, `/query/$name` to Queries.
