@@ -1100,6 +1100,35 @@ class Sandbox(unittest.TestCase):
         self.assertEqual(self.settings()['env'], env)
         self.assertNotIn(idb.HEADERS_REMOVED, out)
 
+    def test_our_header_goes_when_no_address_is_set(self):
+        env = {'OTEL_EXPORTER_OTLP_PROTOCOL': 'grpc', 'OTEL_EXPORTER_OTLP_HEADERS': 'Authorization=Bearer pw', 'CLAUDE_CODE_ENABLE_TELEMETRY': '1'}
+        idb.CLAUDE_SETTINGS.write_text(json.dumps({'env': env}, indent=2) + '\n')
+        out = self.on()
+        self.assertNotIn('OTEL_EXPORTER_OTLP_HEADERS', self.settings()['env'])
+        self.assertIn(idb.HEADERS_REMOVED, out)
+
+    def test_off_keeps_our_header_next_to_our_own_endpoint_and_removes_it_without_client_json(self):
+        self.on()
+        env = {'OTEL_EXPORTER_OTLP_ENDPOINT': OTLP, 'OTEL_EXPORTER_OTLP_HEADERS': 'Authorization=Bearer pw'}
+        idb.CLAUDE_SETTINGS.write_text(json.dumps({'env': env}, indent=2) + '\n')
+        (idb.STATE / 'restore.json').unlink()
+        out = self.off()
+        self.assertEqual(self.settings()['env'], env)
+        self.assertNotIn(idb.HEADERS_REMOVED, out)
+        (idb.CONFIG / 'client.json').unlink()
+        out = self.off()
+        self.assertEqual(self.settings()['env'], {'OTEL_EXPORTER_OTLP_ENDPOINT': OTLP})
+        self.assertIn(idb.HEADERS_REMOVED, out)
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_codex_note_skips_a_parent_endpoint_and_our_own_endpoint(self):
+        idb.CODEX_CONFIG.write_text('model = "x"\n')
+        self.on()
+        codex = idb.CODEX_CONFIG.read_text().replace('[otel]\n', '[otel]\nendpoint = "https://other.example.com"\n', 1)
+        idb.CODEX_CONFIG.write_text(codex)
+        for out in (self.on(), self.on(), self.off()):
+            self.assertNotIn(idb.CODEX_PASSWORD_LEFT, out)
+
     @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
     def test_codex_note_only_for_our_header_at_another_endpoint(self):
         idb.CODEX_CONFIG.write_text('model = "x"\n')

@@ -1614,13 +1614,14 @@ def is_our_hook(handler):
     our script. Neither is ours."""
     if not (isinstance(handler, dict) and handler.get('type') == 'command'):
         return False
+    command = str(handler.get('command') or '')
     try:
-        parts = shlex.split(str(handler.get('command') or ''))
+        parts = shlex.split(command)
     except ValueError:
         return False
-    command = str(handler.get('command') or '')
-    return (len(parts) == 3 and command == ' '.join(shlex.quote(part) for part in parts)  # no ; && | $( ) inside a token
-            and os.path.isabs(parts[0]) and bool(re.fullmatch(r'(python|pypy)[0-9.]*t?', os.path.basename(parts[0])))
+    # Each token in the shlex.quote form: no shell operator stands outside quotes.
+    return (len(parts) == 3 and command == ' '.join(shlex.quote(part) for part in parts)
+            and os.path.isabs(parts[0]) and bool(re.fullmatch(r'python(3(\.[0-9]+)?t?)?|pypy3(\.[0-9]+)?', os.path.basename(parts[0])))
             and parts[1].endswith('/.local/share/intellagents/collector') and parts[2] == 'kick')
 
 
@@ -1806,9 +1807,12 @@ CODEX_PASSWORD_LEFT = ('The Codex [otel] table holds the ingest password of this
 
 
 def strip_our_headers(text, restore, foreign, password, own_endpoint):
-    """(settings.json text, removed) for a FOREIGN Claude Code env: the text without OTEL_EXPORTER_OTLP_HEADERS when a foreign
-    key is an endpoint and the header is ours (a hash in claude_written, or the header of the current ingest password, which
-    also covers a run that stopped after restore.json).
+    """(settings.json text, removed) for a FOREIGN Claude Code env: the text without OTEL_EXPORTER_OTLP_HEADERS when the header
+    is ours and can reach an address that is not ours.
+    - Ours: a hash in claude_written, or the header of the current ingest password (also after a run that stopped after
+      restore.json).
+    - Not ours: a foreign endpoint key whose value is not own_endpoint (client.json otlp_url), or no
+      OTEL_EXPORTER_OTLP_ENDPOINT at all, because the exporter then uses its default address (localhost:4318).
     - The header holds this install's ingest password. Claude Code sends it to every endpoint in the env, so it must not
       stay next to an endpoint that this collector does not own.
     - No other program writes that exact value, so this never removes another program's setting. The other managed keys
@@ -1818,7 +1822,8 @@ def strip_our_headers(text, restore, foreign, password, own_endpoint):
     written = restore.get('claude_written') if isinstance(restore.get('claude_written'), dict) else {}
     if not isinstance(env, dict) or HEADERS_KEY not in env:
         return text, False
-    if not any(key.endswith('ENDPOINT') and env.get(key) != own_endpoint for key in foreign):
+    other_address = any(key.endswith('ENDPOINT') and env.get(key) != own_endpoint for key in foreign)
+    if not (foreign and (other_address or 'OTEL_EXPORTER_OTLP_ENDPOINT' not in env)):
         return text, False
     value = env[HEADERS_KEY]
     if value_hash(value) not in (written.get(HEADERS_KEY) or []) and not (password and value == f'Authorization=Bearer {password}'):
@@ -1833,10 +1838,10 @@ def own_otlp_url():
     return client.get('otlp_url') or '' if isinstance(client, dict) else ''
 
 
-def codex_password_at_foreign_endpoint(text, password, restore):
-    """True when an exporter of the Codex [otel] table has an endpoint that this collector did not write and holds our
-    authorization header (Bearer <ingest password>). Codex sends that header to that endpoint. False when this Python cannot
-    read the text."""
+def codex_password_at_foreign_endpoint(text, password, restore, own_otlp):
+    """True when an exporter of the Codex [otel] table has an endpoint that this collector did not write, which is not
+    <own_otlp>/v1/logs, and our authorization header (Bearer <ingest password>) in its own headers. Codex sends that header to
+    that endpoint. False when this Python cannot read the text."""
     if not password or tomllib is None:
         return False
     try:
@@ -1845,11 +1850,13 @@ def codex_password_at_foreign_endpoint(text, password, restore):
         return False
     written = restore.get('codex_written') if isinstance(restore.get('codex_written'), list) else []
     bearer = f'Bearer {password}'
+    ours = f'{own_otlp}/v1/logs' if own_otlp else None
 
     def exposed(node):
         if isinstance(node, dict):
             endpoint = node.get('endpoint')
-            if isinstance(endpoint, str) and value_hash(endpoint) not in written and bearer in json.dumps(node.get('headers')):
+            if (isinstance(endpoint, str) and endpoint != ours and value_hash(endpoint) not in written
+                    and bearer in json.dumps(node.get('headers'))):
                 return True
             return any(exposed(value) for value in node.values())
         return isinstance(node, list) and any(exposed(item) for item in node)
@@ -2103,7 +2110,7 @@ def capture_on(args):
             writes.append((CODEX_CONFIG, new_text))
             telemetry_on.append('Codex')
         elif decision == FOREIGN:
-            exposed = codex_password_at_foreign_endpoint(text, password, restore)
+            exposed = codex_password_at_foreign_endpoint(text, password, restore, otlp)
             for key in CODEX_RECORDS:
                 restore.pop(key, None)
             unchanged.append(('Codex', FOREIGN))
@@ -2173,7 +2180,7 @@ def capture_off(_args):
         if decision == FOREIGN:
             left['Codex'] = FOREIGN
             notes.append(foreign_note('Codex', foreign, ['[otel] endpoint']))
-            if codex_password_at_foreign_endpoint(text, ingest_password(), records):
+            if codex_password_at_foreign_endpoint(text, ingest_password(), records, own_otlp_url()):
                 notes.append(CODEX_PASSWORD_LEFT)
         elif decision == NOT_CHECKED:
             left['Codex'] = NOT_CHECKED

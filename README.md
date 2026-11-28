@@ -123,7 +123,7 @@ It never:
 - Runs inside a session or slows one down.
 - Sends data to any address other than your local database.
 
-To collect telemetry, it adds settings to `~/.claude/settings.json` and `~/.codex/config.toml`. When a tool already sends telemetry to another address, it leaves the settings of that tool as they are and prints a note. One exception: when Claude Code has another endpoint, it removes the ingest password of this install (`OTEL_EXPORTER_OTLP_HEADERS`) from the Claude Code settings. `./intellagents up --no-telemetry` skips this. Details: [the collector](docs/collector.md).
+To collect telemetry, it adds settings to `~/.claude/settings.json` and `~/.codex/config.toml`. When a tool already sends telemetry to another address, it leaves the settings of that tool as they are and prints a note. There is one exception. When Claude Code has another address, it removes the ingest password of this install (`OTEL_EXPORTER_OTLP_HEADERS`) from the Claude Code settings. `./intellagents up --no-telemetry` skips this. Details: [the collector](docs/collector.md).
 
 </details>
 
