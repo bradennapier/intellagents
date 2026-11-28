@@ -312,7 +312,7 @@ function SessionsCard({ order }: { order: HomeSessions }) {
     })
   return (
     <Card
-      className="home-card"
+      className="home-card home-sessions"
       title="Sessions"
       actions={
         <>

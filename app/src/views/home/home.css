@@ -502,8 +502,8 @@ span.home-rank-row .home-rank-bar {
   }
 }
 
-/* The legend names the order switch for assistive technology. On the screen the option names say enough, and the card head stays one line. */
-.home-card .data-card-actions .segmented legend {
+/* The legend of the sessions card names the order switch for assistive technology. On the screen the option names say enough, and the card head stays one line. */
+.home-sessions .data-card-actions .segmented legend {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;

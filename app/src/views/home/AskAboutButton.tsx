@@ -5,7 +5,10 @@ import { type AgentFocusKind, useAskAbout } from '../../shell/agent-context'
 
 export interface AskAboutButtonProps {
   kind: AgentFocusKind
-  /** The name of the card or of its list. The accessible name is "Ask about <title>", so the buttons of a page differ in a screen reader's list (modern-web-guidance "card"). */
+  /**
+   * The name of the card or of its list.
+   * - The accessible name is "Ask about <title>", so the buttons of a page differ in a screen reader's list (modern-web-guidance "card").
+   */
   title: string
   /** The saved query behind the card (`useSavedQuery().query`). Undefined while the catalog loads. */
   query: QueryInfo | undefined

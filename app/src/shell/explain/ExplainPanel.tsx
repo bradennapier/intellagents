@@ -80,7 +80,7 @@ function finishClose(pending: RefObject<string | null>): void {
 }
 
 /**
- * The "Show only this …" button, for each dimension that {@link sliceFilter} maps to a filter. Other dimensions get no button.
+ * The "Show only this …" button. It shows only when {@link sliceFilter} gives a patch.
  * - It sits under the `when` line, outside {@link ExplainBody}, so it shows while the body loads and after an error.
  * - It closes its own `<dialog>`, as the X button does. With `closeExplain()`, the dialog closes later in an effect, and the opener focus then comes after the focus move.
  * - A click while the dialog is not open (the exit motion) does nothing.

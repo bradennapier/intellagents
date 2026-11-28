@@ -9,7 +9,8 @@ const entry = (name: string, hidden = false) => ({ name, hidden })
 
 /**
  * A list with a hidden query, listed queries and unlisted queries.
- * - Mostly in file-name order. `top_sessions`, `home_usage` and `distributions` come late, so the tests prove the reorder and the sort.
+ * - Mostly in file-name order. `home_usage` and `distributions` come last, so the tests prove the sort.
+ * - `overview_totals` is fourth, but `indexOrder` puts it first.
  */
 const sample = [
   entry(IndexQuery.CompareCost),

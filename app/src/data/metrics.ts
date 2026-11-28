@@ -1,10 +1,11 @@
 /**
- * The metrics and dimensions of Compare and Trends: a port of the old explorer's `METRIC_GROUPS` and `DIMENSIONS` (`explorer/public/pages.js`). The Trends lists are wider than its `MOVER_DIMS`.
+ * The metrics and dimensions of Compare and Trends: a port of the old explorer's `METRIC_GROUPS` and `DIMENSIONS` (`explorer/public/pages.js`).
+ * - Trends offers more dimensions than the old Trends page (its 7 split values and its 6 `MOVER_DIMS`).
  *
  * <agent>
  * - U7a (Compare) and U7b (Trends) both read this file, and their `search.ts` files validate URL keys against it. Change a value here only together with both views.
  * - Which dimensions a metric allows comes from the saved query's `group.options` at run time (`GET /api/queries`), not from here: see `GroupSelect` in `shell/metrics/`.
- * - A new `Dimension` value goes into the Trends selects and the Trends URL schema with no other change. It shows disabled until a `compare_*` query accepts it.
+ * - A new `Dimension` value goes into the Trends selects and the Trends URL schema. It shows disabled until a `compare_*` query accepts it. Add its label to `GROUP_LABELS`, and add a time bucket to `TIME_DIMENSIONS` too.
  * </agent>
  */
 

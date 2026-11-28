@@ -47,6 +47,7 @@ import {
   METRIC_INFO,
   MIN_SLICE_SHARE,
   modelPlan,
+  OTHER_KEY,
   projectPlan,
   type SeriesPlan,
   shareExact,
@@ -62,7 +63,6 @@ import {
   trendsSearchFor,
   UsageSlice,
   withUnit,
-  OTHER_KEY,
 } from './usage-model'
 
 /** The saved queries of the usage cards. */
