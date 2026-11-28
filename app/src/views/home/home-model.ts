@@ -1,8 +1,9 @@
-import { formatCompact, formatNumber, formatRate, formatUsd, toNumber } from '../../data/format'
+import { formatCompact, formatNumber, formatRate, formatUsd, projectName, toNumber } from '../../data/format'
 import { GlossaryTerm } from '../../data/glossary'
 import { cachedInputShare, sumTokenParts, TOKEN_PARTS, type TokenParts } from '../../data/token-parts'
 import { FilterOrigin } from '../../shell/filters'
 import { SessionOrigin } from '../../shell/tokens/tokens'
+import { SessionSort } from '../sessions/sessions-model'
 
 type Row = Readonly<Record<string, unknown>>
 
@@ -103,6 +104,54 @@ export function topRows(rows: readonly Row[], metric: string, limit = 8, key = '
     .slice(0, limit)
     .map((row) => `${String(row[key] ?? '') || 'None'} (${formatCompact(num(row, metric))})`)
     .join(', ')
+}
+
+/**
+ * The order of the Home sessions card: the URL key `sessions` (`search.ts`).
+ * - An absent key means {@link HomeSessions.Newest}.
+ */
+export const HomeSessions = {
+  /**
+   * The newest activity first: the default sort of `sessions_list`. Title "Recent sessions".
+   */
+  Newest: 'newest',
+  /**
+   * The most fresh tokens first. Title "Largest sessions".
+   * - Fresh tokens count Claude Code and Codex. Cost counts Claude Code only, so it does not set this order.
+   */
+  Largest: 'largest',
+} as const
+export type HomeSessions = (typeof HomeSessions)[keyof typeof HomeSessions]
+
+const NEWEST_PARAMS = {} as const
+const LARGEST_PARAMS = { sort: SessionSort.FreshTokens } as const
+
+/**
+ * The `sessions_list` params of a sessions order.
+ * - Each order gives one module constant, so the query key and the memos stay stable.
+ * - The query, the Ask focus and the "Open Sessions" link use the same object. The `/sessions` URL reads the same `sort` key.
+ */
+export const sessionsParams = (order: HomeSessions): { readonly sort?: SessionSort } =>
+  order === HomeSessions.Largest ? LARGEST_PARAMS : NEWEST_PARAMS
+
+/**
+ * The name of the session list in an order: the Ask title and the list label. The card title stays "Sessions".
+ */
+export const sessionsTitle = (order: HomeSessions): string =>
+  order === HomeSessions.Largest ? 'Largest sessions' : 'Recent sessions'
+
+/**
+ * The "Ask about this" summary of the sessions card: one item per `sessions_list` row.
+ * - {@link HomeSessions.Largest} adds the exact fresh tokens of each tree, the value that sets the order.
+ */
+export function sessionsSummary(rows: readonly Row[], order: HomeSessions): string {
+  return rows
+    .map((row) => {
+      const facts = [projectName(row.project), String(row.session_id ?? '')]
+      if (order === HomeSessions.Largest) facts.push(`${formatNumber(num(row, 'fresh_tokens'))} fresh tokens`)
+      return `${String(row.title ?? '') || '(no prompt)'} (${facts.join(', ')})`
+    })
+    .join('; ')
 }
 
 /** A glossary entry name. */

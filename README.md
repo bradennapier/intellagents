@@ -78,7 +78,7 @@ Your browser opens. Choose a password, and your history starts to appear. Nothin
 
 | Screen | What it shows |
 | --- | --- |
-| **Home** | Totals for the period against the period before, usage per day, cache use, the top models, agents, projects and tools, a weekday-by-hour heatmap, and recent sessions. |
+| **Home** | Totals for the period against the period before, usage per day, cache use, the top models, agents, projects and tools, a weekday-by-hour heatmap, and the newest or largest sessions. |
 | **Sessions** | Every session with its title, project, branch, models, subagent count, tokens and cost. Sort, filter, tag and group subagents under their parent. |
 | **Session** | Three views: **Transcript** (every event and tool call, with an events rail to jump between them), **Run trace** (runs, steering and where the time went) and **Media** (every image and file of the session and its subagents). The **Session tree** opens over any view. |
 | **Search** | Full-text search over prompts, replies, thinking, tool input and tool output. |

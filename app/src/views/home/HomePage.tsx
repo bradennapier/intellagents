@@ -3,8 +3,9 @@ import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { ArrowRightIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { QueryPeriod, useGlobalFilters } from '../../data/client'
-import { formatNumber, projectName, toNumber } from '../../data/format'
+import { formatCompact, formatNumber, toNumber } from '../../data/format'
 import { Dimension, Metric } from '../../data/metrics'
+import { Segmented } from '../../gallery/components/Segmented'
 import { useCardTransition } from '../../gallery/components/useCardTransition'
 import { AgentFocusKind } from '../../shell/agent-context'
 import { Card } from '../../shell/Card'
@@ -24,13 +25,17 @@ import { ResultTable } from '../../shell/table/ResultTable'
 import { TermName, Tip } from '../../shell/tip/Tip'
 import { IgnoresNote, ViewHeader } from '../../shell/View'
 import { chartCardId } from '../compare/search'
-import { SessionResultList } from '../sessions/SessionResult'
+import { type SessionRow, SessionResultList } from '../sessions/SessionResult'
 import { AskAboutButton } from './AskAboutButton'
 import { Block, morphTo, QueryBody, TableBlocks, TableTwin, TWIN_LINE } from './HomeParts'
 import {
   type CostTotals,
   hiddenSessions,
+  HomeSessions,
   homeTotals,
+  sessionsParams,
+  sessionsSummary,
+  sessionsTitle,
   type TotalCell,
   totalCells,
   topRows,
@@ -76,7 +81,19 @@ const TOOLS_PARAMS = { group: Dimension.Tool } as const
 
 const TOOLS_HINT = { kind: ChartForm.HBar, x: ['key'], y: ['calls', 'errors', 'error_rate', 'median_ms'] } as const
 
-const RECENT_ROWS = 5
+const SESSION_ROWS = 5
+
+const SESSIONS_OPTIONS = [
+  { value: HomeSessions.Newest, label: 'Newest' },
+  { value: HomeSessions.Largest, label: 'Largest' },
+] as const
+
+/**
+ * The tag-line lead of a row in {@link HomeSessions.Largest}: the fresh tokens that set the order.
+ */
+const freshTokensLead = (row: SessionRow) => (
+  <span className="chip">{formatCompact(toNumber(row.fresh_tokens) ?? 0)} fresh tokens</span>
+)
 
 /** The value of a picked bar: the raw cell, not the axis label, which is cut at 60 characters and shows `(none)` for an empty key. */
 const pickedValue = (pick: ChartPick, column: string): string => {
@@ -267,46 +284,59 @@ function TopToolsCard() {
   )
 }
 
-/** The 5 sessions with the newest activity (`sessions_list`, first page, default sort), as the result rows of the Sessions page with no stat columns. */
-function RecentSessionsCard() {
-  const state = useQueuedQuery(HomeSlot.Sessions, HomeQuery.Sessions)
-  const recent = useMemo(
-    () => (state.data ? { ...state.data, rows: state.data.rows.slice(0, RECENT_ROWS) } : null),
+/**
+ * The first 5 session trees of `sessions_list` in the "Order" choice: the newest activity or the most fresh tokens ({@link sessionsParams}). They show as the result rows of the Sessions page with no stat columns.
+ * - A change of order replaces the history entry, as "Show" does.
+ * - While the other order loads, the Ask button is off: the old rows do not match the new title.
+ *
+ * <agent>Both orders use `HomeSlot.Sessions`, so one run happens at a time. Do not add a slot (`HOME_QUERY_LIMIT`, `query-queue.ts`).</agent>
+ */
+function SessionsCard({ order }: { order: HomeSessions }) {
+  const navigate = useNavigate({ from: '/' })
+  const params = sessionsParams(order)
+  const title = sessionsTitle(order)
+  const state = useQueuedQuery(HomeSlot.Sessions, HomeQuery.Sessions, { params })
+  const shown = useMemo(
+    () => (state.data ? { ...state.data, rows: state.data.rows.slice(0, SESSION_ROWS) } : null),
     [state.data],
   )
+  const onOrder = (next: HomeSessions) =>
+    navigate({
+      search: (previous) => ({ ...previous, sessions: next === HomeSessions.Newest ? undefined : next }),
+      replace: true,
+      resetScroll: false,
+      viewTransition: false,
+    })
   return (
     <Card
       className="home-card"
-      title="Recent sessions"
+      title="Sessions"
       actions={
         <>
-          <Link to="/sessions" className="home-link">
+          <Segmented legend="Order" options={SESSIONS_OPTIONS} value={order} onChange={onOrder} />
+          <Link to="/sessions" search={params} className="home-link">
             Open Sessions
             <ArrowRightIcon aria-hidden />
           </Link>
           <AskAboutButton
             kind={AgentFocusKind.Card}
-            title="Recent sessions"
+            title={title}
             query={state.query}
-            summary={
-              recent
-                ? recent.rows
-                    .map(
-                      (row) =>
-                        `${String(row.title ?? '') || '(no prompt)'} (${projectName(row.project)}, ${String(row.session_id ?? '')})`,
-                    )
-                    .join('; ')
-                : undefined
-            }
+            params={params}
+            summary={shown && !state.isPlaceholderData ? sessionsSummary(shown.rows, order) : undefined}
           />
         </>
       }
     >
       <IgnoresNote filters={state.ignored} />
-      <QueryBody state={state} what="recent sessions" placeholder={<TableBlocks rows={RECENT_ROWS} />}>
+      <QueryBody state={state} what="sessions" placeholder={<TableBlocks rows={SESSION_ROWS} />}>
         {() =>
-          recent?.rows.length ? (
-            <SessionResultList rows={recent.rows} label="Recent sessions" />
+          shown?.rows.length ? (
+            <SessionResultList
+              rows={shown.rows}
+              label={title}
+              {...(order === HomeSessions.Largest ? { lead: freshTokensLead } : {})}
+            />
           ) : (
             <p className="chart-empty">No sessions for these filters.</p>
           )
@@ -354,8 +384,8 @@ function UsageSection({ choice, costAvailable }: { choice: HomeChoice; costAvail
 
 /**
  * Home: a usage overview that answers how much, when, with what and on what (U20 HOME.md).
- * - Order: totals, the metric controls, "Usage per day", "Cache and context", the model, agent and project shares, "When you work", then "Top tools" and "Recent sessions".
- * - The metric and split are in the URL (`?metric=`, `?split=`, `search.ts`). The page filters apply to every card.
+ * - Order: totals, the metric controls, "Usage per day", "Cache and context", the model, agent and project shares, "When you work", then "Top tools" and "Sessions".
+ * - The metric, the split and the sessions order are in the URL (`?metric=`, `?split=`, `?sessions=`, `search.ts`). The page filters apply to every card.
  * - The four token parts are never summed into one total. Fresh tokens leave cache reads out.
  * - Every query goes through one {@link QueryQueue}: at most `HOME_QUERY_LIMIT` run at one time, the top of the page first.
  *
@@ -369,12 +399,20 @@ export function HomePage() {
   const search = homeRoute.useSearch()
   return (
     <QueryQueueProvider value={queue}>
-      <HomeContent metric={search.metric} split={search.split} />
+      <HomeContent metric={search.metric} split={search.split} sessions={search.sessions ?? HomeSessions.Newest} />
     </QueryQueueProvider>
   )
 }
 
-function HomeContent({ metric, split }: { metric: HomeMetric | undefined; split: HomeSplit | undefined }) {
+function HomeContent({
+  metric,
+  split,
+  sessions,
+}: {
+  metric: HomeMetric | undefined
+  split: HomeSplit | undefined
+  sessions: HomeSessions
+}) {
   const cost = useCostTotals()
   const costAvailable = (cost?.now ?? 0) > 0
   const choice = useMemo(() => effectiveChoice(metric, split, costAvailable), [metric, split, costAvailable])
@@ -390,7 +428,7 @@ function HomeContent({ metric, split }: { metric: HomeMetric | undefined; split:
       <TotalsTiles cost={cost} />
       <UsageSection choice={choice} costAvailable={costAvailable} />
       <TopToolsCard />
-      <RecentSessionsCard />
+      <SessionsCard order={sessions} />
     </div>
   )
 }

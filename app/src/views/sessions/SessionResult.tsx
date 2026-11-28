@@ -101,7 +101,7 @@ export interface SessionResultProps {
  * - Source order and visual order are the same: title, tags, then agent line.
  * - Inner links, chips and segments stay their own targets above the stretched title link (modern-web-guidance "card", clickable cards with independent actions).
  * - Every external link comes from the helpers of `data/project-links.ts`. The snippet, the title and every name render as text, never as HTML or Markdown.
- * <agent>The Sessions list renders it in a `<th scope="row" aria-labelledby={titleId}>`; {@link SessionResultList} renders it in a list item (Home "Recent sessions"). The host gives it the card map through {@link AgentCardHost} (`shell/agents/AgentLine.tsx`). The Sessions list puts {@link SessionFooter} in the second row of the session's `<tbody>`.</agent>
+ * <agent>The Sessions list renders it in a `<th scope="row" aria-labelledby={titleId}>`; {@link SessionResultList} renders it in a list item (Home "Sessions"). The host gives it the card map through {@link AgentCardHost} (`shell/agents/AgentLine.tsx`). The Sessions list puts {@link SessionFooter} in the second row of the session's `<tbody>`.</agent>
  */
 export function SessionResult({ row, card, showOrigin, showFlags = true, titleId, lead }: SessionResultProps) {
   const id = text(row.session_id)
@@ -284,11 +284,22 @@ export function SessionFooter({
 }
 
 /**
- * Session rows with no stat columns, for a card on another page (Home "Recent sessions"): a list of {@link SessionResult}s that loads their cards in one call.
+ * Session rows with no stat columns, for a card on another page (Home "Sessions"): a list of {@link SessionResult}s that loads their cards in one call.
  * - Each item holds the header, the description and the footer of a session. The items show only with their cards (spec v04); until then each is a quiet block. The snippet line hides when the list is narrower than 560 px (session-result.css `@container session-results`).
  * - The origin chip shows when the global origin filter is "all".
  */
-export function SessionResultList({ rows, label }: { rows: readonly SessionRow[]; label: string }) {
+export function SessionResultList({
+  rows,
+  label,
+  lead,
+}: {
+  rows: readonly SessionRow[]
+  label: string
+  /**
+   * The {@link SessionResultProps.lead} items of each row, for example the value that sets the order of the list.
+   */
+  lead?: (row: SessionRow) => ReactNode
+}) {
   const ids = useMemo(() => rows.map((row) => text(row.session_id)), [rows])
   const cards = useSessionCards(ids)
   const { settingsFor } = useProjectSettings()
@@ -313,7 +324,14 @@ export function SessionResultList({ rows, label }: { rows: readonly SessionRow[]
           const settings = settingsFor(text(row.project))
           return (
             <li key={id}>
-              <SessionResult row={row} card={card} cardState={state} settings={settings} showOrigin={showOrigin} />
+              <SessionResult
+                row={row}
+                card={card}
+                cardState={state}
+                settings={settings}
+                showOrigin={showOrigin}
+                lead={lead?.(row)}
+              />
               {descriptionText(row, card) ? (
                 <div className="sr-desc-zone">
                   <SessionDescription row={row} card={card} />

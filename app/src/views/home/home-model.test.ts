@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { FilterOrigin } from '../../shell/filters'
-import { hiddenSessions, homeTotals, type TotalCell, totalCells } from './home-model'
+import { SessionSort } from '../sessions/sessions-model'
+import {
+  hiddenSessions,
+  HomeSessions,
+  homeTotals,
+  sessionsParams,
+  sessionsSummary,
+  sessionsTitle,
+  type TotalCell,
+  totalCells,
+} from './home-model'
+import { homeSearchSchema } from './search'
 
 const parts = (input: number, cacheWrite: number, cacheRead: number, output: number) => ({
   input_tokens: input,
@@ -135,5 +146,41 @@ describe('totalCells cost', () => {
       'Tool errors',
       'Cost',
     ])
+  })
+})
+
+describe('the sessions order', () => {
+  it('sorts Largest by fresh tokens and keeps the query default for Newest', () => {
+    expect(sessionsParams(HomeSessions.Largest)).toEqual({ sort: SessionSort.FreshTokens })
+    expect(sessionsParams(HomeSessions.Newest)).toEqual({})
+  })
+
+  it('gives the same params object on each call, so the query key and the memos stay stable', () => {
+    expect(sessionsParams(HomeSessions.Largest)).toBe(sessionsParams(HomeSessions.Largest))
+    expect(sessionsParams(HomeSessions.Newest)).toBe(sessionsParams(HomeSessions.Newest))
+  })
+
+  it('names the list for the Ask title and the list label', () => {
+    expect(sessionsTitle(HomeSessions.Newest)).toBe('Recent sessions')
+    expect(sessionsTitle(HomeSessions.Largest)).toBe('Largest sessions')
+  })
+
+  it('adds the fresh tokens of each tree to the Ask summary only for Largest', () => {
+    const rows = [
+      { title: 'Fix the cart', project: 'storefront', session_id: 'a1', fresh_tokens: 200_600 },
+      { title: '', project: '', session_id: 'b2', fresh_tokens: '97500' },
+    ]
+    expect(sessionsSummary(rows, HomeSessions.Largest)).toBe(
+      'Fix the cart (storefront, a1, 200,600 fresh tokens); (no prompt) (No project, b2, 97,500 fresh tokens)',
+    )
+    expect(sessionsSummary(rows, HomeSessions.Newest)).toBe(
+      'Fix the cart (storefront, a1); (no prompt) (No project, b2)',
+    )
+  })
+
+  it('reads the order from the URL and drops an unknown value', () => {
+    expect(homeSearchSchema.parse({ sessions: 'largest' })).toEqual({ sessions: HomeSessions.Largest })
+    expect(homeSearchSchema.parse({ sessions: 'x' })).toEqual({})
+    expect(homeSearchSchema.parse({})).toEqual({})
   })
 })
