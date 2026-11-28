@@ -159,7 +159,9 @@ function ReadyDock({
   const error = catalogError
     ? catalogError instanceof AskHttpError && catalogError.status === 503 && /not deployed/i.test(catalogError.message)
       ? 'Ask is not deployed on this server yet.'
-      : 'The proxy model list could not refresh. Ask will try again.'
+      : catalogError instanceof AskHttpError && catalogError.status === 503 && /not connected/i.test(catalogError.message)
+        ? catalogError.message
+        : 'The proxy model list could not refresh. Ask will try again.'
     : catalogLoaded && !models.some((item) => !item.unavailableReason)
       ? 'The proxy has no chat models available.'
       : undefined

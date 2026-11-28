@@ -9,8 +9,13 @@ Usage:
 - --otlp-out FILE also writes the Claude Code telemetry of the same sessions: one OTLP/HTTP JSON logs payload, the body of
   `POST /v1/logs`. It holds an api_request event for each Claude Code model request and a tool_result event for each Claude Code
   tool call, with the transcript times, request IDs and tool_use IDs. The cost and shell duration screens read these events.
+- It also writes OUTPUT_DIR/.t3/userdata/statev2.sqlite: an invented T3 Code database. bin/idb reads it for the titles and the
+  continued and delegated session links of the showcase family (one long storefront run, SHOP-180).
+- scripts/demo/assets holds the invented screenshots that prompts and tool results embed (Media tab). They are screenshots of
+  invented HTML mockups, at most 120 KB each.
 - Every name, path, ID and text is invented. The person is Alex Rivera. The paths in the records use /home/alex.
-- The same --now, --seed and --org give the same files. A --now without a UTC offset is UTC.
+- The same --now, --seed and --org give the same files. A --now without a UTC offset is UTC. The SQLite file can differ in its
+  header bytes between Python builds (the SQLite library version); its rows are the same.
 - Standard library only. Python 3.9 or later.
 
 <agent>
@@ -21,6 +26,11 @@ Usage:
 - Ticket IDs have 3 digits, because idb_project_tickets (stack/sql/097-projects.sql) accepts only 3 or 4 digits.
 - Telemetry (--otlp-out) uses no random numbers, so the transcript files are the same with or without it. The attribute names copy real
   Claude Code events: queries/home_cost.sql and queries/compare_cost.sql read api_request, stack/sql/091-shell.sql reads tool_result.
+- Workflow agents are never rows of the session tree: queries/session_tree.sql folds kind workflow_agent into its run, as for real
+  Claude Code files. Do not give a workflow agent a parentAgentId or a native helper subagent to make it a row (owner decision A).
+- Continued and delegated sessions exist only as T3 Code links (bin/idb t3_links). A Codex child of a Claude session needs a
+  delegate() call, which records the T3 Code rows that write_t3 writes.
+- pace (story key) multiplies model request times. Only the showcase sets it, so its subagent bars are long enough to see.
 </agent>
 """
 import argparse
@@ -32,6 +42,7 @@ import json
 import os
 import random
 import re
+import sqlite3
 import string
 import sys
 from pathlib import Path
@@ -51,6 +62,12 @@ NOTICE = '<task-notification>'
 PRICES = {OPUS: (5.0, 25.0, 10.0, 0.50), SONNET: (3.0, 15.0, 6.0, 0.30)}
 """US dollars for each million tokens: (input, output, 1-hour cache write, cache read). Demo values, not a price list."""
 OTLP_SCOPE = 'com.anthropic.claude_code.events'
+ASSETS = Path(__file__).resolve().parent / 'assets'
+"""Invented screenshots (HTML mockups, see the --help text). Prompts and tool results embed them as base64, as Claude Code and Codex do."""
+IMAGE_TOKENS = 1600
+BUILTIN_AGENTS = ('general-purpose', 'Explore', 'Plan')
+"""Claude Code agent types that ship with Claude Code. Another type (code-reviewer) is a custom agent of the project."""
+_IMAGES = {}
 EPOCH = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
 """A turn prompt with this value is the completion notice of the last Workflow call of the session."""
 
@@ -76,9 +93,35 @@ def claude_folder(cwd):
 
 # ---------- story steps ----------
 
-def T(prompt, *steps, gap=None):
-    """One turn: a user prompt and the model requests that answer it. gap: minutes after the previous turn."""
-    return {'prompt': prompt, 'steps': list(steps), 'gap': gap}
+def T(prompt, *steps, gap=None, images=()):
+    """One turn: a user prompt and the model requests that answer it. gap: minutes after the previous turn.
+    images: file names in ASSETS that the user pasted into the prompt."""
+    return {'prompt': prompt, 'steps': list(steps), 'gap': gap, 'images': list(images)}
+
+
+def image_data(name):
+    """(media type, base64 text, byte count) of one file in ASSETS."""
+    if name not in _IMAGES:
+        raw = (ASSETS / name).read_bytes()
+        _IMAGES[name] = ('image/jpeg' if name.endswith('.jpg') else 'image/png', base64.b64encode(raw).decode(), len(raw))
+    return _IMAGES[name]
+
+
+def claude_image(name):
+    mime, data, _size = image_data(name)
+    return {'type': 'image', 'source': {'type': 'base64', 'media_type': mime, 'data': data}}
+
+
+def data_url(name):
+    mime, data, _size = image_data(name)
+    return f'data:{mime};base64,{data}'
+
+
+def content_tokens(content):
+    """Tokens of a tool result or prompt content: text at 4 characters each, IMAGE_TOKENS for each image."""
+    if isinstance(content, str):
+        return tok(content)
+    return sum(IMAGE_TOKENS if c.get('type') in ('image', 'input_image') else tok(c.get('text', '')) for c in content)
 
 
 def R(think=None, say=None, *calls):
@@ -97,6 +140,19 @@ def bash(cmd, out='', code=0, desc='', secs=None, timeout=None):
 
 def read(path, text, offset=None, limit=None):
     return {'kind': 'read', 'name': 'Read', 'path': path, 'text': text, 'offset': offset, 'limit': limit}
+
+
+def read_image(path, asset):
+    """A Claude Code Read of an image file. The result holds the image, as Claude Code stores it."""
+    return {'kind': 'read_image', 'name': 'Read', 'path': path, 'asset': asset}
+
+
+def delegate(title, task, steps, final, cwd, repo, branch, role='implementation', images=()):
+    """A T3 Code delegate_task call from a Claude session. T3 Code starts a new Codex session in a new thread.
+    The child runs `steps`, then answers `final`. bin/idb reads the link from the T3 Code database (kind delegated)."""
+    story = {'harness': 'codex', 'cwd': cwd, 'repo': repo, 'branch': branch, 'originator': 'T3 Code', 'source': 'vscode',
+             'thread_source': 'subagent', 'pace': 6.0, 'turns': [T(task, *steps, R(None, final), images=images)]}
+    return {'kind': 'delegate', 'name': 'mcp__t3-code__delegate_task', 'title': title, 'task': task, 'role': role, 'story': story}
 
 
 def read_missing(path):
@@ -139,9 +195,9 @@ def workflow(name, script, args, phases, summary):
     return {'kind': 'workflow', 'name': 'Workflow', 'wf_name': name, 'script': script, 'args': args, 'phases': phases, 'summary': summary}
 
 
-def sh(cmd, out='', code=0, secs=None):
-    """A Codex shell command through the exec tool."""
-    return {'kind': 'exec', 'cmd': cmd, 'out': out, 'code': code, 'secs': secs}
+def sh(cmd, out='', code=0, secs=None, image=None):
+    """A Codex shell command through the exec tool. image: a file in ASSETS that the output shows (input_image)."""
+    return {'kind': 'exec', 'cmd': cmd, 'out': out, 'code': code, 'secs': secs, 'image': image}
 
 
 def patch(path, body, add=False):
@@ -176,6 +232,8 @@ class World:
         self.counts = collections.Counter()
         self.first_ts, self.last_ts = None, None
         self.events = []
+        self.t3 = {'projects': {}, 'threads': [], 'natives': [], 'delegations': []}
+        self.showcase = None
 
     def event(self, name, when, log, attrs):
         """Keep one Claude Code telemetry event (--otlp-out). The attribute names are the names that Claude Code sends.
@@ -258,6 +316,7 @@ class ClaudeLog:
         self.pending, self.cold = 0, True
         self.tool_calls, self.last_usage, self.todos, self.notice = 0, {}, [], None
         self.prompt_id, self.parent_agent, self.workflow, self.query_source = '', '', None, 'repl_main_thread'
+        self.pace = session.get('pace', 1.0)
 
     def _record(self, kind, body, when, head=None, mid=None):
         rec = {'parentUuid': self.last_uuid, 'isSidechain': bool(self.agent_id)}
@@ -279,13 +338,15 @@ class ClaudeLog:
     def abs(self, path):
         return path if path.startswith('/') else f"{self.s['cwd']}/{path}"
 
-    def prompt(self, text, origin=None):
+    def prompt(self, text, origin=None, images=()):
         mid = {'permissionMode': 'acceptEdits'}
         if origin:
             mid['origin'] = {'kind': origin}
         self.prompt_id = self.w.uuid4()
-        self._record('user', {'message': {'role': 'user', 'content': text}}, self.t, head={'promptId': self.prompt_id}, mid=mid)
-        self.pending += tok(text)
+        content = [{'type': 'text', 'text': text}] + [claude_image(name) for name in images] if images else text
+        self._record('user', {'message': {'role': 'user', 'content': content}}, self.t, head={'promptId': self.prompt_id}, mid=mid)
+        self.pending += tok(text) + IMAGE_TOKENS * len(images)
+        self.w.counts['images'] += len(images)
         self.t += seconds(self.w.pick(0.5, 1.8))
 
     def turn(self, turn):
@@ -301,7 +362,9 @@ class ClaudeLog:
                     f"<status>completed</status>\n<summary>Workflow \"{notice['name']}\" completed. {notice['agents']} agents finished.</summary>\n"
                     f"<note>The run results are in {notice['dir']}/journal.jsonl.</note>\n</task-notification>")
             origin = 'task-notification'
-        self.prompt(text, origin)
+        if self.s.get('t3') is not None and not self.agent_id:
+            self.s['t3']['ordinal'] += 1
+        self.prompt(text, origin, turn.get('images', ()))
         for step in turn['steps']:
             self.request(step)
         hook = self.s['hooks'].get('Stop')
@@ -336,7 +399,7 @@ class ClaudeLog:
         thinking = tok(step['think']) * 5 + w.rng.randint(40, 320) if step['think'] else 0
         out = thinking + int(tok(step['say']) * 1.2) + sum(tok(json.dumps(b.get('input', ''))) for b in blocks) + w.rng.randint(20, 160)
         usage = self._usage(out)
-        ttft, gen = w.pick(1.1, 3.4), out / w.pick(55, 95)
+        ttft, gen = w.pick(1.1, 3.4) * self.pace, out / w.pick(55, 95) * self.pace
         msg_id, req_id = 'msg_01' + w.chars(B62, 22), 'req_011C' + w.chars(B62, 20)
         call_uuid = {}
         for index, block in enumerate(blocks):
@@ -354,7 +417,7 @@ class ClaudeLog:
             w.event('tool_result', end, self, self.tool_attrs(call, content, error, req_id, (end - call_start).total_seconds()))
             self._record('user', {'message': {'role': 'user', 'content': [{'tool_use_id': call['id'], 'type': 'tool_result', 'content': content, 'is_error': error}]}},
                          end, mid={'toolUseResult': result, 'sourceToolAssistantUUID': call_uuid[call['id']]})
-            self.pending += tok(content if isinstance(content, str) else json.dumps(content)) + w.rng.randint(20, 160)
+            self.pending += content_tokens(content) + w.rng.randint(20, 160)
             self.tool_calls += 1
             w.counts['claude_tool_calls'] += 1
             w.counts['tool_errors'] += int(error)
@@ -395,7 +458,10 @@ class ClaudeLog:
 
     def tool_input(self, call):
         kind = call['kind']
-        if kind in ('read', 'read_missing'):
+        if kind == 'delegate':
+            return {'title': call['title'], 'task': call['task'], 'role': call['role'], 'isolation': 'shared', 'mode': 'async',
+                    'target': {'driverKind': 'codex', 'model': CODEX_MODEL}}
+        if kind in ('read', 'read_missing', 'read_image'):
             spec = {'file_path': self.abs(call['path'])}
             if call.get('offset'):
                 spec['offset'] = call['offset']
@@ -451,6 +517,14 @@ class ClaudeLog:
             content = '\n'.join(f'{n:>6}\t{line}' for n, line in enumerate(chosen, first))
             result = {'type': 'text', 'file': {'filePath': path, 'content': '\n'.join(chosen), 'numLines': len(chosen), 'startLine': first, 'totalLines': len(lines)}}
             return call, content, False, result, start + quick
+        if kind == 'read_image':
+            mime, data, size = image_data(call['asset'])
+            w.counts['images'] += 1
+            result = {'type': 'image', 'file': {'base64': data, 'type': mime, 'originalSize': size,
+                                                'dimensions': {'originalWidth': 1200, 'originalHeight': 760, 'displayWidth': 1200, 'displayHeight': 760}}}
+            return call, [claude_image(call['asset'])], False, result, start + quick
+        if kind == 'delegate':
+            return self.run_delegate(call, start)
         if kind == 'read_missing':
             text = f"File does not exist. Note: your current working directory is {self.s['cwd']}."
             return call, text, True, 'Error: ' + text, start + quick
@@ -512,12 +586,13 @@ class ClaudeLog:
         aid = w.agent_id()
         child = ClaudeLog(w, s, s['dir'] / s['id'] / 'subagents' / f'agent-{aid}.jsonl', start + seconds(w.pick(0.3, 0.9)), call['model'],
                           agent_id=aid, depth=self.depth + 1, base_tokens=w.rng.randint(9000, 15000))
-        child.parent_agent, child.query_source = self.agent_id, f"agent:builtin:{call['type']}"
+        builtin = call['type'] in BUILTIN_AGENTS
+        child.parent_agent, child.query_source = self.agent_id, f"agent:{'builtin' if builtin else 'custom'}:{call['type']}"
         child.prompt(call['prompt'])
         for step in call['steps']:
             child.request(step)
         child.request(R(None, call['report']))
-        meta = {'agentType': call['type'], 'description': call['desc'], 'isBuiltIn': True, 'finished': True, 'model': call['model'],
+        meta = {'agentType': call['type'], 'description': call['desc'], 'isBuiltIn': builtin, 'finished': True, 'model': call['model'],
                 'spawnDepth': self.depth + 1, 'toolUseId': call['id'], 'requestNonInteractive': True}
         if self.agent_id:
             meta['parentAgentId'] = self.agent_id
@@ -532,6 +607,21 @@ class ClaudeLog:
                   'totalTokens': u['input_tokens'] + u['cache_creation_input_tokens'] + u['cache_read_input_tokens'] + u['output_tokens'],
                   'totalToolUseCount': child.tool_calls, 'usage': u}
         return call, [{'type': 'text', 'text': call['report']}], False, result, child.t + seconds(w.pick(0.2, 0.6))
+
+    def run_delegate(self, call, start):
+        """T3 Code starts the child Codex session a few seconds after the call. The call returns at once (mode async)."""
+        w, t3 = self.w, self.s['t3']
+        child_thread = f"thread:delegate-task:subtask%3A{t3['thread']}%3A{w.uuid4()}"
+        task_id = 'task:' + w.hex(20)
+        begin = start + seconds(w.pick(2.5, 5.0))
+        native, end = build_codex(w, call['story'], begin)
+        w.t3['delegations'].append({'parent_thread': t3['thread'], 'ordinal': t3['ordinal'], 'child_thread': child_thread, 'task_id': task_id,
+                                    'native': native, 'title': call['title'], 'task': call['task'], 'started': begin, 'completed': end,
+                                    'cwd': call['story']['cwd'], 'branch': call['story']['branch'], 'repo': call['story']['repo']})
+        w.counts['delegated_sessions'] += 1
+        text = json.dumps({'taskId': task_id, 'threadId': child_thread, 'title': call['title'], 'status': 'running', 'mode': 'async',
+                           'driverKind': 'codex'}, ensure_ascii=False)
+        return call, [{'type': 'text', 'text': text}], False, [{'type': 'text', 'text': text}], start + seconds(w.pick(0.8, 1.6))
 
     def run_workflow(self, call, start):
         """Launch a Workflow run: agent files and journal.jsonl in subagents/workflows/<run id>/. The call returns at once.
@@ -599,14 +689,15 @@ def claude_version(days_ago):
     return '2.4.' + str(max(0, 12 - int(days_ago) // 2)), 'Agent'
 
 
-def build_claude(world, story, start):
+def build_claude(world, story, start, t3=None):
+    """Write one Claude Code main session. t3: the shared T3 Code thread dict of a session that T3 Code drives (showcase)."""
     sid = world.uuid4()
     days_ago = (world.now - start).total_seconds() / 86400
     version, agent_tool = claude_version(days_ago)
     folder = world.out / '.claude' / 'projects' / claude_folder(story['cwd'])
     session = {'id': sid, 'cwd': story['cwd'], 'branch': story.get('branch', 'main'), 'version': version, 'entrypoint': story.get('entrypoint', 'cli'),
                'dir': folder, 'files': {}, 'hooks': story.get('hooks', {}), 'agent_tool': agent_tool,
-               'repo': re.search(r'/projects/([^/]+)', story['cwd']).group(1),
+               'repo': story.get('repo') or re.search(r'/projects/([^/]+)', story['cwd']).group(1), 't3': t3, 'pace': story.get('pace', 1.0),
                'terminal': ('ghostty', 'ghostty', 'vscode', 'tmux')[int(hashlib.sha256(sid.encode()).hexdigest()[:2], 16) % 4]}
     log = ClaudeLog(world, session, folder / f'{sid}.jsonl', start, story.get('model', OPUS))
     for turn in story['turns']:
@@ -658,6 +749,8 @@ class CodexLog:
             payload['thread_source'] = 'subagent'
             payload['agent_nickname'] = info['nickname']
             payload['agent_path'] = f"/root/{info['task_name']}"
+        if story.get('thread_source') and not self.parent:
+            payload['thread_source'] = story['thread_source']
         payload['git'] = {'commit_hash': story['commit'], 'branch': story.get('branch', 'main'), 'repository_url': story['repo_url']}
         self.add('session_meta', payload, self.t)
         self.t += seconds(w.pick(0.2, 0.6))
@@ -675,8 +768,8 @@ class CodexLog:
                    "  <sandbox_mode>workspace-write</sandbox_mode>\n  <network_access>restricted</network_access>\n  <shell>zsh</shell>\n</environment_context>")
             self.message('user', env, None)
             self.pending += tok(env)
-        self.message('user', turn['prompt'], None)
-        self.pending += tok(turn['prompt'])
+        self.message('user', turn['prompt'], None, turn.get('images', ()))
+        self.pending += tok(turn['prompt']) + IMAGE_TOKENS * len(turn.get('images', ()))
         self.add('turn_context', {'turn_id': self.turn_id, 'cwd': story['cwd'], 'approval_policy': 'on-request',
                                   'sandbox_policy': {'type': 'workspace-write', 'network_access': False, 'exclude_tmpdir_env_var': False, 'exclude_slash_tmp': False},
                                   'model': story.get('model', CODEX_MODEL), 'effort': story.get('effort', 'medium'), 'summary': 'auto'}, self.t)
@@ -686,9 +779,11 @@ class CodexLog:
         self.add('event_msg', {'type': 'task_complete', 'turn_id': self.turn_id, 'last_agent_message': last,
                                'duration_ms': int((self.t - started).total_seconds() * 1000)}, self.t)
 
-    def message(self, role, text, phase):
+    def message(self, role, text, phase, images=()):
         payload = {'type': 'message', 'id': 'msg_' + self.w.hex(48), 'role': role,
-                   'content': [{'type': 'input_text' if role == 'user' else 'output_text', 'text': text}]}
+                   'content': [{'type': 'input_text' if role == 'user' else 'output_text', 'text': text}]
+                   + [{'type': 'input_image', 'image_url': data_url(name)} for name in images]}
+        self.w.counts['images'] += len(images)
         if phase:
             payload['phase'] = phase
         self.add('response_item', payload, self.t)
@@ -696,13 +791,13 @@ class CodexLog:
     def response(self, step):
         w = self.w
         reason, say, calls = step['think'], step['say'], step['calls']
-        ttft = w.pick(0.8, 2.6)
+        ttft = w.pick(0.8, 2.6) * self.story.get('pace', 1.0)
         self.t += seconds(ttft)
         if reason:
             self.add('response_item', {'type': 'reasoning', 'id': 'rs_' + w.hex(48), 'summary': [{'type': 'summary_text', 'text': reason}],
                                        'encrypted_content': 'gAAAAAB' + base64.urlsafe_b64encode(bytes(w.rng.getrandbits(8) for _ in range(w.rng.randint(240, 900)))).decode()}, self.t)
         if say:
-            self.t += seconds(tok(say) / w.pick(60, 110))
+            self.t += seconds(tok(say) / w.pick(60, 110) * self.story.get('pace', 1.0))
             self.message('assistant', say, 'commentary' if calls else 'final_answer')
         made = []
         for call in calls:
@@ -754,6 +849,10 @@ class CodexLog:
                       'original_token_count': tok(call['out']), 'output': call['out']}
             output = [{'type': 'input_text', 'text': f'Script completed\nWall time {secs:.1f} seconds\nOutput:\n'},
                       {'type': 'input_text', 'text': json.dumps(result, ensure_ascii=False, separators=(',', ':'))}]
+            if call.get('image'):
+                output.append({'type': 'input_image', 'image_url': data_url(call['image']), 'detail': 'auto'})
+                self.pending += IMAGE_TOKENS
+                w.counts['images'] += 1
             self.add('response_item', {'type': 'custom_tool_call_output', 'id': 'ctco_' + w.hex(40), 'call_id': call['call_id'], 'output': output}, self.t)
             self.pending += tok(call['out']) + 40
             w.counts['codex_tool_calls'] += 1
@@ -801,13 +900,14 @@ def schedule(world, stories):
     """A start time for each story, in story order.
     - recent=H: H hours before --now.
     - weekend=True: a Saturday or a Sunday. All other stories: weekdays in the 29 days before the day of --now.
-    - Hours are between 09:00 and 18:30 in the local time of --now."""
+    - Hours are between 09:00 and 18:30 in the local time of --now.
+    - showcase=True: the last weekday before the day of --now, at 09:35."""
     tz, rng = world.tz, world.rng
     today = world.now.astimezone(tz).date()
     days = [today - datetime.timedelta(days=d) for d in range(29, 0, -1)]
     weekdays = [d for d in days if d.weekday() < 5]
     weekends = [d for d in days if d.weekday() >= 5]
-    regular = [s for s in stories if not s.get('recent') and not s.get('weekend')]
+    regular = [s for s in stories if not s.get('recent') and not s.get('weekend') and not s.get('showcase')]
     weekend = [s for s in stories if s.get('weekend')]
     date_of = {}
     for index, story in enumerate(regular):
@@ -828,6 +928,11 @@ def schedule(world, stories):
     for story in stories:
         if story.get('recent'):
             starts[id(story)] = world.now - datetime.timedelta(hours=story['recent'], minutes=rng.uniform(0, 6))
+        if story.get('showcase'):
+            day = today - datetime.timedelta(days=1)
+            while day.weekday() >= 5:
+                day -= datetime.timedelta(days=1)
+            starts[id(story)] = datetime.datetime(day.year, day.month, day.day, 9, 35, tzinfo=tz)
     return [(story, starts[id(story)]) for story in stories]
 
 
@@ -1821,7 +1926,8 @@ def render_current(data: dict, units: str) -> str:
     not_found = {
         'harness': 'claude', 'cwd': WX, 'branch': 'fix/city-not-found', 'hooks': {'Stop': 'ok'},
         'turns': [
-            T('`weather Atlantis` crashes with a KeyError instead of saying the city doesn\'t exist. Can you make it print a proper error?',
+            T('`weather Atlantis` crashes with a KeyError instead of saying the city doesn\'t exist. Screenshot of my terminal: [Image #1]. '
+              'Can you make it print a proper error?',
               R(None, None, bash('uv run weather Atlantis', trace, code=1, desc='Reproduce the crash', secs=1.1),
                 bash('uv run weather Atlantis --json', '{\n  "cod": "404",\n  "message": "city not found"\n}', desc='See the raw API response', secs=0.9)),
               R('The API answers 404 with {"cod": "404", "message": "city not found"}, and fetch_current never checks the status. '
@@ -1851,7 +1957,8 @@ def render_current(data: dict, units: str) -> str:
                 bash('uv run weather Atlantis', "Error: No city named 'Atlantis' was found.", code=1, desc='Check the new error message', secs=0.9)),
               R(None, '`weather Atlantis` now prints `Error: No city named \'Atlantis\' was found.` and exits with code 1, with no traceback.\n\n'
                       '- `api.py`: a 404 raises the new `CityNotFound`. Other HTTP errors now raise through `raise_for_status()` instead of failing later in the formatter.\n'
-                      '- `cli.py`: turns `CityNotFound` into a `click.ClickException`.\n- New test `test_unknown_city_raises`. All 25 tests pass.')),
+                      '- `cli.py`: turns `CityNotFound` into a `click.ClickException`.\n- New test `test_unknown_city_raises`. All 25 tests pass.'),
+              images=['terminal-keyerror.png']),
         ],
     }
 
@@ -1924,7 +2031,8 @@ def save(key: str, data: dict) -> None:
     py39 = {
         'harness': 'claude', 'cwd': WX, 'branch': 'fix/py39-annotations',
         'turns': [
-            T('CI fails on the Python 3.9 job: "TypeError: unsupported operand type(s) for |: \'type\' and \'NoneType\'". We still support 3.9 until March.',
+            T('CI fails on the Python 3.9 job, see [Image #1]: "TypeError: unsupported operand type(s) for |: \'type\' and \'NoneType\'". '
+              'We still support 3.9 until March.',
               R(None, None, bash('uv run --python 3.9 pytest -q', 'ImportError while loading conftest \'/home/alex/projects/weather-cli/tests/conftest.py\'.\n'
                                  'tests/conftest.py:3: in <module>\n    from weather.api import fetch_current\nweather/api.py:5: in <module>\n    from weather import cache\n'
                                  'weather/cache.py:19: in <module>\n    def load(key: str, max_age: float = MAX_AGE_SECONDS) -> dict | None:\n'
@@ -1940,7 +2048,8 @@ def save(key: str, data: dict) -> None:
               R(None, 'Fixed: `weather/cache.py` was the only module with an `X | None` annotation (`load() -> dict | None`, added with the WX-121 cache). '
                       'It now starts with `from __future__ import annotations`, so Python 3.9 keeps annotations as strings and never evaluates the `|`.\n\n'
                       'All 27 tests pass on 3.9 and 3.12. To catch this earlier, you could set `target-version = "py39"` in the ruff config: rule UP007 then stops '
-                      'suggesting `X | None` for 3.9 code.')),
+                      'suggesting `X | None` for 3.9 code.'),
+              images=['ci-py39-failed.png']),
         ],
     }
 
@@ -2767,6 +2876,11 @@ for (const pre of document.querySelectorAll<HTMLPreElement>(".prose pre")) {
                 edit('src/components/Prose.astro', '    border-radius: 8px;\n  }\n', '    border-radius: 8px;\n  }\n  .prose :global(.copy-code) {\n'
                      '    position: absolute;\n    top: 8px;\n    right: 8px;\n    font-size: 12px;\n  }\n')),
               R(None, None, bash('pnpm build', astro_build, desc='Build the site', secs=9.0)),
+              R(None, None, bash('pnpm preview --port 4321 >/dev/null 2>&1 & sleep 2; pnpm exec playwright screenshot --viewport-size=1200,760 '
+                                 'http://localhost:4321/weather-cli/getting-started/ .screenshots/getting-started.png',
+                                 'Navigating to http://localhost:4321/weather-cli/getting-started/\nCapturing screenshot into .screenshots/getting-started.png',
+                                 desc='Take a screenshot of the built page', secs=6.5)),
+              R(None, None, read_image('.screenshots/getting-started.png', 'docs-getting-started.png')),
               R(None, 'Every code block inside `Prose` now gets a **Copy** button in its top-right corner. It copies the code text and shows "Copied" for 1.5 seconds.\n\n'
                       '- `src/scripts/copy-code.ts` adds the buttons. Astro bundles it once, so it does not repeat on each page.\n'
                       '- `Prose.astro` imports the script and positions the button.\n\nThe site builds. There was no `CodeBlock` component to change: '
@@ -2810,6 +2924,704 @@ for (const pre of document.querySelectorAll<HTMLPreElement>(".prose pre")) {
             'codex_typo': codex_typo}
 
 
+def lighthouse(url, scores, metrics):
+    rows = '\n'.join(f'  {name:<26}{value}' for name, value in metrics)
+    return (f'Lighthouse 12.8.2 · mobile (Moto G Power, slow 4G) · {url}\n\n'
+            f"  Performance               {scores[0]}\n  Accessibility             {scores[1]}\n  Best Practices            {scores[2]}\n\n{rows}\n\n"
+            f'  Report: .lighthouse/{url.rsplit("/", 1)[-1].replace("?", "_").replace("=", "-")}.html')
+
+
+def showcase_stories(org):
+    """The showcase family: one long T3 Code thread on the storefront (SHOP-180) with a continued session, 11 native subagents
+    (3 at once, 2 nested), 2 Workflow runs, 4 delegated Codex sessions (one with 2 Codex children) and the pasted screenshots.
+    <agent>The schedule gives it the last weekday before --now at 09:35 local time (schedule, showcase=True).</agent>"""
+    o = lambda text: text.replace('@ORG@', org)
+    wt = f'{HOME}/.t3/worktrees/storefront/t3-5c1e9a20'
+    branch = 'feat/SHOP-180-checkout-v2'
+    flags = '''import { cookies } from "next/headers";
+
+export const FLAGS = {
+  search_v2: { default: true, description: "Postgres full-text search" },
+  dark_mode: { default: true, description: "Theme toggle in the header (SHOP-142)" },
+} as const;
+
+export type Flag = keyof typeof FLAGS;
+
+export async function isOn(flag: Flag): Promise<boolean> {
+  const override = (await cookies()).get(`flag_${flag}`)?.value;
+  return override ? override === "1" : FLAGS[flag].default;
+}
+'''
+    page = '''import { CheckoutProvider } from "./CheckoutProvider";
+import { StepRouter } from "./StepRouter";
+
+export default async function CheckoutPage() {
+  return (
+    <CheckoutProvider>
+      <StepRouter />
+    </CheckoutProvider>
+  );
+}
+'''
+    types = '''export type CheckoutStep = "cart" | "shipping" | "payment" | "processing" | "confirmation";
+export type PaymentMethod = "card" | "saved_card";
+
+export interface CheckoutContext {
+  items: { id: string; price: number; quantity: number }[];
+  email?: string;
+  address?: Address;
+  payment?: { method: PaymentMethod; last4?: string };
+  error?: string;
+}
+'''
+    one_page = '''"use client";
+
+import { useCheckout } from "./CheckoutProvider";
+import { ContactSection } from "./sections/ContactSection";
+import { ShippingSection } from "./sections/ShippingSection";
+import { PaymentSection } from "./sections/PaymentSection";
+import { formatPrice } from "@/lib/money";
+
+/** SHOP-180 design C: one page, sections that collapse when they are complete, express payment first. */
+export function OnePageCheckout() {
+  const { state, send, total } = useCheckout();
+  const complete = (section: "contact" | "shipping") => state.context.done.includes(section);
+  return (
+    <div className="one-page-checkout">
+      <h1>Checkout</h1>
+      <div className="express">
+        <button type="button" onClick={() => send({ type: "PAY", method: "express" })}>Pay in one tap</button>
+        <button type="button" onClick={() => send({ type: "PAY", method: "saved_card" })}>Pay with saved card</button>
+      </div>
+      <p className="or">or fill in your details</p>
+      <ContactSection collapsed={complete("contact")} />
+      <ShippingSection collapsed={complete("shipping")} />
+      <PaymentSection />
+      <button type="submit" className="place-order" onClick={() => send({ type: "SUBMIT" })}>
+        Place order — {formatPrice(total)}
+      </button>
+      <p className="fine-print">We'll email the receipt to you.</p>
+    </div>
+  );
+}
+'''
+    vitest_fail = vitest(wt, [' ✓ src/lib/money.test.ts (6 tests) 6ms', ' ✓ src/app/checkout/machine.test.ts (9 tests) 22ms',
+                              ' ❯ src/app/checkout/OnePageCheckout.test.tsx (4 tests | 1 failed) 131ms',
+                              '   ✓ OnePageCheckout > collapses complete sections 38ms', '   ✓ OnePageCheckout > shows express payment first 21ms',
+                              '   × OnePageCheckout > shows the total on the order button 44ms',
+                              '     → Unable to find an accessible element with the role "button" and name "Place order · $15.40"',
+                              '   ✓ OnePageCheckout > sends SUBMIT 19ms', ' ✓ 6 other test files (31 tests)'],
+                         failed=1, passed=49, files=(1, 8), secs='3.42',
+                         detail=' FAIL  src/app/checkout/OnePageCheckout.test.tsx > OnePageCheckout > shows the total on the order button\n'
+                                'TestingLibraryElementError: Unable to find an accessible element with the role "button" and name "Place order · $15.40"\n\n'
+                                'Here are the accessible roles:\n\n  button:\n\n  Name "Pay in one tap":\n  Name "Pay with saved card":\n  Name "Place order — $15.40":\n\n'
+                                ' ❯ src/app/checkout/OnePageCheckout.test.tsx:44:19')
+    e2e_fail = ('Running 14 tests using 4 workers\n\n  ✓   1 [chromium] › e2e/cart.spec.ts:4:5 › updates the quantity (2.1s)\n'
+                '  ✓   2 [chromium] › e2e/checkout-v2.spec.ts:8:5 › collapses contact after a valid email (3.4s)\n'
+                '  ✓   3 [chromium] › e2e/checkout-v2.spec.ts:19:5 › validates the postal code (2.9s)\n'
+                '  ✘   4 [chromium] › e2e/checkout-v2.spec.ts:41:7 › pays with a saved card (6.2s)\n'
+                '  ✓   5 [chromium] › e2e/product.spec.ts:3:5 › add to cart updates the badge (1.8s)\n  …\n\n'
+                '  1) [chromium] › e2e/checkout-v2.spec.ts:41:7 › pays with a saved card ──────────────────────────\n\n'
+                "    Error: Timed out 5000ms waiting for expect(locator).toBeVisible()\n\n    Locator: getByText('Order 10428 is confirmed')\n"
+                '    Expected: visible\n    Received: <element(s) not found>\n\n      47 |   await page.getByRole("button", { name: /place order/i }).click();\n'
+                "    > 48 |   await expect(page.getByText('Order 10428 is confirmed')).toBeVisible();\n         |                                                           ^\n\n"
+                '  1 failed\n    [chromium] › e2e/checkout-v2.spec.ts:41:7 › pays with a saved card\n  13 passed (38.6s)')
+    funnel = ('checkout funnel · 2026-09-28 to 2026-11-22 · storefront production\n\n'
+              'step            sessions   from previous   mobile   desktop\n'
+              'cart             18,420         —           11,604     6,816\n'
+              'shipping         11,236       61.0%          6,612     4,624\n'
+              'payment           8,104       72.1%          4,431     3,673\n'
+              'order             6,391       78.9%          3,301     3,090\n\n'
+              'cart → order: 34.7% (mobile 28.4%, desktop 45.3%)\n'
+              'largest drop: cart → shipping on mobile (57.0% continue)\n'
+              'median time cart → order: 4 min 12 s (mobile 5 min 03 s)')
+    prototypes = [
+        ('Prototype', [
+            ('design A baseline', 'Measure design A (the current three-step checkout) as the baseline: Lighthouse mobile on /checkout/shipping, and the '
+                                  'replayed funnel of 400 recorded sessions. Report LCP, INP (lab estimate), CLS, steps, fields shown, and the replay completion rate.',
+             [R(None, None, bash('pnpm lighthouse http://localhost:3000/checkout/shipping --preset=mobile --quiet',
+                                 lighthouse('http://localhost:3000/checkout/shipping', (71, 89, 96), [('Largest Contentful Paint', '3.6 s'), ('Total Blocking Time', '240 ms'),
+                                            ('Cumulative Layout Shift', '0.08'), ('Interaction to Next Paint (est.)', '260 ms')]), desc='Run Lighthouse on design A', secs=84)),
+              R(None, None, bash('pnpm analytics:replay --design a --sessions 400', 'replayed 400 sessions against design a\ncompleted: 139 (34.8%)\n'
+                                 'median steps to order: 3 pages, 14 fields\nabandon points: shipping form 41%, payment page 19%', desc='Replay recorded sessions', secs=566))],
+             'Design A (baseline): Lighthouse mobile 71 performance, 89 accessibility. LCP 3.6 s, TBT 240 ms, CLS 0.08, INP est. 260 ms. '
+             '3 pages, 14 fields. Replay completion 34.8% (139 of 400). Most abandons on the shipping form (41%).'),
+            ('design B two columns', 'Build design B (two columns, everything on one scroll, sticky summary) at /checkout?design=b from the mockup in '
+                                     'src/app/checkout/prototypes/design-b.tsx, then measure it like the baseline. Do not touch the production route.',
+             [R(None, None, read('src/app/checkout/prototypes/design-b.tsx', '/** SHOP-180 prototype: design B, two columns. Not for production. */\n'
+                                 'export function DesignB() {\n  return (\n    <div className="proto-b">\n      <section>{/* contact, shipping, payment */}</section>\n'
+                                 '      <aside className="sticky-summary" />\n    </div>\n  );\n}\n')),
+              R(None, None, bash('pnpm lighthouse "http://localhost:3000/checkout?design=b" --preset=mobile --quiet',
+                                 lighthouse('http://localhost:3000/checkout?design=b', (79, 94, 96), [('Largest Contentful Paint', '2.8 s'), ('Total Blocking Time', '150 ms'),
+                                            ('Cumulative Layout Shift', '0.12'), ('Interaction to Next Paint (est.)', '190 ms')]), desc='Run Lighthouse on design B', secs=81)),
+              R(None, None, bash('pnpm analytics:replay --design b --sessions 400', 'replayed 400 sessions against design b\ncompleted: 158 (39.5%)\n'
+                                 'median steps to order: 1 page, 13 fields\nabandon points: payment section 33%, address 21%\nnote: sticky summary covers the pay button below 700 px height',
+                                 desc='Replay recorded sessions', secs=611))],
+             'Design B (two columns): Lighthouse 79 / 94. LCP 2.8 s, TBT 150 ms, CLS 0.12 (the sticky summary shifts on load). INP est. 190 ms. '
+             '1 page, 13 fields. Replay completion 39.5%. Problem: on phones under 700 px tall the sticky summary covers the pay button.'),
+            ('design C one page', 'Build design C (one page, sections collapse when complete, express payment first) at /checkout?design=c from '
+                                  'src/app/checkout/prototypes/design-c.tsx, then measure it like the baseline. Do not touch the production route.',
+             [R(None, None, read('src/app/checkout/prototypes/design-c.tsx', '/** SHOP-180 prototype: design C, one page with collapsing sections. Not for production. */\n'
+                                 'export function DesignC() {\n  return (\n    <div className="proto-c">\n      <ExpressPay />\n      <Collapsible id="contact" />\n'
+                                 '      <Collapsible id="shipping" />\n      <Collapsible id="payment" open />\n    </div>\n  );\n}\n')),
+              R(None, None, bash('pnpm lighthouse "http://localhost:3000/checkout?design=c" --preset=mobile --quiet',
+                                 lighthouse('http://localhost:3000/checkout?design=c', (88, 97, 100), [('Largest Contentful Paint', '2.2 s'), ('Total Blocking Time', '90 ms'),
+                                            ('Cumulative Layout Shift', '0.01'), ('Interaction to Next Paint (est.)', '140 ms')]), desc='Run Lighthouse on design C', secs=78)),
+              R(None, None, bash('pnpm analytics:replay --design c --sessions 400', 'replayed 400 sessions against design c\ncompleted: 171 (42.8%)\n'
+                                 'median steps to order: 1 page, 9 fields (contact and shipping prefilled for 61% of returning users)\n'
+                                 'abandon points: payment section 29%, express pay declined 6%', desc='Replay recorded sessions', secs=589))],
+             'Design C (one page): Lighthouse 88 / 97. LCP 2.2 s, TBT 90 ms, CLS 0.01, INP est. 140 ms. 1 page, 9 fields for returning users. '
+             'Replay completion 42.8%, the best of the three.'),
+        ]),
+        ('Score', [
+            ('rank the designs', 'Rank designs A, B and C from the three prototype reports of this run. Weigh replay completion 50%, Lighthouse performance 25%, '
+                                 'accessibility 15%, effort 10%. Give a table and one recommendation.', [],
+             '| Design | Replay completion | Perf | A11y | Effort | Score |\n|---|---|---|---|---|---|\n| C one page | 42.8% | 88 | 97 | medium | **0.86** |\n'
+             '| B two columns | 39.5% | 79 | 94 | low | 0.74 |\n| A three steps | 34.8% | 71 | 89 | none | 0.58 |\n\n'
+             'Recommendation: ship design C behind a flag. Expected lift: +8.0 points of completion against A in replay (34.8% to 42.8%), mostly on mobile. '
+             'Keep B\'s order summary content, but not its sticky position.'),
+        ]),
+    ]
+    review_phase = [
+        ('Review', [
+            ('security review', 'Review the checkout_v2 diff (git diff main...HEAD) for security problems: card data in logs or analytics, CSRF on the new '
+                                'PAY event endpoint, open redirects after payment. Report findings with file:line.',
+             [R(None, None, bash('git diff main...HEAD --stat', ' src/app/checkout/OnePageCheckout.tsx         | 74 ++++++\n src/app/checkout/sections/PaymentSection.tsx | 61 +++++\n'
+                                 ' src/app/api/checkout/pay/route.ts            | 48 ++++\n src/lib/analytics.ts                         | 12 +-\n 4 files changed, 189 insertions(+), 6 deletions(-)')),
+              R(None, None, bash('pnpm audit --prod && semgrep --config p/react --config p/secrets src/app/checkout src/app/api/checkout src/lib',
+                                 'No known vulnerabilities found\n\n┌──────────────┐\n│ Scan Summary │\n└──────────────┘\nRan 214 rules on 23 files: 0 findings.',
+                                 desc='Audit dependencies and scan the diff', secs=236)),
+              R(None, None, grep('track\\(|cardNumber|last4', ['src/lib/analytics.ts:31:  track("checkout_v2_payment_submitted", { method, last4: payment.last4 });',
+                                                              'src/app/checkout/sections/PaymentSection.tsx:22:  const last4 = cardNumber.slice(-4);'], path='src'))],
+             'security: 1 finding. medium, src/lib/analytics.ts:31 sends last4 to analytics. Not a PCI problem (last 4 digits are allowed), but the event does not need it. '
+             'Remove it. The pay route checks the CSRF token and the redirect target is a fixed path. No other problems.'),
+            ('accessibility review', 'Review the one-page checkout for WCAG 2.2 AA: focus order when a section collapses, the announcement of errors, '
+                                     'and the names of the express pay buttons.',
+             [R(None, None, read('src/app/checkout/sections/Collapsible.tsx', 'export function Collapsible({ id, title, done, children }: Props) {\n'
+                                 '  return (\n    <section aria-labelledby={`${id}-title`}>\n      <h2 id={`${id}-title`}>{title}</h2>\n'
+                                 '      {done ? <Summary id={id} /> : children}\n    </section>\n  );\n}\n')),
+              R(None, None, bash('pnpm exec playwright test e2e/a11y.spec.ts --grep checkout', 'Running 4 tests using 2 workers\n\n'
+                                 '  ✓ axe: /checkout (checkout_v2 on) has no violations (6.1s)\n  ✓ axe: /checkout after contact collapses (5.4s)\n'
+                                 '  ✓ keyboard: express pay buttons reachable (3.2s)\n  ✓ keyboard: focus after contact collapses (2.9s)\n\n  4 passed (2.6m)\n\n'
+                                 'Note: the focus test only checks that focus is not lost to <body> after 1 s. Manual check: focus lands on <body> at once.',
+                                 desc='Run the axe and keyboard checks', secs=171))],
+             'accessibility: 1 finding. high, src/app/checkout/sections/Collapsible.tsx:5: when a section collapses, focus stays on a removed input and goes to <body>. '
+             'Move focus to the next open section heading (tabIndex=-1). Button names and error links are fine.'),
+            ('copy and i18n review', 'Review the new checkout texts for tone and for strings that skip the i18n catalog (src/i18n/en.json).',
+             [R(None, None, grep('"[A-Z][a-z]+ [a-z]+', ['src/app/checkout/OnePageCheckout.tsx:19:        <button type="button" onClick={() => send({ type: "PAY", method: "express" })}>Pay in one tap</button>',
+                                                          'src/app/checkout/OnePageCheckout.tsx:22:      <p className="or">or fill in your details</p>'], path='src/app/checkout')),
+              R(None, None, bash('pnpm i18n:check', 'checking src/i18n/en.json against 412 source files\n3 strings without a key:\n'
+                                 '  src/app/checkout/OnePageCheckout.tsx:19 "Pay in one tap"\n  src/app/checkout/OnePageCheckout.tsx:20 "Pay with saved card"\n'
+                                 '  src/app/checkout/OnePageCheckout.tsx:22 "or fill in your details"', code=1, desc='Check strings against the i18n catalog', secs=58))],
+             'copy: 3 strings are not in src/i18n/en.json: "Pay in one tap", "Pay with saved card", "or fill in your details". Add keys under checkout.v2. Tone is fine.'),
+        ]),
+    ]
+    c1_steps = [
+        R('**Reading the form**', None, sh('sed -n 1,60p src/app/checkout/OnePageCheckout.tsx && ls src/app/checkout/sections', one_page + '\nContactSection.tsx\nPaymentSection.tsx\nShippingSection.tsx\n')),
+        R('**Splitting the work**\n\nInput validation and the payment error states touch different files. Two agents can do them at the same time.',
+          'I\'ll start two agents: one for input validation, one for the payment error states.',
+          spawn('validate_inputs', 'Ada', 'Add field validation to src/app/checkout/sections/ContactSection.tsx and ShippingSection.tsx with the zod schemas in '
+                'src/server/schemas/checkout.ts. Show the message under the field and set aria-invalid. Run the section tests.',
+                [R('**Finding the schemas**', None, sh('rg -n "email|postal|city" src/server/schemas/checkout.ts', '4:  email: z.string().email(),\n7:    postal: z.string().min(3),\n8:    city: z.string().min(1),')),
+                 R(None, None, patch('src/app/checkout/sections/ShippingSection.tsx', '@@\n-      <input id="postal" name="postal" autoComplete="postal-code" />\n'
+                                     '+      <input id="postal" name="postal" autoComplete="postal-code" aria-invalid={!!errors.postal}\n'
+                                     '+        aria-describedby={errors.postal ? "postal-error" : undefined} />\n'
+                                     '+      {errors.postal && <p id="postal-error" className="field-error">{errors.postal}</p>}')),
+                 R(None, None, sh('pnpm vitest run src/app/checkout/sections', vitest(wt, [' ✓ src/app/checkout/sections/ShippingSection.test.tsx (5 tests) 71ms',
+                                                                                            ' ✓ src/app/checkout/sections/ContactSection.test.tsx (3 tests) 40ms'],
+                                                                                      passed=8, files=(0, 2), secs='1.21'), secs=148)),
+                 R(None, None, sh('pnpm exec playwright test e2e/checkout-v2.spec.ts --grep "validates"', 'Running 2 tests using 2 workers\n  2 passed (1.4m)', secs=97))],
+                'Contact and shipping fields validate with the checkout zod schema on blur. Each error sits under its field with aria-invalid and '
+                'aria-describedby. 8 section tests pass.'),
+          spawn('test_payment_errors', 'Grace', 'Cover the payment error states of src/app/checkout/sections/PaymentSection.tsx with unit tests: card declined, '
+                'expired card, network error. Fix the component if a state is missing.',
+                [R('**Checking existing states**', None, sh('rg -n "declined|expired|network" src/app/checkout/sections/PaymentSection.tsx',
+                                                            '28:  if (error === "card_declined") return <PaymentError>Your card was declined.</PaymentError>;\n'
+                                                            '30:  if (error === "expired_card") return <PaymentError>This card has expired.</PaymentError>;')),
+                 R('**Network error is missing**', None, patch('src/app/checkout/sections/PaymentSection.tsx', '@@\n   if (error === "expired_card") return <PaymentError>This card has expired.</PaymentError>;\n'
+                                                                '+  if (error === "network") return <PaymentError retry>We could not reach the bank. Try again.</PaymentError>;')),
+                 R(None, None, sh('pnpm vitest run src/app/checkout/sections/PaymentSection.test.tsx',
+                                  vitest(wt, [' ✓ src/app/checkout/sections/PaymentSection.test.tsx (6 tests) 88ms'], passed=6, files=(0, 1), secs='0.94'), secs=131)),
+                 R(None, None, sh('pnpm exec playwright test e2e/checkout-v2.spec.ts --grep "payment error"', 'Running 3 tests using 3 workers\n  3 passed (1.6m)', secs=104))],
+                'Payment errors: declined and expired existed. I added the network state with a retry button, and 3 tests for the three states. 6 tests pass.')),
+        R(None, None, wait_agents()),
+        R('**Joining both changes**\n\nBoth agents finished. Run the whole checkout suite and the type check together.', None,
+          sh('pnpm vitest run src/app/checkout && pnpm tsc --noEmit', vitest(wt, [' ✓ 7 test files (38 tests)'], passed=38, files=(0, 7), secs='2.88'), secs=41)),
+        R(None, None, sh('pnpm build', '   ▲ Next.js 15.5.4\n\n   Creating an optimized production build ...\n ✓ Compiled successfully in 58.2s\n ✓ Linting and checking validity of types\n'
+                         ' ✓ Generating static pages (18/18)\n\nRoute (app)                                 Size  First Load JS\n├ ƒ /checkout                              7.4 kB         122 kB', secs=152)),
+    ]
+    c2_steps = [
+        R('**Writing the spec**', None, patch('e2e/checkout-v2.spec.ts', 'import { expect, test } from "@playwright/test";\n\n'
+                                              'test.use({ storageState: "e2e/.auth/returning-user.json" });\n\n'
+                                              'test("collapses contact after a valid email", async ({ page }) => {\n'
+                                              '  await page.context().addCookies([{ name: "flag_checkout_v2", value: "1", url: "http://localhost:3000" }]);\n'
+                                              '  await page.goto("/checkout");\n  await page.getByLabel("Email").fill("alex.rivera@example.com");\n'
+                                              '  await expect(page.getByRole("region", { name: "Contact" })).toContainText("alex.rivera@example.com");\n});\n', add=True)),
+        R(None, None, sh('pnpm exec playwright test e2e/checkout-v2.spec.ts', 'Running 6 tests using 3 workers\n\n  1) [chromium] › e2e/checkout-v2.spec.ts:30:5 › places an order with express pay\n\n'
+                         "    Error: strict mode violation: getByRole('button', { name: /pay/i }) resolved to 2 elements:\n"
+                         '        1) <button type="button">Pay in one tap</button>\n        2) <button type="button">Pay with saved card</button>\n\n'
+                         '  1 failed\n  5 passed (21.7s)', code=1, secs=118)),
+        R('**Fixing the locator**\n\nThe regular expression matches both express buttons. Use the exact name.', None,
+          patch('e2e/checkout-v2.spec.ts', '@@\n-  await page.getByRole("button", { name: /pay/i }).click();\n+  await page.getByRole("button", { name: "Pay in one tap", exact: true }).click();')),
+        R(None, None, sh('pnpm exec playwright test e2e/checkout-v2.spec.ts --update-snapshots', 'Running 6 tests using 3 workers\n'
+                         '  6 passed (23.4s)\n\n  1 snapshot written: e2e/checkout-v2.spec.ts-snapshots/checkout-v2-dark-chromium-linux.png', secs=126)),
+        R('**Checking the dark snapshot**', None, sh('file e2e/checkout-v2.spec.ts-snapshots/checkout-v2-dark-chromium-linux.png',
+                                                     'e2e/checkout-v2.spec.ts-snapshots/checkout-v2-dark-chromium-linux.png: PNG image data, 1200 x 760, 8-bit/color RGB, non-interlaced',
+                                                     image='checkout-v2-dark.png')),
+        R(None, None, sh('pnpm test:e2e', 'Running 14 tests using 4 workers\n  14 passed (2.9m)', secs=196)),
+    ]
+    c3_steps = [
+        R('**Measuring the payment chunk**', None, sh('pnpm build >/dev/null && pnpm size-limit', '  Checkout page (design C)\n  Size limit: 95 kB\n  Size:       131.4 kB with all dependencies, minified and gzipped\n'
+                                                     '  Loading time: 2.6 s on slow 3G\n\n  ✖ Size limit exceeded by 36.4 kB\n\n  Biggest modules:\n'
+                                                     '    address-autocomplete   41.2 kB\n    zod                    13.1 kB\n    xstate                 11.8 kB', code=1, secs=164)),
+        R('**Loading the address autocomplete on demand**\n\nIt is only needed after the shipping section opens, and returning users skip it.', None,
+          patch('src/app/checkout/sections/ShippingSection.tsx', '@@\n-import { AddressAutocomplete } from "@/components/AddressAutocomplete";\n'
+                '+const AddressAutocomplete = dynamic(() => import("@/components/AddressAutocomplete"), { ssr: false });')),
+        R(None, None, sh('pnpm build >/dev/null && pnpm size-limit', '  Checkout page (design C)\n  Size limit: 95 kB\n  Size:       88.9 kB with all dependencies, minified and gzipped\n'
+                         '  Loading time: 1.8 s on slow 3G', secs=158)),
+        R(None, None, sh('pnpm lighthouse "http://localhost:3000/checkout?design=c" --preset=mobile --quiet',
+                         lighthouse('http://localhost:3000/checkout?design=c', (90, 97, 100), [('Largest Contentful Paint', '2.0 s'), ('Total Blocking Time', '80 ms'),
+                                    ('Cumulative Layout Shift', '0.01')]), secs=87)),
+    ]
+    c4_steps = [
+        R('**Finding the flag docs**', None, sh('rg -n "dark_mode|search_v2" src/content/docs', 'src/content/docs/storefront/feature-flags.md:12:| `dark_mode` | on | Theme toggle in the header. |\n'
+                                                'src/content/docs/storefront/feature-flags.md:13:| `search_v2` | on | Postgres full-text search. |')),
+        R(None, None, patch('src/content/docs/storefront/feature-flags.md', '@@\n | `search_v2` | on | Postgres full-text search. |\n'
+                            '+| `checkout_v2` | off | One-page checkout (SHOP-180). Turn on per user with the cookie `flag_checkout_v2=1`. |')),
+        R(None, None, sh('pnpm build >/dev/null && pnpm check:links', '🔍 216 Total (in 4s) ✅ 210 OK 🚫 0 Errors 👻 6 Excluded', secs=71)),
+        R(None, None, sh('pnpm build >/dev/null && echo build ok && git checkout -b docs/SHOP-180-checkout-v2-flag && git commit -qam "Document the checkout_v2 flag (SHOP-180)" '
+                         '&& git push -q -u origin docs/SHOP-180-checkout-v2-flag && gh pr create --fill', o('build ok\nhttps://github.com/@ORG@/docs-site/pull/24'), secs=16)),
+    ]
+    main = {
+        'harness': 'claude', 'cwd': wt, 'repo': 'storefront', 'branch': branch, 'entrypoint': 't3-code', 'hooks': {'PostToolUse': True}, 'pace': 5.0,
+        'turns': [
+            T('SHOP-180: compare three checkout designs and ship the best one. The mockups are attached: [Image #1] is design A, the current three-step flow. '
+              '[Image #2] is design B, two columns. [Image #3] is design C, one page. Measure each one against the funnel data and Lighthouse, '
+              'then build the winner behind a `checkout_v2` flag.',
+              R('Three designs, a funnel and a flag. Before I build anything I need three facts: how the current checkout code is shaped, what the '
+                'funnel says, and what the research says about one-page forms. Those are independent, so three agents can work at the same time.',
+                'Plan: map the code, pull the funnel, and read up on one-page checkouts in parallel. Then build the three prototypes in a workflow and pick by data.',
+                todo(('in_progress', 'Map the checkout code, the funnel and the research', 'Mapping the checkout code, the funnel and the research'),
+                     ('pending', 'Prototype and measure designs A, B and C', 'Prototyping and measuring the designs'),
+                     ('pending', 'Build the winner behind checkout_v2', 'Building the winner behind checkout_v2'),
+                     ('pending', 'Tests, Lighthouse and review', 'Running tests, Lighthouse and review'))),
+              R(None, None,
+                agent('Explore', 'Map the current checkout code',
+                      'Map the checkout in src/app/checkout: the state machine, the step pages, the provider, and where the step routes come from. '
+                      'Give file:line references and the events each page sends. Under 20 lines.',
+                      [R(None, None, globf('src/app/checkout/**/*.ts*', ['src/app/checkout/machine.ts', 'src/app/checkout/CheckoutProvider.tsx', 'src/app/checkout/StepRouter.tsx',
+                                                                        'src/app/checkout/page.tsx', 'src/app/checkout/shipping/page.tsx', 'src/app/checkout/payment/PaymentForm.tsx',
+                                                                        'src/app/checkout/payment/page.tsx', 'src/app/checkout/confirmation/page.tsx', 'src/app/checkout/types.ts'])),
+                       R(None, None, read('src/app/checkout/StepRouter.tsx', '"use client";\n\nimport { useCheckout } from "./CheckoutProvider";\n\nconst ROUTES = {\n'
+                                          '  cart: "/cart", shipping: "/checkout/shipping", payment: "/checkout/payment", confirmation: "/checkout/confirmation",\n} as const;\n'),
+                         grep('send\\(\\{ type:', ['src/app/checkout/page.tsx:18:        onClick={() => send({ type: "CONTINUE" })}',
+                                                   'src/app/checkout/shipping/page.tsx:31:    send({ type: "SET_ADDRESS", address });',
+                                                   'src/app/checkout/payment/page.tsx:22:  const submit = () => send({ type: "SUBMIT" });'], path='src/app/checkout'))],
+                      '- `machine.ts`: XState v5, states cart → shipping → payment → processing → confirmation. Guards: `hasItems`.\n'
+                      '- `CheckoutProvider.tsx` runs the machine and syncs the URL. `StepRouter.tsx:5` maps each state to a route.\n'
+                      '- Events: CONTINUE (cart), SET_ADDRESS and CONTINUE (shipping), SUBMIT (payment). `processing` invokes `chargeCard`.\n'
+                      '- A one-page design can keep the machine: render all sections from one route and treat CONTINUE as "collapse this section".\n'
+                      '- Types in `types.ts`: `PaymentMethod = "card" | "saved_card"` (no express yet).'),
+                agent('general-purpose', 'Pull the checkout funnel numbers',
+                      'Get the checkout funnel for the last 8 weeks (cart, shipping, payment, order) split by mobile and desktop, from the analytics CLI '
+                      '(pnpm analytics:funnel). Find the right event names first. Report the step rates and the largest drop.',
+                      [R('The analytics CLI needs event names. An Explore agent can find them in the tracking code while I check the CLI options.', None,
+                         agent('Explore', 'Find the checkout analytics event names',
+                               'Find the analytics event names that the checkout sends (track(...) calls in src/), with file:line. List only checkout events.',
+                               [R(None, None, grep('track\\("checkout', ['src/lib/analytics.ts:18:  track("checkout_step_viewed", { step });',
+                                                                       'src/lib/analytics.ts:22:  track("checkout_step_completed", { step, ms });',
+                                                                       'src/lib/analytics.ts:26:  track("order_placed", { total, items: items.length });'], path='src'))],
+                               'Checkout events (src/lib/analytics.ts): `checkout_step_viewed` (step) at :18, `checkout_step_completed` (step, ms) at :22, '
+                               '`order_placed` (total, items) at :26. The funnel steps map to step = cart, shipping, payment, then order_placed.'),
+                         bash('pnpm analytics:funnel --help', 'Usage: analytics funnel --from <date> --to <date> --steps <event:step,...> [--split device]',
+                              desc='Show the funnel command options')),
+                       R(None, None, bash('pnpm analytics:funnel --from 2026-09-28 --to 2026-11-22 --steps checkout_step_viewed:cart,checkout_step_viewed:shipping,'
+                                          'checkout_step_viewed:payment,order_placed --split device', funnel, desc='Pull the 8-week checkout funnel', secs=372))],
+                      'Checkout funnel, 8 weeks: cart 18,420 → shipping 11,236 (61.0%) → payment 8,104 (72.1%) → order 6,391 (78.9%). '
+                      'Overall 34.7%: mobile 28.4%, desktop 45.3%. The largest drop is cart → shipping on mobile (57.0% continue). '
+                      'Median time cart → order: 4 min 12 s (mobile 5 min 03 s).', model=OPUS),
+                agent('general-purpose', 'Research one-page checkout patterns',
+                      'Read current guidance on checkout and payment forms, and summarize what matters for choosing between a multi-step, a two-column '
+                      'and a one-page checkout on mobile. Five bullets with sources.',
+                      [R(None, None, fetch('https://web.dev/articles/payment-and-address-form-best-practices', 'List the rules that affect the layout of a checkout form.',
+                                           'Use a single page where possible, keep forms short, let the browser autofill with the right autocomplete values, '
+                                           'show errors inline next to the field, do not use a separate review step if users can see the total next to the pay button.')),
+                       R(None, None, fetch('https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/autocomplete', 'Which autocomplete tokens apply to shipping and card fields?',
+                                           'shipping address-line1, address-level2 (city), postal-code, cc-name, cc-number, cc-exp, cc-csc, email, tel.'))],
+                      '- Fewer pages help on mobile: every page load is a chance to drop. One page with collapsing sections keeps context.\n'
+                      '- Autofill with the right `autocomplete` tokens cuts typing more than any layout (web.dev, MDN).\n'
+                      '- Inline errors next to the field beat a summary at the top.\n- Show the total next to the pay button. Skip a separate review step.\n'
+                      '- Two columns work on desktop, but on phones they become one long column anyway, so the layout gain is small.')),
+              R('The parallel results agree: the big loss is cart → shipping on mobile, and the research favors one page with autofill. '
+                'The prototypes still need numbers, so I will build all three in a workflow run and replay real sessions against each.', None,
+                todo(('completed', 'Map the checkout code, the funnel and the research', 'Mapping the checkout code, the funnel and the research'),
+                     ('in_progress', 'Prototype and measure designs A, B and C', 'Prototyping and measuring the designs'),
+                     ('pending', 'Build the winner behind checkout_v2', 'Building the winner behind checkout_v2'),
+                     ('pending', 'Tests, Lighthouse and review', 'Running tests, Lighthouse and review')),
+                workflow('checkout-design-bakeoff', f'{wt}/.claude/workflows/checkout-design-bakeoff.mjs', {'designs': ['a', 'b', 'c'], 'replaySessions': 400},
+                         prototypes, 'Build designs B and C as prototype routes, measure A, B and C with Lighthouse and 400 replayed sessions, then rank them.')),
+              R(None, 'Findings so far:\n\n- **Funnel:** 34.7% of carts become orders. Mobile is at 28.4%. The largest drop is cart → shipping on mobile.\n'
+                      '- **Code:** one XState machine drives three routes. A one-page design can keep it.\n- **Research:** one page with autofill and inline errors.\n\n'
+                      'The bake-off workflow is running: three prototype agents (A, B, C), then a scoring agent. I continue when it reports.'),
+              images=['checkout-design-a.png', 'checkout-design-b.png', 'checkout-design-c.png']),
+            T(NOTICE,
+              R('Design C wins clearly: 42.8% replay completion against 34.8% for A, and the best Lighthouse numbers. B has a layout bug on short phones. '
+                'Decision: build C. The work splits well: I build the flag and the page skeleton here, and three Codex threads take the form validation, '
+                'the e2e tests and the bundle size in parallel.',
+                'The bake-off picked **design C** (score 0.86, replay completion 42.8% against 34.8% today). I am starting three Codex threads for the parallel '
+                'parts and building the flag and the page myself.',
+                delegate('Harden the one-page checkout form', 'Build the form logic of the one-page checkout (SHOP-180, design C, mockup attached) in '
+                         'src/app/checkout/sections: field validation with the zod schemas and all payment error states. Run the checkout unit tests.',
+                         c1_steps, 'The one-page form validates contact and shipping fields on blur with inline, linked errors, and the payment section has declined, '
+                         'expired and network states. Two child agents did the parts in parallel. 38 checkout tests and the type check pass.',
+                         wt, 'storefront', branch, images=['checkout-design-c.png']),
+                delegate('Write e2e tests for checkout v2', 'Write Playwright tests in e2e/checkout-v2.spec.ts for the one-page checkout behind the cookie '
+                         'flag_checkout_v2=1: section collapse, postal code validation, express pay, and a dark mode snapshot.',
+                         c2_steps, 'e2e/checkout-v2.spec.ts has 6 tests (collapse, validation, express pay, saved card, error, dark snapshot). One locator matched both '
+                         'express buttons, and I fixed it. All 6 pass, and the dark snapshot is written.', wt, 'storefront', branch, role='test'),
+                delegate('Cut the payment bundle size', 'The new checkout page must stay under the 95 kB size-limit budget. Measure it after a build and fix the '
+                         'largest problem.', c3_steps, 'The checkout page was 131.4 kB, over the 95 kB budget, because of the address autocomplete (41.2 kB). '
+                         'It now loads on demand, and the page is 88.9 kB.', wt, 'storefront', branch, role='implementation')),
+              R(None, None, read('src/lib/flags.ts', flags), read('src/app/checkout/page.tsx', page), read('src/app/checkout/types.ts', types)),
+              R(None, None, edit('src/lib/flags.ts', '  dark_mode: { default: true, description: "Theme toggle in the header (SHOP-142)" },\n',
+                                 '  dark_mode: { default: true, description: "Theme toggle in the header (SHOP-142)" },\n'
+                                 '  checkout_v2: { default: false, description: "One-page checkout, design C (SHOP-180)" },\n')),
+              R(None, None, write('src/app/checkout/OnePageCheckout.tsx', one_page)),
+              R(None, None, edit('src/app/checkout/page.tsx', 'import { CheckoutProvider } from "./CheckoutProvider";\nimport { StepRouter } from "./StepRouter";\n',
+                                 'import { isOn } from "@/lib/flags";\nimport { CheckoutProvider } from "./CheckoutProvider";\nimport { OnePageCheckout } from "./OnePageCheckout";\n'
+                                 'import { StepRouter } from "./StepRouter";\n'),
+                edit('src/app/checkout/page.tsx', '      <StepRouter />', '      {(await isOn("checkout_v2")) ? <OnePageCheckout /> : <StepRouter />}')),
+              R(None, None, bash('pnpm tsc --noEmit', 'src/app/checkout/OnePageCheckout.tsx(18,66): error TS2322: Type \'"express"\' is not assignable to type \'PaymentMethod\'.\n'
+                                 'src/app/checkout/machine.ts(41,9): error TS2339: Property \'done\' does not exist on type \'CheckoutContext\'.\n\nFound 2 errors in 2 files.',
+                                 code=2, desc='Type-check the project', secs=13.4)),
+              R('Two gaps in the types: the express method, and the list of complete sections that the one-page layout needs. Both belong in types.ts.', None,
+                edit('src/app/checkout/types.ts', 'export type PaymentMethod = "card" | "saved_card";', 'export type PaymentMethod = "card" | "saved_card" | "express";'),
+                edit('src/app/checkout/types.ts', '  error?: string;\n}', '  error?: string;\n  /** Sections of the one-page checkout that are complete and collapsed (SHOP-180). */\n'
+                                                                        '  done: ("contact" | "shipping")[];\n}')),
+              R(None, None, bash('pnpm tsc --noEmit && pnpm vitest run', vitest_fail, code=1, desc='Type-check and run the unit tests', secs=19.8)),
+              R('The test expects "Place order · $15.40" and the component renders an em dash. The mockup uses a middle dot. The test is right.', None,
+                edit('src/app/checkout/OnePageCheckout.tsx', '        Place order — {formatPrice(total)}', '        Place order · {formatPrice(total)}')),
+              R(None, None, bash('pnpm vitest run && pnpm lint', vitest(wt, [' ✓ 9 test files (50 tests)'], passed=50, files=(0, 9), secs='3.31')
+                                 + f'\n\n{wt}/src/app/checkout/OnePageCheckout.tsx\n  31:16  error  `\'` can be escaped with `&apos;`, `&lsquo;`, `&#39;`, `&rsquo;`  '
+                                   'react/no-unescaped-entities\n\n✖ 1 problem (1 error, 0 warnings)', code=1, desc='Run the unit tests and ESLint', secs=24.1)),
+              R(None, None, edit('src/app/checkout/OnePageCheckout.tsx', "<p className=\"fine-print\">We'll email the receipt to you.</p>",
+                                 '<p className="fine-print">We&apos;ll email the receipt to you.</p>')),
+              R(None, None, bash('pnpm lint', '✔ No ESLint warnings or errors', desc='Run ESLint', secs=8.7)),
+              R(None, 'The `checkout_v2` flag is in `src/lib/flags.ts` (off by default), and `/checkout` renders `OnePageCheckout` when it is on. '
+                      'Types, unit tests (50) and lint pass. The three Codex threads are still working on validation, e2e tests and bundle size.')),
+            T('The three Codex threads are done. Pull their work together and run the full suite, e2e included.',
+              R(None, None, bash('git status --short && git log --oneline -8', ' M src/app/checkout/sections/PaymentSection.tsx\n M src/app/checkout/sections/ShippingSection.tsx\n'
+                                 ' M src/app/checkout/sections/ContactSection.tsx\n?? e2e/checkout-v2.spec.ts\n?? e2e/checkout-v2.spec.ts-snapshots/\n'
+                                 'b81f0c2 Render OnePageCheckout behind checkout_v2 (SHOP-180)\n3e7d915 Add checkout design prototypes B and C (SHOP-180)\n'
+                                 '41ad7c3 Return one search result per product (SHOP-171)\n8d41e07 Raise dark muted contrast and test ThemeToggle (SHOP-142)\n'
+                                 'c0a6b21 Merge pull request #131 from fix/SHOP-171-search-dupes\n5b2c9e4 Add a theme toggle in the header (SHOP-142)\n'
+                                 '3f9c2a1 Round cart totals to the nearest cent\n77e1d40 Upgrade zod to v4', desc='Show the working tree and recent commits')),
+              R(None, None, bash('pnpm tsc --noEmit && pnpm vitest run && pnpm test:e2e', vitest(wt, [' ✓ 12 test files (64 tests)'], passed=64, files=(0, 12), secs='4.02')
+                                 + '\n\n' + e2e_fail, code=1, desc='Type-check, unit tests and e2e tests', secs=212, timeout=600000)),
+              R('One e2e test fails: "pays with a saved card" times out waiting for the confirmation. The Codex e2e thread saw it pass, so it is timing. '
+                'The payment mock probably has a random delay. A general-purpose agent can dig into it while I check the pages around the checkout.', None,
+                agent('general-purpose', 'Fix the flaky saved-card e2e test',
+                      'e2e/checkout-v2.spec.ts:41 "pays with a saved card" sometimes times out after 5 s waiting for "Order 10428 is confirmed". Find why, '
+                      'fix it in the test setup or the mock (not by raising the timeout), and run the test 10 times.',
+                      [R('Find the payment mock first.', None,
+                         agent('Explore', 'Find the payment mock',
+                               'Find the mock that answers the payment API in e2e and dev mode, and any delay or randomness in it. file:line only.',
+                               [R(None, None, grep('setTimeout|Math.random|delay', ['src/mocks/payments.ts:14:  const delay = 800 + Math.random() * 6000;',
+                                                                                    'src/mocks/payments.ts:15:  await new Promise((r) => setTimeout(r, delay));'], path='src/mocks'))],
+                               '`src/mocks/payments.ts:14` waits 800 ms + up to 6 s at random before it answers (simulated bank latency). '
+                               'No switch for tests. That explains a 5 s timeout failing about 1 run in 4.')),
+                       R(None, None, read('src/mocks/payments.ts', 'import { http, HttpResponse } from "msw";\n\nexport const PAYMENT_LATENCY_MS = 800;\n\n'
+                                          '/** Simulated bank latency for demos. */\nexport const paymentHandlers = [\n  http.post("/api/checkout/pay", async () => {\n'
+                                          '    // simulate the bank\n    const order = 10428;\n    const extra = 0;\n'
+                                          '    const delay = 800 + Math.random() * 6000;\n    await new Promise((r) => setTimeout(r, delay));\n'
+                                          '    return HttpResponse.json({ order, status: "confirmed" });\n  }),\n];\n')),
+                       R(None, None, edit('src/mocks/payments.ts', '    const delay = 800 + Math.random() * 6000;',
+                                          '    const delay = process.env.E2E ? 0 : 800 + Math.random() * 6000;')),
+                       R(None, None, bash('E2E=1 pnpm exec playwright test e2e/checkout-v2.spec.ts:41 --repeat-each=10 --reporter=line',
+                                          'Running 10 tests using 4 workers\n  10 passed (1.2m)', desc='Repeat the saved-card test 10 times', secs=96))],
+                      'Cause: `src/mocks/payments.ts:14` adds 800 ms + up to 6 s of random latency, and the test waits 5 s. The mock now answers at once when '
+                      '`E2E` is set (playwright.config.ts already sets it for the web server). 10 of 10 runs pass. The demo latency stays for dev mode.', model=OPUS),
+                agent('general-purpose', 'Check the cart and product pages',
+                      'The new checkout changes the header and the cart badge. Take screenshots of /cart and /products/enamel-mug at 1200 × 760 and check that '
+                      'the header, the badge and the add-to-cart button still look right. Report anything that looks broken.',
+                      [R(None, None, bash('pnpm exec playwright screenshot --viewport-size=1200,760 http://localhost:3000/cart .screenshots/cart.png && '
+                                          'pnpm exec playwright screenshot --viewport-size=1200,760 http://localhost:3000/products/enamel-mug .screenshots/product.jpg',
+                                          'Navigating to http://localhost:3000/cart\nCapturing screenshot into .screenshots/cart.png\n'
+                                          'Navigating to http://localhost:3000/products/enamel-mug\nCapturing screenshot into .screenshots/product.jpg',
+                                          desc='Take screenshots of the cart and product pages', secs=9)),
+                       R(None, None, read_image('.screenshots/cart.png', 'cart.png'), read_image('.screenshots/product.jpg', 'product-enamel-mug.jpg'))],
+                      'Both pages look right. Cart: badge shows 3, quantity steppers, total $15.40, "Go to checkout" button. Product page: badge shows 2, '
+                      'colour swatches, $10.70, "Add to cart" button. The header layout is the same as before on both. Nothing broken.')),
+              R(None, None, bash('pnpm test:e2e', 'Running 14 tests using 4 workers\n  14 passed (36.1s)', desc='Run all e2e tests', secs=58, timeout=600000)),
+              R(None, 'Everything is together and green: type check, 64 unit tests and 14 e2e tests.\n\n'
+                      '- **Codex: form** (`sections/`): inline validation and the network error state, built by two child agents.\n'
+                      '- **Codex: e2e**: 6 new tests and a dark mode snapshot.\n- **Codex: bundle**: the page went from 131.4 kB to 88.9 kB (budget 95 kB).\n'
+                      '- **Flaky test**: the payment mock added up to 6.8 s of random latency. It answers at once under `E2E` now.\n'
+                      '- Cart and product pages still look right (screenshots checked).'), gap=24),
+            T('Run Lighthouse on the old and the new checkout and give me the numbers side by side.',
+              R(None, None, bash('pnpm lighthouse http://localhost:3000/checkout --preset=mobile --quiet',
+                                 lighthouse('http://localhost:3000/checkout', (72, 89, 96), [('First Contentful Paint', '1.9 s'), ('Largest Contentful Paint', '3.5 s'),
+                                            ('Total Blocking Time', '230 ms'), ('Cumulative Layout Shift', '0.08'), ('Speed Index', '3.1 s'),
+                                            ('Interaction to Next Paint (est.)', '250 ms')]), desc='Run Lighthouse on the current checkout', secs=88)),
+              R(None, None, bash('pnpm lighthouse http://localhost:3000/checkout --preset=mobile --quiet --extra-headers \'{"Cookie":"flag_checkout_v2=1"}\'',
+                                 lighthouse('http://localhost:3000/checkout?flag_checkout_v2', (91, 98, 100), [('First Contentful Paint', '1.2 s'), ('Largest Contentful Paint', '1.9 s'),
+                                            ('Total Blocking Time', '70 ms'), ('Cumulative Layout Shift', '0.01'), ('Speed Index', '1.8 s'),
+                                            ('Interaction to Next Paint (est.)', '120 ms')]), desc='Run Lighthouse on checkout_v2', secs=86)),
+              R('INP is an estimate in the lab. I want the field threshold to state what "good" means.', None,
+                fetch('https://web.dev/articles/inp', 'What INP value counts as good, and at which percentile?',
+                      'An INP at or below 200 milliseconds means good responsiveness. Above 200 and up to 500 milliseconds needs improvement, and above 500 '
+                      'milliseconds is poor. Measure the 75th percentile of page loads, split by mobile and desktop.')),
+              R(None, '| Mobile Lighthouse | Old (3 steps) | New (`checkout_v2`) |\n|---|---|---|\n| Performance | 72 | **91** |\n| Accessibility | 89 | **98** |\n'
+                      '| Best Practices | 96 | 100 |\n| LCP | 3.5 s | 1.9 s |\n| TBT | 230 ms | 70 ms |\n| CLS | 0.08 | 0.01 |\n| INP (lab estimate) | 250 ms | 120 ms |\n\n'
+                      'The new page is under the 200 ms "good" INP threshold (web.dev measures it at the 75th percentile of real loads). The real check comes '
+                      'from field data after rollout.'), gap=11),
+            T('On a 360 px wide phone the two express pay buttons run off the screen. Fix that.',
+              R('Measure first: find which element overflows at 360 px, so the fix targets the real cause.', None,
+                bash('pnpm exec playwright screenshot --viewport-size=360,740 http://localhost:3000/checkout .screenshots/checkout-360.png && '
+                     'node scripts/overflow.mjs http://localhost:3000/checkout --width 360',
+                     'Navigating to http://localhost:3000/checkout\nCapturing screenshot into .screenshots/checkout-360.png\n'
+                     'overflow: .express (scrollWidth 412 > clientWidth 328)\noverflow: .express > button:nth-child(2) (right edge 398 > 360)',
+                     desc='Find overflowing elements at 360 px', secs=17)),
+              R(None, None, read('src/app/checkout/checkout.module.css', '.express {\n  display: flex;\n  gap: 12px;\n  margin: 16px 0 20px;\n}\n'
+                                 '.express button {\n  flex: 1;\n  white-space: nowrap;\n  padding: 12px 16px;\n}\n')),
+              R('The buttons are flex: 1 but nowrap, so their minimum width is their text width. Let them wrap to two rows under about 340 px of space.', None,
+                edit('src/app/checkout/checkout.module.css', '.express {\n  display: flex;\n  gap: 12px;',
+                     '.express {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 12px;'),
+                edit('src/app/checkout/checkout.module.css', '.express button {\n  flex: 1;', '.express button {\n  flex: 1 1 150px;')),
+              R(None, None, bash('node scripts/overflow.mjs http://localhost:3000/checkout --width 360 && node scripts/overflow.mjs http://localhost:3000/checkout --width 1200',
+                                 'no overflow at 360 px\nno overflow at 1200 px', desc='Check overflow at phone and desktop widths', secs=11)),
+              R(None, None, bash('pnpm exec playwright test e2e/checkout-v2.spec.ts --project=mobile-chrome',
+                                 'Running 6 tests using 3 workers\n  6 passed (19.4s)', desc='Run the checkout e2e tests on mobile', secs=41)),
+              R(None, 'Fixed in `checkout.module.css`: the express buttons may wrap now (`flex-wrap: wrap`, `flex: 1 1 150px`). At 360 px they stack in two rows. '
+                      'At desktop width they stay side by side. No overflow at either width, and the mobile e2e run passes.'), gap=13),
+            T('With the flag off, does the old three-step checkout still work exactly as before?',
+              R(None, None, grep('checkout_v2', ['src/lib/flags.ts:7:  checkout_v2: { default: false, description: "One-page checkout, design C (SHOP-180)" },',
+                                                 'src/app/checkout/page.tsx:8:      {(await isOn("checkout_v2")) ? <OnePageCheckout /> : <StepRouter />}',
+                                                 'e2e/checkout-v2.spec.ts:6:  await page.context().addCookies([{ name: "flag_checkout_v2", value: "1", url: "http://localhost:3000" }]);'],
+                                 path='.', glob='!node_modules')),
+              R('Only page.tsx branches on the flag. The old e2e files never set the cookie, so they test the old flow. Run them alone to be sure.', None,
+                bash('pnpm exec playwright test e2e/checkout.spec.ts e2e/cart.spec.ts e2e/product.spec.ts',
+                     'Running 8 tests using 4 workers\n\n  ✓  1 [chromium] › e2e/checkout.spec.ts:5:5 › goes from cart to shipping (2.4s)\n'
+                     '  ✓  2 [chromium] › e2e/checkout.spec.ts:14:5 › saves the shipping address (3.1s)\n'
+                     '  ✓  3 [chromium] › e2e/checkout.spec.ts:27:5 › pays with a card on the payment step (4.0s)\n'
+                     '  ✓  4 [chromium] › e2e/checkout.spec.ts:44:5 › shows a declined card error (2.7s)\n'
+                     '  ✓  5 [chromium] › e2e/cart.spec.ts:4:5 › updates the quantity (2.0s)\n  ✓  6 [chromium] › e2e/cart.spec.ts:16:5 › removes an item (1.6s)\n'
+                     '  ✓  7 [chromium] › e2e/product.spec.ts:3:5 › add to cart updates the badge (1.8s)\n'
+                     '  ✓  8 [chromium] › e2e/product.spec.ts:12:5 › switches the colour (1.4s)\n\n  8 passed (17.9s)', desc='Run the old checkout e2e tests', secs=34)),
+              R(None, None, bash('git diff main...HEAD -- src/app/checkout/StepRouter.tsx src/app/checkout/machine.ts src/app/checkout/shipping src/app/checkout/payment | wc -l',
+                                 '0', desc='Check that the old step files did not change')),
+              R(None, 'Yes. With the flag off nothing changes:\n\n- `page.tsx` is the only place that reads `checkout_v2`, and it renders the old `StepRouter` when the flag is off.\n'
+                      '- The old step files (`StepRouter.tsx`, `machine.ts`, `shipping/`, `payment/`) have no diff against `main`.\n'
+                      '- The 8 old e2e tests (checkout, cart, product) pass without the cookie.'), gap=7),
+            T('Write a short summary of the bake-off for the ticket, with the numbers.',
+              R(None, '**SHOP-180 checkout bake-off**\n\n| | A: three steps (today) | B: two columns | C: one page |\n|---|---|---|---|\n'
+                      '| Replay completion (400 sessions) | 34.8% | 39.5% | **42.8%** |\n| Lighthouse performance (mobile) | 71 | 79 | **88** |\n'
+                      '| LCP | 3.6 s | 2.8 s | **2.2 s** |\n| CLS | 0.08 | 0.12 | **0.01** |\n| Fields for a returning user | 14 | 13 | **9** |\n\n'
+                      'Decision: ship C behind `checkout_v2`. B lost on short phones, where the sticky summary covers the pay button. '
+                      'Baseline funnel (8 weeks): 34.7% of carts become orders, 28.4% on mobile.'), gap=4),
+            T('Great. Have the diff reviewed, then commit what we have.',
+              R(None, None, agent('code-reviewer', 'Review the checkout_v2 diff', 'Review git diff main...HEAD for the SHOP-180 one-page checkout. Look for bugs, '
+                                  'missing tests and anything that breaks the old checkout while the flag is off. Rank findings by severity.',
+                                  [R(None, None, bash('git diff main...HEAD --stat', ' e2e/checkout-v2.spec.ts                      |  96 +++++++\n'
+                                                      ' src/app/checkout/OnePageCheckout.tsx         |  37 +++\n src/app/checkout/page.tsx                    |   5 +-\n'
+                                                      ' src/app/checkout/sections/ContactSection.tsx |  28 ++-\n src/app/checkout/sections/PaymentSection.tsx |  19 +-\n'
+                                                      ' src/app/checkout/sections/ShippingSection.tsx|  31 ++-\n src/app/checkout/types.ts                    |   4 +-\n'
+                                                      ' src/lib/flags.ts                             |   1 +\n src/mocks/payments.ts                        |   2 +-\n'
+                                                      ' 9 files changed, 211 insertions(+), 12 deletions(-)', desc='Show the diff size')),
+                                   R(None, None, read('src/app/checkout/page.tsx', page.replace('      <StepRouter />', '      {(await isOn("checkout_v2")) ? <OnePageCheckout /> : <StepRouter />}')))],
+                                  '1. medium: `page.tsx` now awaits `isOn()` on every request, which makes `/checkout` dynamic. That is fine (it was dynamic for the cart already).\n'
+                                  '2. low: `types.ts` makes `done` required, but the old machine never sets it. Old checkout still type-checks because `machine.ts` '
+                                  'initializes it, but give it a default of `[]` in the provider too.\n3. No blocking issues. The old flow is unchanged with the flag off (e2e covers both).',
+                                  model=OPUS)),
+              R(None, None, read('src/app/checkout/CheckoutProvider.tsx', '"use client";\n\nexport function CheckoutProvider({ children }: { children: ReactNode }) {\n'
+                                 '  const [state, send] = useMachine(checkoutMachine, { input: { items: [] } });\n  return <Ctx.Provider value={{ state, send }}>{children}</Ctx.Provider>;\n}\n')),
+              R(None, None, edit('src/app/checkout/CheckoutProvider.tsx', '{ input: { items: [] } }', '{ input: { items: [], done: [] } }')),
+              R(None, None, bash('pnpm vitest run && git add -A && git commit -m "One-page checkout behind checkout_v2 (SHOP-180)"',
+                                 vitest(wt, [' ✓ 12 test files (64 tests)'], passed=64, files=(0, 12), secs='3.97')
+                                 + '\n[feat/SHOP-180-checkout-v2 6c2e8f4] One-page checkout behind checkout_v2 (SHOP-180)\n 13 files changed, 247 insertions(+), 14 deletions(-)\n'
+                                   ' create mode 100644 e2e/checkout-v2.spec.ts\n create mode 100644 src/app/checkout/OnePageCheckout.tsx', desc='Run the tests and commit', secs=12)),
+              R(None, 'Reviewed and committed as `6c2e8f4` on `feat/SHOP-180-checkout-v2`. The reviewer found no blocking issues. I applied the one fix it asked '
+                      'for: the provider now starts with `done: []`. Not pushed yet.'), gap=16),
+        ],
+    }
+    continued = {
+        'harness': 'claude', 'cwd': wt, 'repo': 'storefront', 'branch': branch, 'entrypoint': 't3-code', 'hooks': {'PostToolUse': True, 'Stop': 'ok'},
+        'pace': 5.0,
+        'turns': [
+            T('Context handoff (T3 Code continued this thread in a new session). Summary of the previous session: SHOP-180 compares three checkout designs. '
+              'Design C (one page) won the bake-off (42.8% replay completion against 34.8%). It is built behind the checkout_v2 flag, with form validation, '
+              'e2e tests and a bundle fix from three Codex threads, and committed as 6c2e8f4 on feat/SHOP-180-checkout-v2.\n\n'
+              'Next: run the review workflow, fix what it finds, document the flag in the docs site, and open the PR.',
+              R('Continuing from 6c2e8f4. Two quick checks can run beside the review workflow: the order confirmation email and the new analytics events. '
+                'Neither depends on the other.', None,
+                agent('Explore', 'Check the order confirmation email',
+                      'Does the order confirmation email depend on the checkout step routes (for example a link back to /checkout/confirmation)? file:line.',
+                      [R(None, None, grep('checkout/', ['src/emails/OrderConfirmation.tsx:42:  const orderUrl = `${origin}/account/orders/${order.number}`;'], path='src/emails'))],
+                      'The email links only to `/account/orders/<number>` (`src/emails/OrderConfirmation.tsx:42`). It does not use the checkout routes. No change needed.'),
+                agent('Explore', 'Check the checkout_v2 analytics events',
+                      'List the analytics events that the one-page checkout sends, and check that the funnel CLI can still compute the cart → order funnel for '
+                      'checkout_v2 users. file:line.',
+                      [R(None, None, grep('track\\("checkout', ['src/lib/analytics.ts:18:  track("checkout_step_viewed", { step });',
+                                                               'src/lib/analytics.ts:22:  track("checkout_step_completed", { step, ms });',
+                                                               'src/lib/analytics.ts:31:  track("checkout_v2_payment_submitted", { method, last4: payment.last4 });'], path='src'))],
+                      'checkout_v2 sends `checkout_step_viewed` with step = contact, shipping, payment as sections open, and `checkout_v2_payment_submitted` '
+                      '(src/lib/analytics.ts:31). The funnel CLI works if you add `--variant checkout_v2`. Note: :31 sends `last4`, which the event does not need.'),
+                workflow('checkout-v2-review', f'{wt}/.claude/workflows/checkout-v2-review.mjs', {'base': 'main', 'focus': ['security', 'a11y', 'copy']},
+                         review_phase, 'Review the checkout_v2 diff in three parallel passes: security, accessibility and copy with i18n.')),
+              R(None, 'The email does not depend on the checkout routes. The analytics events work with `--variant checkout_v2`, but one event sends `last4`. '
+                      'The review workflow is running three passes (security, accessibility, copy). I continue when it reports.')),
+            T(NOTICE,
+              R('Three findings: remove last4 from the analytics event (the Explore agent saw it too), move focus after a section collapses, and move three strings '
+                'into the i18n catalog. All quick. The docs page can go to a Codex thread in the docs-site repo at the same time.', None,
+                delegate('Document the checkout_v2 flag', 'In the docs-site repo, add the checkout_v2 flag (SHOP-180, one-page checkout, off by default, cookie '
+                         'flag_checkout_v2=1 to try it) to the storefront feature flag page, then open a PR.', c4_steps,
+                         o('Added `checkout_v2` to src/content/docs/storefront/feature-flags.md and opened https://github.com/@ORG@/docs-site/pull/24.'),
+                         DOCS, 'docs-site', 'docs/SHOP-180-checkout-v2-flag', role='general'),
+                read('src/lib/analytics.ts', 'export function trackPayment(method: PaymentMethod, payment: Payment) {\n'
+                     '  track("checkout_v2_payment_submitted", { method, last4: payment.last4 });\n}\n'),
+                read('src/app/checkout/sections/Collapsible.tsx', 'export function Collapsible({ id, title, done, children }: Props) {\n  return (\n'
+                     '    <section aria-labelledby={`${id}-title`}>\n      <h2 id={`${id}-title`}>{title}</h2>\n      {done ? <Summary id={id} /> : children}\n'
+                     '    </section>\n  );\n}\n')),
+              R(None, None, edit('src/lib/analytics.ts', '{ method, last4: payment.last4 }', '{ method }'),
+                edit('src/app/checkout/sections/Collapsible.tsx', '      <h2 id={`${id}-title`}>{title}</h2>', '      <h2 id={`${id}-title`} tabIndex={-1} ref={headingRef}>{title}</h2>')),
+              R(None, None, read('src/i18n/en.json', '{\n  "checkout": {\n    "title": "Checkout",\n    "placeOrder": "Place order · {total}"\n  }\n}\n')),
+              R(None, None, edit('src/i18n/en.json', '    "placeOrder": "Place order · {total}"\n', '    "placeOrder": "Place order · {total}",\n    "v2": {\n'
+                                 '      "payOneTap": "Pay in one tap",\n      "paySavedCard": "Pay with saved card",\n      "orFillIn": "or fill in your details"\n    }\n')),
+              R(None, None, bash('pnpm tsc --noEmit && pnpm vitest run && pnpm test:e2e', vitest(wt, [' ✓ 12 test files (65 tests)'], passed=65, files=(0, 12), secs='4.11')
+                                 + '\n\nRunning 14 tests using 4 workers\n  14 passed (35.4s)', desc='Type-check, unit and e2e tests', secs=71, timeout=600000)),
+              R(None, None, read_missing('src/app/checkout/sections/useFocusNext.ts')),
+              R('The hook does not exist yet. Collapsible needs it to move focus to the next open heading.', None,
+                write('src/app/checkout/sections/useFocusNext.ts', 'import { useEffect, useRef } from "react";\n\n'
+                      '/** Moves focus to this heading when the previous section collapses (SHOP-180 review, a11y). */\n'
+                      'export function useFocusNext(active: boolean) {\n  const ref = useRef<HTMLHeadingElement>(null);\n'
+                      '  useEffect(() => {\n    if (active) ref.current?.focus();\n  }, [active]);\n  return ref;\n}\n')),
+              R(None, None, agent('general-purpose', 'Draft the release note', 'Write a short release note for SHOP-180 (one-page checkout behind checkout_v2) for '
+                                  'the #releases channel: what changed, the numbers, how to try it, the rollout plan. Under 120 words.', [],
+                                  '**Checkout v2 (SHOP-180), behind `checkout_v2`**\nOne page instead of three steps: sections collapse when done, express pay first, '
+                                  'inline errors. In replay, 42.8% of carts finish against 34.8% today. Mobile Lighthouse: performance 72 → 91, LCP 3.5 s → 1.9 s. '
+                                  'Try it: set the cookie `flag_checkout_v2=1`. Rollout: 10% of mobile users on Monday, then 50% if completion holds for a week.'),
+                bash('git add -A && git commit -qm "Apply the checkout_v2 review (SHOP-180)" && git push -u origin feat/SHOP-180-checkout-v2',
+                     o('To github.com:@ORG@/storefront.git\n * [new branch]      feat/SHOP-180-checkout-v2 -> feat/SHOP-180-checkout-v2\n'
+                       "branch 'feat/SHOP-180-checkout-v2' set up to track 'origin/feat/SHOP-180-checkout-v2'."), desc='Commit and push the branch', secs=3.2)),
+              R(None, None, bash('gh pr create --title "One-page checkout behind checkout_v2 (SHOP-180)" --body-file .github/pr/SHOP-180.md',
+                                 o('https://github.com/@ORG@/storefront/pull/134'), desc='Open the pull request', secs=2.9)),
+              R(None, o('Review findings are fixed and the PR is open: https://github.com/@ORG@/storefront/pull/134 (SHOP-180).\n\n'
+                        '- **Security:** the payment event no longer sends `last4`.\n- **Accessibility:** a collapsing section moves focus to the next open heading '
+                        '(new `useFocusNext`).\n- **Copy:** three strings moved to `checkout.v2` in `en.json`.\n\nAll checks pass (65 unit, 14 e2e). The release note '
+                        'draft is ready, and a Codex thread is adding the flag to the docs site.'))),
+            T('Is the docs PR up too?',
+              R(None, o('Yes: https://github.com/@ORG@/docs-site/pull/24 adds `checkout_v2` to the storefront feature flag page. With '
+                        'https://github.com/@ORG@/storefront/pull/134, SHOP-180 is ready for review.')), gap=9),
+        ],
+    }
+    return {'showcase': True, 'harness': 'claude', 'main': main, 'continued': continued, 'pause': 38}
+
+
+def build_showcase(world, story, start):
+    """Build the showcase family: the main session, then its continued session in the same T3 Code thread. Records the thread for write_t3."""
+    t3 = {'thread': world.uuid4(), 'ordinal': 0}
+    main_id, main_end = build_claude(world, story['main'], start, t3)
+    main_last = t3['ordinal']
+    cont_start = main_end + datetime.timedelta(minutes=story['pause'])
+    cont_id, cont_end = build_claude(world, story['continued'], cont_start, t3)
+    world.t3['threads'].append({'thread': t3['thread'], 'repo': 'storefront', 'title': 'Compare three checkout designs and ship the best one',
+                                'driver': 'claudeAgent', 'model': OPUS, 'branch': story['main']['branch'], 'worktree': story['main']['cwd'],
+                                'parent': None, 'created': start, 'updated': cont_end, 'prs': [f'https://github.com/{world.org}/storefront/pull/134']})
+    world.t3['natives'] += [{'thread': t3['thread'], 'native': main_id, 'driver': 'claudeAgent', 'first': 1, 'last': main_last, 'created': start, 'updated': main_end},
+                            {'thread': t3['thread'], 'native': cont_id, 'driver': 'claudeAgent', 'first': main_last + 1, 'last': t3['ordinal'],
+                             'created': cont_start, 'updated': cont_end}]
+    world.showcase = {'main': main_id, 'continued': cont_id, 'thread': t3['thread'], 'start': start, 'end': cont_end}
+    return main_id, cont_end
+
+
+T3_TABLES = {
+    'projection_projects': ('project_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL, scripts_json TEXT NOT NULL, '
+                            'created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT'),
+    'orchestration_v2_projection_threads': ('thread_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, title TEXT NOT NULL, default_provider TEXT NOT NULL, '
+                                            'runtime_mode TEXT NOT NULL, interaction_mode TEXT NOT NULL, active_provider_thread_id TEXT, created_at TEXT NOT NULL, '
+                                            'updated_at TEXT NOT NULL, archived_at TEXT, deleted_at TEXT, payload_json TEXT NOT NULL'),
+    'orchestration_v2_projection_provider_threads': ('provider_thread_id TEXT PRIMARY KEY, thread_id TEXT, owner_node_id TEXT, provider TEXT NOT NULL, '
+                                                     'provider_session_id TEXT, status TEXT NOT NULL, first_run_ordinal INTEGER, last_run_ordinal INTEGER, '
+                                                     'updated_at TEXT NOT NULL, payload_json TEXT NOT NULL, driver TEXT'),
+    'provider_session_runtime': ('thread_id TEXT PRIMARY KEY, provider_name TEXT NOT NULL, adapter_key TEXT NOT NULL, runtime_mode TEXT NOT NULL DEFAULT '
+                                 "'full-access', status TEXT NOT NULL, last_seen_at TEXT NOT NULL, resume_cursor_json TEXT, runtime_payload_json TEXT"),
+    'orchestration_v2_projection_subagents': ('subagent_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, parent_node_id TEXT NOT NULL, '
+                                              'provider TEXT NOT NULL, provider_thread_id TEXT, child_thread_id TEXT, origin TEXT NOT NULL, status TEXT NOT NULL, '
+                                              'started_at TEXT, completed_at TEXT, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL, driver TEXT, '
+                                              'completion_delivery_state TEXT'),
+}
+"""The T3 Code tables and columns that bin/idb t3_metadata and t3_links read: a subset of the real schema (statev2.sqlite)."""
+
+
+def write_t3(world):
+    """Write HOME/.t3/userdata/statev2.sqlite with the showcase thread, its two native sessions and the delegated Codex threads.
+    - bin/idb ships titles from it (harness meta) and links (harness link): kind continuation and kind delegated (stack/sql/mv/links.sql).
+    - Every value is invented. IDs that need no randomness come from hashes, so the rows do not change the other files."""
+    t3 = world.t3
+    if not t3['threads']:
+        return
+    path = world.out / '.t3' / 'userdata' / 'statev2.sqlite'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(path)
+    for table, columns in T3_TABLES.items():
+        db.execute(f'CREATE TABLE {table} ({columns})')
+    hashed = lambda text: hashlib.sha256(text.encode()).hexdigest()
+    as_uuid = lambda h: f'{h[:8]}-{h[8:12]}-4{h[13:16]}-a{h[17:20]}-{h[20:32]}'
+    project_of = {}
+    for repo in sorted({t['repo'] for t in t3['threads']} | {d['repo'] for d in t3['delegations']}):
+        pid = 'prj:' + as_uuid(hashed('project:' + repo))
+        project_of[repo] = pid
+        db.execute('INSERT INTO projection_projects VALUES (?, ?, ?, ?, ?, ?, NULL)',
+                   (pid, repo, f'{HOME}/projects/{repo}', json.dumps([{'id': 'test', 'name': 'Test', 'command': 'pnpm test', 'icon': 'flask',
+                                                                         'runOnWorktreeCreate': False}]), iso(world.showcase['start']), iso(world.showcase['start'])))
+    threads, natives = list(t3['threads']), list(t3['natives'])
+    for d in t3['delegations']:
+        threads.append({'thread': d['child_thread'], 'repo': d['repo'], 'title': d['title'], 'driver': 'codex', 'model': CODEX_MODEL, 'branch': d['branch'],
+                        'worktree': d['cwd'] if '/.t3/worktrees/' in d['cwd'] else '', 'parent': d['parent_thread'], 'created': d['started'],
+                        'updated': d['completed'], 'prs': []})
+        natives.append({'thread': d['child_thread'], 'native': d['native'], 'driver': 'codex', 'first': 1, 'last': 1, 'created': d['started'], 'updated': d['completed']})
+    provider_id = lambda n: f"provider-thread:{n['driver']}:{n['native']}"
+    for t in threads:
+        active = [n for n in natives if n['thread'] == t['thread']][-1]
+        root = t['parent'] or t['thread']
+        payload = {'id': t['thread'], 'projectId': project_of[t['repo']], 'title': t['title'], 'createdBy': 'agent' if t['parent'] else 'user',
+                   'creationSource': 'mcp' if t['parent'] else 'web', 'modelSelection': {'instanceId': t['driver'], 'model': t['model']},
+                   'runtimeMode': 'full-access', 'interactionMode': 'default', 'branch': t['branch'], 'worktreePath': t['worktree'], 'pullRequests': t['prs'],
+                   'activeProviderThreadId': provider_id(active),
+                   'lineage': {'parentThreadId': t['parent'], 'relationshipToParent': 'subagent' if t['parent'] else None, 'rootThreadId': root},
+                   'createdAt': iso(t['created']), 'updatedAt': iso(t['updated'])}
+        db.execute('INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)',
+                   (t['thread'], project_of[t['repo']], t['title'], t['driver'], 'full-access', 'default', provider_id(active), iso(t['created']),
+                    iso(t['updated']), json.dumps(payload)))
+        cursor = {'threadId': t['thread'], 'resume': active['native'], 'turnCount': active['last']} if t['driver'] == 'claudeAgent' else {'threadId': active['native']}
+        db.execute('INSERT INTO provider_session_runtime VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                   (t['thread'], t['driver'], t['driver'], 'full-access', 'stopped', iso(t['updated']), json.dumps(cursor),
+                    json.dumps({'cwd': t['worktree'] or f"{HOME}/projects/{t['repo']}", 'model': t['model'], 'activeTurnId': None, 'lastError': None})))
+    for n in natives:
+        payload = {'id': provider_id(n), 'driver': n['driver'], 'providerInstanceId': n['driver'], 'providerSessionId': f"provider-session:{n['native']}",
+                   'appThreadId': n['thread'], 'ownerNodeId': None, 'nativeThreadRef': {'driver': n['driver'], 'nativeId': n['native'], 'strength': 'strong'},
+                   'status': 'idle', 'firstRunOrdinal': n['first'], 'lastRunOrdinal': n['last'], 'handoffIds': [], 'forkedFrom': None,
+                   'createdAt': iso(n['created']), 'updatedAt': iso(n['updated'])}
+        db.execute('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)',
+                   (provider_id(n), n['thread'], n['driver'], f"provider-session:{n['native']}", 'idle', n['first'], n['last'], iso(n['updated']),
+                    json.dumps(payload), n['driver']))
+    for d in t3['delegations']:
+        run_id = f"run:thread:{d['parent_thread']}:ordinal:{d['ordinal']}"
+        child_provider = f"provider-thread:codex:{d['native']}"
+        payload = {'id': d['task_id'], 'threadId': d['parent_thread'], 'runId': run_id, 'parentNodeId': f'node:{run_id}', 'origin': 'app_owned',
+                   'createdBy': 'agent', 'driver': 'codex', 'providerInstanceId': 'codex', 'providerThreadId': child_provider, 'childThreadId': d['child_thread'],
+                   'nativeTaskRef': None, 'prompt': d['task'], 'title': d['title'], 'model': CODEX_MODEL, 'completionWake': 'notify',
+                   'completionDelivery': {'state': 'delivered', 'observedByRunId': run_id}, 'status': 'completed', 'result': 'Completed.',
+                   'startedAt': iso(d['started']), 'completedAt': iso(d['completed']), 'updatedAt': iso(d['completed'])}
+        db.execute('INSERT INTO orchestration_v2_projection_subagents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                   (d['task_id'], d['parent_thread'], run_id, f'node:{run_id}', 'codex', child_provider, d['child_thread'], 'app_owned', 'completed',
+                    iso(d['started']), iso(d['completed']), iso(d['completed']), json.dumps(payload), 'codex', 'delivered'))
+    db.commit()
+    db.close()
+    world.set_mtime(path, max(t['updated'] for t in threads))
+    world.counts['t3_threads'] = len(threads)
+
+
 def all_stories(org):
     """The 30 main sessions in time order. Each story is a dict: harness, cwd, branch, turns, and schedule flags."""
     store = storefront_stories(org)
@@ -2820,7 +3632,7 @@ def all_stories(org):
              bill['proration'], store['review_fixes'], store['codex_lint'], wx['not_found'], bill['idempotency'], wx['codex_cache'], docs['getting_started'],
              store['flaky'], bill['codex_mask'], wx['release'], docs['codex_typo'], store['zod4'], bill['tax_cents'], docs['codex_search'],
              store['explain'], bill['codex_ci'], wx['py39'], store['codex_tests'], store['a11y'], docs['copy_button'], wx['codex_slow'],
-             store['dupes'], docs['tax_docs']]
+             store['dupes'], docs['tax_docs'], showcase_stories(org)]
     return order
 
 
@@ -2844,10 +3656,13 @@ def main(argv=None):
     world = World(out, now, tz, args.seed, args.org, args.otlp_host)
     stories = all_stories(args.org)
     for story, start in schedule(world, stories):
-        if story['harness'] == 'claude':
+        if story.get('showcase'):
+            build_showcase(world, story, start)
+        elif story['harness'] == 'claude':
             build_claude(world, story, start)
         else:
             build_codex(world, story, start)
+    write_t3(world)
     c = world.counts
     summary = {
         'output': str(out), 'now': iso(now), 'first_record': iso(world.first_ts), 'last_record': iso(world.last_ts),
@@ -2856,6 +3671,8 @@ def main(argv=None):
         'codex_child_threads': c['codex_children'], 'tool_calls': c['claude_tool_calls'] + c['codex_tool_calls'],
         'shell_commands': c['claude_shell_commands'] + c['codex_shell_commands'], 'failed_commands': c['failed_commands'],
         'claude_tool_errors': c['tool_errors'], 'hook_records': c['hook_records'], 'files': c['files'],
+        'images': c['images'], 'delegated_codex_sessions': c['delegated_sessions'], 't3_threads': c['t3_threads'],
+        'showcase_main': world.showcase and world.showcase['main'], 'showcase_continued': world.showcase and world.showcase['continued'],
     }
     if args.otlp_out:
         target = Path(args.otlp_out).expanduser()

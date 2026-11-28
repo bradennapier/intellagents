@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFile } from 'node:fs/promises'
 import { chat } from '@tanstack/ai'
-import { listProxyModels, resolveModel } from './models'
+import { ASK_NOT_CONNECTED, listProxyModels, resolveModel } from './models'
 import { Models } from './test-support'
 
 vi.mock('node:fs/promises', () => ({ readFile: vi.fn() }))
@@ -119,8 +119,17 @@ describe('model routing and key rotation', () => {
       message: 'The proxy model list is unavailable. Try again shortly.',
     })
   })
-  it('rejects an empty key file', async () => {
+  it('reports Ask as not connected when the key file is empty', async () => {
     vi.mocked(readFile).mockResolvedValueOnce(' \n')
-    await expect(resolveModel(Models[0].id, config)).rejects.toThrow('empty')
+    await expect(resolveModel(Models[0].id, config)).rejects.toMatchObject({ message: ASK_NOT_CONNECTED, status: 503 })
+  })
+
+  it('reports Ask as not connected when no base address is set, without reading the key file', async () => {
+    vi.mocked(readFile).mockClear()
+    await expect(listProxyModels({ ...config, proxyBaseUrl: '' })).rejects.toMatchObject({
+      message: ASK_NOT_CONNECTED,
+      status: 503,
+    })
+    expect(readFile).not.toHaveBeenCalled()
   })
 })

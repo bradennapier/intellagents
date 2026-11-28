@@ -37,8 +37,8 @@ Your browser opens. Choose a password, and your history starts to appear. Nothin
 | | |
 | --- | --- |
 | 🔎 **Find anything** | Search every prompt, reply, thought, tool call and shell command, across every project. |
-| 📖 **Read any session** | A clean transcript with tool results, diffs, errors and thinking in line, and links to each turn. |
-| 🌳 **See the whole run** | Subagents and Workflow agents as a tree and a timeline: who did what, for how long, at what cost. |
+| 📖 **Read any session** | Three views of each session: the **Transcript** with every tool call, result and thought, the **Run trace** with where the time went, and a **Media** gallery of every image. |
+| 🌳 **See the whole run** | Claude and Codex subagents, Workflow agents and continued sessions as one tree and timeline: who did what, when, for how long, at what cost. |
 | 📈 **Chart your work** | Tokens, cost, requests, tool errors and sessions per day or week, split by model, project, agent or machine, against the previous period. |
 | ⚖️ **Compare** | Any metric grouped by project, model, tool, branch, ticket and more, and split by a second dimension. |
 | 🤖 **Ask** | An agent that answers questions about your history with SQL and builds dashboards for you. |
@@ -49,8 +49,11 @@ Your browser opens. Choose a password, and your history starts to appear. Nothin
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/session.png" alt="A transcript where a command fails with exit code 1 and a Python traceback, followed by the next command."><br><b>Read a session.</b> Each tool call shows its input, output, exit code and run time. Failed commands stand out.</td>
-<td width="50%"><img src="docs/images/tree.png" alt="A session tree with a main session, a subagent and a nested subagent, each with a bar on a shared timeline."><br><b>Follow the agents.</b> The tree and timeline show each subagent, how long it ran and what it cost.</td>
+<td colspan="2"><img src="docs/images/tree.png" alt="A session tree with 21 rows: a Claude Code main session, Claude Code and Codex subagents (one Codex agent with two Codex children of its own), two Workflow runs and a continued session, each with a bar on a shared timeline of 3 hours."><br><b>Follow every agent.</b> Claude Code and Codex subagents, Workflow runs and continued sessions on one timeline. Select a row to see its tokens, errors, prompt and reply.</td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/images/session.png" alt="A transcript: a type check fails with two TypeScript errors, then the agent's thinking, two edits with line counts, two hook runs and the next test run."><br><b>Read a session.</b> The <b>Transcript</b> view shows each command, its output, exit code and run time, with thinking, edits and hooks in line. Find in this transcript jumps to any match.</td>
+<td width="50%"><img src="docs/images/media.png" alt="The Media view of a session: three pasted checkout mockups in the main session, and screenshots from its subagents."><br><b>See every image.</b> The <b>Media</b> view collects each screenshot that you pasted or that an agent read, grouped by the session or subagent that holds it.</td>
 </tr>
 <tr>
 <td><img src="docs/images/trends.png" alt="Charts of four token types per day, each split by model, with totals for the period."><br><b>Spot trends.</b> Pick a metric, day or week, and a split.</td>
@@ -69,7 +72,7 @@ Your browser opens. Choose a password, and your history starts to appear. Nothin
 | --- | --- |
 | **Home** | Totals for the period against the period before, usage per day, cache use, the top models, agents, projects and tools, a weekday-by-hour heatmap, and recent sessions. |
 | **Sessions** | Every session with its title, project, branch, models, subagent count, tokens and cost. Sort, filter, tag and group subagents under their parent. |
-| **Session** | The transcript, the session tree, a timeline of each agent, requests and token use per turn, shell commands, images and attachments. |
+| **Session** | Three views: **Transcript** (every event and tool call, with an events rail to jump between them), **Run trace** (runs, steering and where the time went) and **Media** (every image and file of the session and its subagents). The **Session tree** opens over any view. |
 | **Search** | Full-text search over prompts, replies, thinking, tool input and tool output. |
 | **Trends** | Any of 17 metrics per day or week, split by model, project, agent, machine and more, with the biggest movers. |
 | **Compare** | Any metric grouped by one of 16 dimensions and split by another, with distributions. |

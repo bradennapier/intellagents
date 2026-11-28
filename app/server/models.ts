@@ -19,9 +19,16 @@ const proxyCatalogSchema = z.object({
 })
 const previousDefault = 'claude-opus-5-5'
 
+/**
+ * The message when no model provider is set. The Ask dock shows it as it is (`app/src/ask/AskDock.tsx`).
+ * - A local install sets the provider with `./intelligents ask` (`ASK_BASE_URL` and the key file).
+ */
+export const ASK_NOT_CONNECTED =
+  'Ask is not connected to a model provider. Run ./intelligents ask in the project folder to connect one.'
+
 async function proxyConnection(config: ServerConfig) {
-  const apiKey = (await readFile(config.proxyKeyFile, 'utf8')).trim()
-  if (!apiKey) throw new RequestError('The proxy key file is empty.', HttpStatus.BadGateway)
+  const apiKey = config.proxyBaseUrl && config.proxyKeyFile ? (await readFile(config.proxyKeyFile, 'utf8')).trim() : ''
+  if (!apiKey) throw new RequestError(ASK_NOT_CONNECTED, HttpStatus.ServiceUnavailable)
   return { apiKey, baseURL: config.proxyBaseUrl.replace(/\/+$/, '') }
 }
 
