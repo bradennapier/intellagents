@@ -16,7 +16,7 @@ export function AccountStatus() {
   if (account.isError)
     return (
       <a className="account-chip" href="/auth/login">
-        Sign in to intelligents
+        Sign in to intellagents
       </a>
     )
   if (!account.data) return <span className="account-chip">Checking your account…</span>

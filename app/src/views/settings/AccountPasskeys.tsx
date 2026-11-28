@@ -137,7 +137,7 @@ function PasskeyRow({
             }}
           >
             {mode === 'remove' ? (
-              <p>Remove this passkey from intelligents?</p>
+              <p>Remove this passkey from intellagents?</p>
             ) : (
               <label>
                 Passkey name

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Apply the schema and maintain the ClickHouse data of a local install.
 
-`./intelligents` imports this module. You can also run it directly from the project folder:
+`./intellagents` imports this module. You can also run it directly from the project folder:
   python3 scripts/stack.py migrate | rebuild | backfill-media | backfill-hooks | check-access | status | sql "SELECT 1"
 It finds the containers of the compose project in compose.yaml. Set INTELLIGENTS_ENV_FILE to use another env file (the demo uses .env.demo).
 """
@@ -182,7 +182,7 @@ def container(component):
     """The container ID of a compose service: db, ingest or app."""
     out = subprocess.run(compose('ps', '-q', component), capture_output=True, text=True).stdout.split()
     if len(out) != 1:
-        raise SystemExit(f'The "{component}" container is not running. Start the install: ./intelligents up')
+        raise SystemExit(f'The "{component}" container is not running. Start the install: ./intellagents up')
     return out[0]
 
 
@@ -220,7 +220,7 @@ def wait_ready(seconds=120):
         if len(ids) == 1 and subprocess.run(['docker', 'exec', ids[0], 'clickhouse-client', '-q', 'SELECT 1'], capture_output=True).returncode == 0:
             return
         time.sleep(2)
-    raise SystemExit(f'ClickHouse did not answer within {seconds} s. Check: ./intelligents status')
+    raise SystemExit(f'ClickHouse did not answer within {seconds} s. Check: ./intellagents status')
 
 
 def migrate(_args):

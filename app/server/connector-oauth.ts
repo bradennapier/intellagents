@@ -38,7 +38,7 @@ export function setupRequired(service: ConnectorId): string | undefined {
   if ((service === 'slack' || service === 'github') && !credentials(service)) {
     const prefix = `ASK_${service.toUpperCase()}_CLIENT`
     const app = service === 'slack' ? 'an internal or Marketplace Slack app' : 'a GitHub OAuth app'
-    return `Register ${app} with the callback URL below. Set ${prefix}_ID and ${prefix}_SECRET on the intelligents server.`
+    return `Register ${app} with the callback URL below. Set ${prefix}_ID and ${prefix}_SECRET on the intellagents server.`
   }
 }
 
@@ -64,7 +64,7 @@ function oauthProvider(service: ConnectorId, data: ConnectorCredential, state?: 
   const provider: OAuthClientProvider = {
     redirectUrl,
     clientMetadata: {
-      client_name: 'intelligents',
+      client_name: 'intellagents',
       redirect_uris: [redirectUrl],
       response_types: ['code'],
       grant_types: service === 'github' ? ['authorization_code'] : ['authorization_code', 'refresh_token'],
@@ -156,10 +156,10 @@ export async function finishConnector(
   const state = query.get('state') ?? ''
   const data = store.take(owner, service, state, browser)
   if (data.redirectUri !== redirectUri)
-    throw new RequestError('Finish sign-in on the intelligents site where you started it.')
+    throw new RequestError('Finish sign-in on the intellagents site where you started it.')
   const code = query.get('code')
   if (!code || query.has('error'))
-    throw new RequestError('Sign-in did not finish. Return to intelligents Settings and connect again.')
+    throw new RequestError('Sign-in did not finish. Return to intellagents Settings and connect again.')
   const iss = query.get('iss')
   const result = await auth(oauthProvider(service, data).provider, {
     ...authOptions(service, fetcher),

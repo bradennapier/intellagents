@@ -75,7 +75,7 @@ function container(component: string): string {
       'ps',
       '-q',
       '--filter',
-      `label=com.docker.compose.project=${process.env.COMPOSE_PROJECT_NAME || 'intelligents'}`,
+      `label=com.docker.compose.project=${process.env.COMPOSE_PROJECT_NAME || 'intellagents'}`,
       '--filter',
       `label=com.docker.compose.service=${component === 'stats' ? 'app' : component}`,
     ],

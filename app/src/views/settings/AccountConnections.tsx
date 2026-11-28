@@ -78,11 +78,11 @@ export function AccountConnections({ account }: { account: ExplorerAccount }) {
         const key = ['ask-settings', account.id]
         await queryClient.cancelQueries({ queryKey: key, exact: true })
         queryClient.setQueryData(key, result.settings)
-        setNotice(`${name} disconnected from your intelligents account.`)
+        setNotice(`${name} disconnected from your intellagents account.`)
         await refetch()
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : `intelligents could not update the connection to ${name}.`)
+      setError(cause instanceof Error ? cause.message : `intellagents could not update the connection to ${name}.`)
     } finally {
       setAction(undefined)
     }
@@ -193,7 +193,7 @@ export function AccountConnections({ account }: { account: ExplorerAccount }) {
         <details className="disclose connection-info">
           <summary>How connections work</summary>
           <p>
-            intelligents encrypts your credentials. Your connections follow your account across browsers. People who can
+            intellagents encrypts your credentials. Your connections follow your account across browsers. People who can
             open a thread can read its saved results.
           </p>
           <p>

@@ -30,7 +30,7 @@ export interface ViewHeaderProps {
 
 /**
  * The heading block of a view.
- * - Sets the document title ("Sessions · intelligents").
+ * - Sets the document title ("Sessions · intellagents").
  * - The `h1` is the focus target after a route change (`shell/focus.ts`), as `#page-title` was in the old explorer.
  */
 export function ViewHeader({ title, filters = true, filterControls = filters, intro, children }: ViewHeaderProps) {

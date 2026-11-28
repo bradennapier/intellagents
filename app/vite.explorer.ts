@@ -1,7 +1,7 @@
 /**
  * @packageDocumentation Use the Explorer server's session for Vite pages, API calls, and live reload.
  * - Default: a local install. Vite on `http://localhost:5199` forwards to the app container on `http://localhost:$IDB_PORT`.
- * - Add `IDB_DEV_ORIGINS=http://localhost:5199` to `.env` and run `./intelligents up`, so the server accepts this origin.
+ * - Add `IDB_DEV_ORIGINS=http://localhost:5199` to `.env` and run `./intellagents up`, so the server accepts this origin.
  * - An HTTPS site: set `IDB_DEV_UPSTREAM`, `IDB_DEV_HOSTNAME` and `IDB_PUBLIC_PORT`.
  */
 import { createServer, type IncomingMessage } from 'node:http'

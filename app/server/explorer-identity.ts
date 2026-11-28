@@ -1,4 +1,4 @@
-/** @packageDocumentation Connect Better Auth to the registered intelligents client and the production account volume. */
+/** @packageDocumentation Connect Better Auth to the registered intellagents client and the production account volume. */
 import { googleClient, googleOwners, verifyGoogleOwner } from './google-one-tap'
 import { googlePromptCookie, googlePromptFinish, googlePromptPath, googlePromptScript } from '../shared/google-one-tap'
 import googleScript from './google-one-tap-client.js?auth-client'
@@ -49,7 +49,7 @@ interface IdentityConfig {
    * One owner account with a password and optional passkeys. No outside sign-in provider.
    * - The default of a local install. `explorer/server.mjs` sets it when no OIDC setting exists.
    * - Permits plain HTTP only for loopback origins ({@link isLoopbackHttpOrigin}).
-   * @see {@link localPasswordPage} for the pages and `./intelligents up` for the setup link.
+   * @see {@link localPasswordPage} for the pages and `./intellagents up` for the setup link.
    */
   localPassword?: boolean
   origins: string[]
@@ -72,7 +72,7 @@ function signingKey(directory: string) {
     rmSync(temp, { recursive: true, force: true })
   }
   const key = readFileSync(file)
-  if (key.length !== 32) throw new Error('Check the intelligents session signing key.')
+  if (key.length !== 32) throw new Error('Check the intellagents session signing key.')
   return key
 }
 
@@ -186,7 +186,7 @@ export async function createIdentity({
     .array(providerSchema)
     .min(directClient || localPassword ? 0 : 1)
     .safeParse(records)
-  if (!parsed.success || !origins.length) throw new Error('Check the intelligents OIDC configuration.')
+  if (!parsed.success || !origins.length) throw new Error('Check the intellagents OIDC configuration.')
   const providers = parsed.data.sort((a, b) => Number(b.id === 'google') - Number(a.id === 'google'))
   const byId = new Map(providers.map((provider) => [provider.id, provider]))
   if (byId.size !== providers.length) throw new Error('Each sign-in provider needs its own ID.')
@@ -198,7 +198,7 @@ export async function createIdentity({
   for (const origin of origins) {
     const local = localPassword && isLoopbackHttpOrigin(origin)
     if (new URL(origin).origin !== origin || (!origin.startsWith('https://') && !local))
-      throw new Error('Configure exact HTTPS origins for intelligents, or http://localhost:PORT for a local install.')
+      throw new Error('Configure exact HTTPS origins for intellagents, or http://localhost:PORT for a local install.')
   }
 
   const trials = emailTrialTokens(emailVerificationOriginTrials, origins)
@@ -212,7 +212,7 @@ export async function createIdentity({
     const sessionSecret = createHmac('sha256', key).update(origin).digest('base64url')
     const secure = origin.startsWith('https://')
     return {
-      appName: 'intelligents',
+      appName: 'intellagents',
       baseURL: origin,
       basePath: '/auth',
       trustedOrigins: [origin],
@@ -370,7 +370,7 @@ export async function createIdentity({
       res.setHeader('Cache-Control', 'no-store')
       const caller = req.headers.origin
       if (!origin || (caller && caller !== origin)) {
-        res.writeHead(403).end('Use the intelligents site address.')
+        res.writeHead(403).end('Use the intellagents site address.')
         return
       }
       const app = apps.get(origin)!
@@ -402,7 +402,7 @@ export async function createIdentity({
           return localPasswordPage(res, { step: owner ? LocalStep.SignIn : LocalStep.NeedLink, returnPath })
         }
         if (req.method !== 'POST') return void res.writeHead(405).end()
-        if (caller !== origin) return void res.writeHead(403).end('Sign in from the intelligents site address.')
+        if (caller !== origin) return void res.writeHead(403).end('Sign in from the intellagents site address.')
         const peer = req.socket.remoteAddress || 'local'
         if (!attempts.allowed(peer))
           return localPasswordPage(res, {

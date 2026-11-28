@@ -1,7 +1,7 @@
 /**
  * @packageDocumentation Sign in to a local install with one owner password.
  * - A local install has one account: the owner. The first password comes from a one-time setup link.
- * - `./intelligents up` and `./intelligents reset-password` print the link. They read the token from the state folder.
+ * - `./intellagents up` and `./intellagents reset-password` print the link. They read the token from the state folder.
  * - The token file is the only proof of setup rights. A request without the current token cannot create or reset the password.
  * @see {@link createIdentity} in `explorer-identity.ts`, which calls these helpers when `localPassword` is set.
  */
@@ -19,7 +19,7 @@ import { signInFrame, signInStyles, siteIconLinks } from './sign-in-frame'
 export const localOwnerEmail = 'owner@local.invalid'
 export const localPasswordLimits = { min: 8, max: 256 } as const
 
-/** The file that holds the current setup token. `./intelligents` reads and writes the same name. */
+/** The file that holds the current setup token. `./intellagents` reads and writes the same name. */
 export const setupTokenName = 'setup-token'
 
 /**
@@ -246,11 +246,11 @@ ${passwordField({
 })}
 <button class="primary" type="submit">Sign in</button></form>
 <nav class="choices" aria-label="Other sign-in methods"><a id="passkey-link" href="${passkeyRoutes.login}?return=${next}">Sign in with a passkey</a></nav><p id="passkey-status" role="status"></p>
-<p class="auth-hint">Forgot the password? Run <code>./intelligents reset-password</code> in the project folder.</p>`
+<p class="auth-hint">Forgot the password? Run <code>./intellagents reset-password</code> in the project folder.</p>`
   } else {
     title = 'Open your setup link'
-    body = `${notice}<p>Run <code>./intelligents up</code> in the project folder. It prints a one-time link that creates your account.</p>
-<p>Lost the link? Run <code>./intelligents reset-password</code> to get a new one.</p>`
+    body = `${notice}<p>Run <code>./intellagents up</code> in the project folder. It prints a one-time link that creates your account.</p>
+<p>Lost the link? Run <code>./intellagents reset-password</code> to get a new one.</p>`
   }
   res.writeHead(page.status ?? 200, {
     'Content-Type': 'text/html; charset=utf-8',
@@ -262,7 +262,7 @@ ${passwordField({
       "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   }).end(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Sign in to intelligents, your Claude Code and Codex history on this computer.">
+<meta name="description" content="Sign in to intellagents, your Claude Code and Codex history on this computer.">
 <title>${title}</title>${siteIconLinks}<style>${signInStyles}</style>${page.step === LocalStep.NeedLink ? '' : `<script defer src="${localFormScriptPath}"></script>`}${page.step === LocalStep.SignIn ? `<script defer src="${passkeyRoutes.script}" data-preference="${passkeyPreferenceKey}"></script>` : ''}</head><body>${signInFrame(`
 <h1>${title}</h1>${body}
 `)}

@@ -28,7 +28,7 @@ This page is for an install that you serve on an HTTPS address, for example thro
    - `EXPLORER_OIDC_CLIENT_FILE`: the path of the file inside the container.
    - `EXPLORER_ORIGINS`: the exact HTTPS addresses of the app, comma-separated, the main one first.
    - `EXPLORER_OIDC_ISSUER`: only for Tailscale. Then put its `client_id` and `client_secret` at the top level of the file.
-5. Restart the app: `./intelligents up`. Open `/auth/login` and sign in.
+5. Restart the app: `./intellagents up`. Open `/auth/login` and sign in.
 
 <details>
 <summary><b>📋 Provider notes</b></summary>

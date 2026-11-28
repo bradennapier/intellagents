@@ -1,4 +1,4 @@
-"""Unit tests for scripts/stack.py and ./intelligents that need no containers."""
+"""Unit tests for scripts/stack.py and ./intellagents that need no containers."""
 import importlib.machinery
 import importlib.util
 from pathlib import Path
@@ -10,13 +10,13 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('stack', ROOT / 'scripts/stack.py')
 stack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(stack)
-loader = importlib.machinery.SourceFileLoader('intelligents_cli', str(ROOT / 'intelligents'))
-cli = importlib.util.module_from_spec(importlib.util.spec_from_loader('intelligents_cli', loader))
+loader = importlib.machinery.SourceFileLoader('intellagents_cli', str(ROOT / 'intellagents'))
+cli = importlib.util.module_from_spec(importlib.util.spec_from_loader('intellagents_cli', loader))
 loader.exec_module(cli)
 
 
 class InstallSettingsTest(unittest.TestCase):
-    """./intelligents up writes .env once and keeps every value on later runs."""
+    """./intellagents up writes .env once and keeps every value on later runs."""
 
     def make(self, folder):
         return cli.Install(Path(folder) / '.env', 'test-project', {'IDB_PORT': 7317, 'IDB_DB_PORT': 18123, 'IDB_OTLP_PORT': 14318})

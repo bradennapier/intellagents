@@ -1,7 +1,7 @@
 <!--
   Mounted read-only as one file. A read-only users.d folder makes the image entrypoint exit,
   because it writes default-user.xml there when no <default> block exists (advisor round 4).
-  Passwords come from the environment. ./intelligents up writes random values to .env.
+  Passwords come from the environment. ./intellagents up writes random values to .env.
 -->
 <clickhouse>
   <profiles>

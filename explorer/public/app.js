@@ -1,5 +1,5 @@
 /**
- * intelligents explorer: one page with hash routes `#/`, `#/sessions`, `#/session/<id>`, `#/compare`, `#/search`,
+ * intellagents explorer: one page with hash routes `#/`, `#/sessions`, `#/session/<id>`, `#/compare`, `#/search`,
  * `#/query/<name>` and `#/sql`. Each route draws into its own view element under `<main>`.
  * - List pages (Sessions, Search) stay cached while a session is open: going back shows them again at once,
  *   at the same scroll position (`content-visibility: hidden` + `inert`, at most one cached view per page).
@@ -200,7 +200,7 @@ function render(oldHash = '', { leaveScroll = scrollY } = {}) {
     a.href = link(a.getAttribute('href').replace(/^#/, '').split('?')[0])
   }
   renderFilters(!['session', 'sql'].includes(page))
-  document.title = `${{ '': 'Overview', sessions: 'Sessions', session: 'Session', compare: 'Compare', trends: 'Trends', search: 'Search', query: 'Queries', sql: 'SQL' }[page] ?? 'intelligents'} · intelligents`
+  document.title = `${{ '': 'Overview', sessions: 'Sessions', session: 'Session', compare: 'Compare', trends: 'Trends', search: 'Search', query: 'Queries', sql: 'SQL' }[page] ?? 'intellagents'} · intellagents`
 
   if (active) {
     if (CACHEABLE[active.page] && page === 'session') {

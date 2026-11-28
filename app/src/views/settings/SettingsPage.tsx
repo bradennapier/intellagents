@@ -26,7 +26,7 @@ function SignOutButton() {
       if (account.status !== 401) throw new Error()
       endSession()
     } catch {
-      setError('intelligents could not confirm sign-out. Try again.')
+      setError('intellagents could not confirm sign-out. Try again.')
       setPending(false)
     }
   }
@@ -98,7 +98,7 @@ export function SettingsPage() {
         </div>
       ) : account.isError ? (
         <p role="alert">
-          Your account could not load. <a href="/auth/login?return=/settings">Sign in to intelligents</a>
+          Your account could not load. <a href="/auth/login?return=/settings">Sign in to intellagents</a>
         </p>
       ) : (
         <p role="status">Checking your account…</p>

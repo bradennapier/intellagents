@@ -62,7 +62,7 @@ Requests use Basic authentication and `Sec-Fetch-Site: same-origin`.
 Passwords stay in memory. They are not printed or added to URLs.
 
 Set `EXPLORER_PASSWORD`, or let the harness read it with `docker exec … printenv EXPLORER_PASSWORD`.
-Container discovery uses the Docker Compose labels `com.docker.compose.project=<COMPOSE_PROJECT_NAME>` (default `intelligents`) and `com.docker.compose.service=app` for the explorer or `com.docker.compose.service=db` for the database.
+Container discovery uses the Docker Compose labels `com.docker.compose.project=<COMPOSE_PROJECT_NAME>` (default `intellagents`) and `com.docker.compose.service=app` for the explorer or `com.docker.compose.service=db` for the database.
 Set `EVAL_STATS_CONTAINER` if discovery does not select exactly one container.
 Docker calls use `execFileSync` with an argument array and no shell.
 

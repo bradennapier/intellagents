@@ -180,7 +180,7 @@ export async function handleLinearIssue(
   try {
     const revision = db.revision(owner, 'linear')
     if (!revision)
-      throw new RequestError('Connect Linear in intelligents Settings for your account to see issue previews.', 409)
+      throw new RequestError('Connect Linear in intellagents Settings for your account to see issue previews.', 409)
     const issue = await cachedIssue(db, owner, revision, identifier.data, fetcher)
     // A cached or pending read must not survive disconnect or a replacement grant.
     if (db.revision(owner, 'linear') !== revision)
@@ -190,7 +190,7 @@ export async function handleLinearIssue(
     status = error instanceof RequestError && [404, 409].includes(error.status) ? error.status : 502
     const message =
       status === 409
-        ? 'Connect Linear in intelligents Settings for your account to see issue previews.'
+        ? 'Connect Linear in intellagents Settings for your account to see issue previews.'
         : status === 404
           ? 'This issue does not exist or your Linear account cannot read it.'
           : 'Linear could not load this issue. Try again later.'

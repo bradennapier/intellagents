@@ -1,8 +1,11 @@
+> [!NOTE]
+> **Coming soon.** This repository is private for now. We will make it public when it is ready.
+
 <div align="center">
 
 <img src="docs/images/logo.svg" width="64" height="64" alt="">
 
-# intelligents
+# intellagents
 
 **Every Claude Code and Codex session you ever ran, searchable and charted, on your own computer.**
 
@@ -12,24 +15,29 @@
 [![Agents](https://img.shields.io/badge/reads-Claude_Code_%C2%B7_Codex_%C2%B7_T3_Code-8957e5)](docs/collector.md)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-<img src="docs/images/home.png" alt="The Home screen with totals for 30 days (29 sessions, 262 tool calls, 7.68 dollars of cost), fresh tokens per day split by model, and the cache hit rate." width="900">
+<img src="docs/images/home.png" alt="The Home screen with totals for a custom date range (25 sessions, 235 tool calls, 16 tool errors, 6.96 dollars of cost), fresh tokens per day split by model, and the cache hit rate." width="900">
+
+*It's intelligence for your agents: **intell**igence + **agents** = **intellagents**!*<br>
+<sub>Yes, it's a pun. Spellcheck filed a complaint. We overruled it.</sub>
 
 </div>
 
-intelligents reads the history files that your coding agents already write, keeps every message, thought and tool call in a local database, and gives you an app to find, read, compare and chart all of it. Setup is one command.
+---
+
+intellagents reads the history files that your coding agents already write, keeps every message, thought and tool call in a local database, and gives you an app to find, read, compare and chart all of it. Setup is one command.
 
 ## 🚀 Quick start
 
 ```sh
-git clone https://github.com/bradennapier/ai.intelligents.git
-cd ai.intelligents
-./intelligents up
+git clone https://github.com/bradennapier/intellagents.git
+cd intellagents
+./intellagents up
 ```
 
 Your browser opens. Choose a password, and your history starts to appear. Nothing leaves your computer.
 
-- **Want to look first?** Run `./intelligents demo` to open a separate copy with invented sessions.
-- **Prefer an agent?** Tell Claude Code or Codex: *"Read AGENTS.md and set up intelligents for me."*
+- **Want to look first?** Run `./intellagents demo` to open a separate copy with invented sessions.
+- **Prefer an agent?** Tell Claude Code or Codex: *"Read AGENTS.md and set up intellagents for me."*
 - **Needs:** Docker (Docker Desktop or OrbStack on a Mac), Python 3.9 or later, and Git.
 
 ## ✨ What you get
@@ -86,7 +94,7 @@ The filter bar at the top applies to every screen: time range, project, machine,
 </details>
 
 <details>
-<summary><b>⚙️ What <code>./intelligents up</code> does</b></summary>
+<summary><b>⚙️ What <code>./intellagents up</code> does</b></summary>
 
 1. Checks Docker, then writes `.env` with free ports, random passwords and your time zone.
 2. Builds the app and starts three containers: ClickHouse, an OpenTelemetry collector and the app.
@@ -115,14 +123,14 @@ It never:
 - Runs inside a session or slows one down.
 - Sends data to any address other than your local database.
 
-To collect telemetry, it adds settings to `~/.claude/settings.json` and `~/.codex/config.toml`. `./intelligents up --no-telemetry` skips this. Details: [the collector](docs/collector.md).
+To collect telemetry, it adds settings to `~/.claude/settings.json` and `~/.codex/config.toml`. `./intellagents up --no-telemetry` skips this. Details: [the collector](docs/collector.md).
 
 </details>
 
 <details>
 <summary><b>🤖 Connect Ask to a model</b></summary>
 
-Ask needs a model API that speaks the OpenAI format. Run `./intelligents ask` and enter the address and key.
+Ask needs a model API that speaks the OpenAI format. Run `./intellagents ask` and enter the address and key.
 
 | Provider | Address |
 | --- | --- |
@@ -137,7 +145,7 @@ Then ask things like *"Which project had the most failed tests last week?"* or *
 <details>
 <summary><b>🔐 Privacy</b></summary>
 
-- Your sessions can hold passwords, keys and private code. intelligents keeps them on your computer.
+- Your sessions can hold passwords, keys and private code. intellagents keeps them on your computer.
 - All ports listen on `127.0.0.1`. Other computers on your network cannot connect.
 - The app has one account. You set its password with a one-time link. Add a passkey in **Settings**.
 - The collector sends lines only to the local database, with a password that can insert but cannot read.
@@ -150,16 +158,16 @@ Then ask things like *"Which project had the most failed tests last week?"* or *
 
 | Command | What it does |
 | --- | --- |
-| `./intelligents up` | Start everything and import your history |
-| `./intelligents demo` | Start a separate copy with invented sessions (`--remove` deletes it) |
-| `./intelligents status` | Show the containers and the collector |
-| `./intelligents open` | Open the app in your browser |
-| `./intelligents ask` | Connect Ask to a model provider |
-| `./intelligents reset-password` | Print a new one-time link to set a new password |
-| `./intelligents logs [app\|db\|ingest]` | Follow the logs |
-| `./intelligents update` | Get the latest version and restart |
-| `./intelligents stop` | Stop the containers. Your data stays. |
-| `./intelligents uninstall` | Remove the collector and the containers (`--delete-data` also deletes your data) |
+| `./intellagents up` | Start everything and import your history |
+| `./intellagents demo` | Start a separate copy with invented sessions (`--remove` deletes it) |
+| `./intellagents status` | Show the containers and the collector |
+| `./intellagents open` | Open the app in your browser |
+| `./intellagents ask` | Connect Ask to a model provider |
+| `./intellagents reset-password` | Print a new one-time link to set a new password |
+| `./intellagents logs [app\|db\|ingest]` | Follow the logs |
+| `./intellagents update` | Get the latest version and restart |
+| `./intellagents stop` | Stop the containers. Your data stays. |
+| `./intellagents uninstall` | Remove the collector and the containers (`--delete-data` also deletes your data) |
 
 </details>
 
@@ -172,7 +180,7 @@ flowchart LR
     agents["Claude Code and Codex telemetry"] --> otel["OpenTelemetry collector"]
     collector --> db[("ClickHouse")]
     otel --> db
-    db --> app["intelligents app"]
+    db --> app["intellagents app"]
     app --> browser["Your browser"]
     app -. "optional" .-> model["Model provider for Ask"]
 ```
@@ -194,7 +202,7 @@ flowchart LR
 
 ## 🤝 Contribute
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md). Use invented data in every issue, test and screenshot. `./intelligents demo` gives you some.
+Read [CONTRIBUTING.md](CONTRIBUTING.md). Use invented data in every issue, test and screenshot. `./intellagents demo` gives you some.
 
 ## 📄 License
 

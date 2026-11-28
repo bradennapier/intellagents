@@ -115,7 +115,7 @@ export function pageSession(id) {
       const nodeId =
         params.get('node') && nodes.some((n) => n.session_id === params.get('node')) ? params.get('node') : defaultNode
       h1.textContent = root.title || `Session ${shortId(root.session_id)}`
-      document.title = `${oneLine(root.title || 'Session', 60)} · intelligents`
+      document.title = `${oneLine(root.title || 'Session', 60)} · intellagents`
       fill(head, renderSessionHead(root, nodes))
       renderTree(treeEl, nodes, root, nodeId, id, defaultNode)
       await markdownReady

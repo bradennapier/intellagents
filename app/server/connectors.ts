@@ -112,13 +112,13 @@ export async function handleConnectors(
   const cookie = '__Host-ask-signin-' + id
   if (route?.[2] === 'import' && req.method === 'POST') {
     z.strictObject({ consent: z.literal(true) }).parse(body)
-    if (!legacy) throw new RequestError('Open intelligents Settings in the browser that holds the old connection.', 409)
+    if (!legacy) throw new RequestError('Open intellagents Settings in the browser that holds the old connection.', 409)
     db.importGrant(legacy, owner, id)
     return jsonResponse(res, { ok: true })
   }
   const redirectUri = callbackUri(id, origin)
   if (route?.[2] === 'connect' || route?.[2] === 'callback') {
-    if (!origin) throw new RequestError('Sign in on a registered intelligents site to connect a service.', 403)
+    if (!origin) throw new RequestError('Sign in on a registered intellagents site to connect a service.', 403)
     if (origin !== new URL(redirectUri).origin)
       throw new RequestError(`Open ${new URL('/settings', redirectUri).href} to connect ${CONNECTOR_NAMES[id]}.`, 409)
   }
@@ -155,7 +155,7 @@ export async function handleConnectors(
       'Cache-Control': 'no-store',
       'Referrer-Policy': 'no-referrer',
     })
-    res.end(`${CONNECTOR_NAMES[id]} is connected. Close this tab and return to intelligents Settings.`)
+    res.end(`${CONNECTOR_NAMES[id]} is connected. Close this tab and return to intellagents Settings.`)
     return
   }
   if (route?.[2] === undefined && req.method === 'DELETE') {

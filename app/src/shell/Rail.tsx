@@ -25,9 +25,9 @@ export function RailFooter() {
 export function Rail() {
   return (
     <aside className="rail" aria-label="Sidebar">
-      <Link to="/" className="brand" aria-label="intelligents, Home">
+      <Link to="/" className="brand" aria-label="intellagents, Home">
         <BrandMark />
-        <span className="brand-text">intelligents</span>
+        <span className="brand-text">intellagents</span>
       </Link>
       <nav aria-label="Primary">
         <NavList />

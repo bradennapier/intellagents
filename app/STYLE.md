@@ -1,4 +1,4 @@
-# Spacing, type and motion in intelligents
+# Spacing, type and motion in intellagents
 
 ## Browser support
 

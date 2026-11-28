@@ -29,7 +29,7 @@ export function explorerPasskeyPlugin(origin: string, permitted: PermitUser) {
   const plugin = passkey({
     origin,
     rpID,
-    rpName: 'intelligents',
+    rpName: 'intellagents',
     schema: { passkey: { modelName } },
     advanced: { webAuthnChallengeCookie: passkeyChallengeCookie },
     authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
@@ -96,8 +96,8 @@ function showLogin(res: ServerResponse, url: URL) {
   const escape = (s: string) =>
     s.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Passkey sign-in · intelligents</title>${siteIconLinks}
-<style>${signInStyles}</style><script defer src="${passkeyRoutes.script}" data-preference="${passkeyPreferenceKey}"></script></head><body>${signInFrame(`<h1>${setup ? 'Sign in with your new passkey' : 'Sign in to intelligents'}</h1>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Passkey sign-in · intellagents</title>${siteIconLinks}
+<style>${signInStyles}</style><script defer src="${passkeyRoutes.script}" data-preference="${passkeyPreferenceKey}"></script></head><body>${signInFrame(`<h1>${setup ? 'Sign in with your new passkey' : 'Sign in to intellagents'}</h1>
 <p>Use your screen lock or security key to continue.</p><nav aria-label="Sign-in methods"><button class="primary" id="sign-in" type="button" data-return="${escape(next)}" disabled>Sign in with a passkey</button>
 <a href="/auth/login?return=${encodeURIComponent(next)}">Choose another sign-in method</a></nav><p id="status" role="status"></p><noscript>Enable JavaScript to use a passkey.</noscript>`)}
 </body></html>`)
@@ -152,7 +152,7 @@ export async function handlePasskey(
     const provider = session && permittedProvider(session.user.id)
     needsPasskey = provider === 'passkey'
     if (!session || !provider || (needsPasskey && session.session.signInMethod !== 'passkey')) {
-      return fail(401, 'Sign in to an account with access to intelligents.')
+      return fail(401, 'Sign in to an account with access to intellagents.')
     }
     ownerId = session.user.id
     accountName = session.user.name

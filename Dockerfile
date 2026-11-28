@@ -1,5 +1,5 @@
 # The app image: the explorer server, the React app and the Ask server module.
-# `./intelligents up` builds it. The layout matches the server's defaults:
+# `./intellagents up` builds it. The layout matches the server's defaults:
 #   /app/server.mjs and /app/lib   explorer/
 #   /app/app                       app/dist (the browser app)
 #   /app/server-ai                 app/dist-server (Ask, sign-in)

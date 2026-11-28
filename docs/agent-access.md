@@ -35,7 +35,7 @@ Call `list_queries` with `{}`. Call `run_saved_query` with the same JSON object 
 
 ## WebMCP in your browser
 
-Open intelligents and sign in. In a browser with WebMCP enabled, your agent can use `list_queries` and `run_saved_query` in that tab.
+Open intellagents and sign in. In a browser with WebMCP enabled, your agent can use `list_queries` and `run_saved_query` in that tab.
 The browser sends your existing session with each request. Sign in with your password or a passkey.
 You do not need to copy a token. Signing out ends access. If the account changes in another tab, reload before running another query.
 If the browser does not offer WebMCP, configure the MCP connection described above. [Chrome WebMCP guide](https://developer.chrome.com/docs/ai/webmcp)
@@ -44,7 +44,7 @@ If the browser does not offer WebMCP, configure the MCP connection described abo
 
 Only a verified browser session can manage tokens for its account. Explorer checks the browser origin.
 It generates each secret from 32 random bytes. It stores only its SHA-256 hash, token ID, owner, name and timestamps.
-The database is `agent-tokens.sqlite` in the `app-state` Docker volume (`ASK_CONNECTOR_DIR`). `./intelligents uninstall` keeps it unless you add `--delete-data`.
+The database is `agent-tokens.sqlite` in the `app-state` Docker volume (`ASK_CONNECTOR_DIR`). `./intellagents uninstall` keeps it unless you add `--delete-data`.
 
 Explorer checks the token, its expiry and the owner's current access on every request.
 A revoked or expired token, or an owner who lost access, receives HTTP 401 even if a valid session cookie accompanies it.

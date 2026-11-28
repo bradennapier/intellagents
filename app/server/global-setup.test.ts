@@ -44,7 +44,7 @@ describe('test reader environment', () => {
           'ps',
           '-q',
           '--filter',
-          'label=com.docker.compose.project=intelligents',
+          'label=com.docker.compose.project=intellagents',
           '--filter',
           'label=com.docker.compose.service=db',
         ],

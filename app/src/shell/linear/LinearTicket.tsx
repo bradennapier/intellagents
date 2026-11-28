@@ -50,7 +50,7 @@ function TicketContent({
     : query.isError
       ? 'The ticket preview is not available. Open the ticket to read it.'
       : result?.status === 'disconnected'
-        ? 'Connect Linear in intelligents Settings to see ticket details.'
+        ? 'Connect Linear in intellagents Settings to see ticket details.'
         : otherWorkspace || result?.status === 'not_found'
           ? 'This ticket is missing, or your Linear account cannot read it.'
           : 'Linear could not load this ticket. Try again later.'

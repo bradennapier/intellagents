@@ -11,13 +11,13 @@ export function BrowserSession({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (ended) {
       client.clear()
-      document.title = 'Signed out · intelligents'
+      document.title = 'Signed out · intellagents'
     }
   }, [ended, client])
   if (ended)
     return (
       <main className="view">
-        <h1>Signed out of intelligents</h1>
+        <h1>Signed out of intellagents</h1>
         <a href="/auth/login?return=/settings">Sign in again</a>
       </main>
     )

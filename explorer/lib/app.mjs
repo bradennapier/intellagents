@@ -59,7 +59,7 @@ const ROBOTS_TXT = 'User-agent: *\nDisallow: /\n'
  * Tells an agent how to use this install ([llms.txt](https://llmstxt.org/) form). Served without a sign-in.
  * @see docs/agent-access.md for the token and MCP details.
  */
-const LLMS_TXT = `# intelligents
+const LLMS_TXT = `# intellagents
 
 > A private app that stores the Claude Code and Codex session history of its owner. Every page and API needs the owner's sign-in or an agent token.
 
@@ -67,7 +67,7 @@ Ask the owner for an agent token. The owner creates one in Settings, Agent token
 
 ## Agent access
 
-- [Agent access guide](https://github.com/bradennapier/ai.intelligents/blob/main/docs/agent-access.md): tokens, the HTTP API and MCP.
+- [Agent access guide](https://github.com/bradennapier/intellagents/blob/main/docs/agent-access.md): tokens, the HTTP API and MCP.
 - [MCP endpoint](/api/ai/mcp): Streamable HTTP. Tools: \`list_queries\`, \`run_saved_query\`.
 - [Saved queries](/api/queries): the list of queries. \`POST /api/query\` with \`{"name": "...", "params": {...}}\` runs one.
 

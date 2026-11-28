@@ -170,7 +170,7 @@ export function createEnrollment(
               status: 200,
               title: 'Gmail address verified',
               message:
-                'You already have an intelligents account. Sign in with your usual method to keep your settings. You can add a passkey in Settings.',
+                'You already have an intellagents account. Sign in with your usual method to keep your settings. You can add a passkey in Settings.',
             },
             attempt.returnPath,
             google,
@@ -191,7 +191,7 @@ export function createEnrollment(
         if (!z.strictObject({}).safeParse(body).success) return fail(400, 'Start setup again.')
         const result = await generateRegistrationOptions({
           rpID: url.hostname,
-          rpName: 'intelligents',
+          rpName: 'intellagents',
           userName: setup.email,
           userDisplayName: setup.email,
           userID: signupHandle(setup.challenge),

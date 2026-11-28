@@ -1,6 +1,6 @@
 /**
  * @packageDocumentation Loads the reader credentials of a local install before Vitest starts its test workers.
- * - The SQL guard tests need a running ClickHouse. Start one with `./intelligents up --no-capture`.
+ * - The SQL guard tests need a running ClickHouse. Start one with `./intellagents up --no-capture`.
  * - Order: `CLICKHOUSE_URL` and `IDB_READER_PASSWORD` from the environment, then the repository `.env`, then the `db` container.
  */
 import { execFileSync } from 'node:child_process'
@@ -32,7 +32,7 @@ export default function setup(): void {
   if (process.env.IDB_READER_PASSWORD) return
   try {
     const options = { encoding: 'utf8', stdio: 'pipe', timeout: 10_000 } as const
-    const project = process.env.COMPOSE_PROJECT_NAME || 'intelligents'
+    const project = process.env.COMPOSE_PROJECT_NAME || 'intellagents'
     const containers = execFileSync(
       'docker',
       [
@@ -54,7 +54,7 @@ export default function setup(): void {
     process.env.IDB_READER_PASSWORD = password
   } catch {
     throw new Error(
-      'Set IDB_READER_PASSWORD, or start a local install with ./intelligents up --no-capture. SQL guard tests cannot run without it.',
+      'Set IDB_READER_PASSWORD, or start a local install with ./intellagents up --no-capture. SQL guard tests cannot run without it.',
     )
   }
 }

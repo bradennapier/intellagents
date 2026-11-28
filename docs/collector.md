@@ -1,6 +1,6 @@
 # The collector
 
-The collector is one Python file, `bin/idb`. It reads the history files that Claude Code and Codex write on your computer and sends each line to the local database. `./intelligents up` installs it and turns it on.
+The collector is one Python file, `bin/idb`. It reads the history files that Claude Code and Codex write on your computer and sends each line to the local database. `./intellagents up` installs it and turns it on.
 
 - It uses the Python standard library only. Python 3.9 or later works. Python 3.14 or later also reads compressed (`.jsonl.zst`) Codex files.
 - It never changes a history file. It only reads them.
@@ -32,7 +32,7 @@ The collector is one Python file, `bin/idb`. It reads the history files that Cla
 | Shell commands | One row per command, with the program, subcommand, exit code and run time (`idb.shell_commands`) |
 | Machine | The Tailscale name of the computer when Tailscale runs, else its short host name |
 
-The main tables are `idb.parts` (one row per content part), `idb.usage_unique` (one row per model request) and `idb.sessions` (one row per session or subagent). `idb.raw_lines` keeps every original line, so `./intelligents rebuild` can always rebuild the other tables.
+The main tables are `idb.parts` (one row per content part), `idb.usage_unique` (one row per model request) and `idb.sessions` (one row per session or subagent). `idb.raw_lines` keeps every original line, so `./intellagents rebuild` can always rebuild the other tables.
 
 </details>
 
@@ -48,7 +48,7 @@ The first sweep imports all your history. A file older than 14 days is read agai
 <details>
 <summary><b>🔒 Where it may send data</b></summary>
 
-- The address in `~/.config/intelligents-db/client.json` (`db_url`). `./intelligents up` sets it to `http://127.0.0.1:<port>`.
+- The address in `~/.config/intelligents-db/client.json` (`db_url`). `./intellagents up` sets it to `http://127.0.0.1:<port>`.
 - A local address (`127.0.0.1`, `::1` or `localhost`) is always allowed.
 - Any other address is allowed only when Tailscale runs and the name resolves to Tailscale addresses only. This keeps the password and your transcripts off other networks. Multi-computer import over Tailscale comes in a later release.
 - The ingest password is in `~/.config/intelligents-db/ingest.env` (mode 0600). The `ingest` database user can insert lines and read file offsets. It cannot read any transcript text.
@@ -63,13 +63,13 @@ With telemetry on (the default), `capture on` adds OpenTelemetry settings to two
 - `~/.claude/settings.json`: the `env` block for Claude Code.
 - `~/.codex/config.toml`: the `[otel]` table for Codex.
 
-Both send to the local collector at `http://127.0.0.1:<port>`. A running session keeps its old settings until it restarts. `idb capture off` restores both files. To keep both files unchanged, run `./intelligents up --no-telemetry`. Cost and permission charts then stay empty.
+Both send to the local collector at `http://127.0.0.1:<port>`. A running session keeps its old settings until it restarts. `idb capture off` restores both files. To keep both files unchanged, run `./intellagents up --no-telemetry`. Cost and permission charts then stay empty.
 
 </details>
 
 ## Commands
 
-Run `./intelligents status` for a summary. For details, use the installed collector at `~/.local/share/intelligents-db/idb`, or `python3 bin/idb` from the project folder.
+Run `./intellagents status` for a summary. For details, use the installed collector at `~/.local/share/intelligents-db/idb`, or `python3 bin/idb` from the project folder.
 
 | Command | What it does |
 | --- | --- |

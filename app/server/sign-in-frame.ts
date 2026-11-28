@@ -13,6 +13,6 @@ export const siteIconLinks =
 
 export function signInFrame(content: string) {
   return `<main class="auth-stage"><section class="auth-panel">
-    <div class="auth-wordmark"><span class="signal-mark" aria-hidden="true"></span>intelligents</div>
+    <div class="auth-wordmark"><span class="signal-mark" aria-hidden="true"></span>intellagents</div>
     <div class="auth-content">${content}</div></section></main>`
 }

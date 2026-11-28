@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Set up and manage intelligents on this computer.
+"""Set up and manage intellagents on this computer.
 
-  ./intelligents up                 start everything and import your history (safe to run again)
-  ./intelligents demo               start a separate copy with invented sessions, to look around first
-  ./intelligents status             show the containers and the collector
-  ./intelligents open               open the app in your browser
-  ./intelligents reset-password     print a new setup link that sets a new password
-  ./intelligents ask                connect Ask to a model provider
-  ./intelligents stop               stop the containers (your data stays)
-  ./intelligents logs [SERVICE]     follow the logs of db, ingest or app
-  ./intelligents update             get the latest version and restart
-  ./intelligents uninstall          stop collection and remove the containers (add --delete-data to remove the data)
+  ./intellagents up                 start everything and import your history (safe to run again)
+  ./intellagents demo               start a separate copy with invented sessions, to look around first
+  ./intellagents status             show the containers and the collector
+  ./intellagents open               open the app in your browser
+  ./intellagents reset-password     print a new setup link that sets a new password
+  ./intellagents ask                connect Ask to a model provider
+  ./intellagents stop               stop the containers (your data stays)
+  ./intellagents logs [SERVICE]     follow the logs of db, ingest or app
+  ./intellagents update             get the latest version and restart
+  ./intellagents uninstall          stop collection and remove the containers (add --delete-data to remove the data)
 
 Maintenance: migrate, rebuild, backfill-media, backfill-hooks, check-access, sql "QUERY".
 Needs Docker with Compose v2 and Python 3.9 or later. Standard library only.
@@ -31,7 +31,7 @@ import urllib.error
 import urllib.request
 
 if sys.version_info < (3, 9):
-    raise SystemExit('intelligents needs Python 3.9 or later.')
+    raise SystemExit('intellagents needs Python 3.9 or later.')
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'scripts'))
@@ -61,7 +61,7 @@ class Install:
         return values
 
     def write(self, values):
-        lines = ['# Written by ./intelligents. Keep this file private: it holds the database passwords.']
+        lines = ['# Written by ./intellagents. Keep this file private: it holds the database passwords.']
         lines += [f'{key}={value}' for key, value in values.items()]
         fd = os.open(self.env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, 'w') as handle:
@@ -109,8 +109,8 @@ class Install:
         stack.ENV_FILE = self.env_file
 
 
-MAIN = Install(ROOT / '.env', 'intelligents', {'IDB_PORT': 7317, 'IDB_DB_PORT': 18123, 'IDB_OTLP_PORT': 14318})
-DEMO = Install(ROOT / '.env.demo', 'intelligents-demo', {'IDB_PORT': 7417, 'IDB_DB_PORT': 18223, 'IDB_OTLP_PORT': 14418})
+MAIN = Install(ROOT / '.env', 'intellagents', {'IDB_PORT': 7317, 'IDB_DB_PORT': 18123, 'IDB_OTLP_PORT': 14318})
+DEMO = Install(ROOT / '.env.demo', 'intellagents-demo', {'IDB_PORT': 7417, 'IDB_DB_PORT': 18223, 'IDB_OTLP_PORT': 14418})
 
 
 def say(text):
@@ -159,11 +159,11 @@ def check_docker():
 def start(install, build=True):
     """Start the containers and wait until each one is healthy. The first build of the app image takes a few minutes."""
     values = install.ensure()
-    if build and subprocess.run(['docker', 'image', 'inspect', 'intelligents-app:local'], capture_output=True).returncode:
+    if build and subprocess.run(['docker', 'image', 'inspect', 'intellagents-app:local'], capture_output=True).returncode:
         say('Building the app image. This takes a few minutes the first time.')
     args = ['up', '-d', '--wait', '--wait-timeout', '300'] + (['--build'] if build else [])
     if install.run(*args).returncode:
-        raise SystemExit('The containers did not start. See the messages above, or run: ./intelligents logs')
+        raise SystemExit('The containers did not start. See the messages above, or run: ./intellagents logs')
     install.use_for_stack()
     say('Applying the database schema.')
     stack.migrate(None)
@@ -205,7 +205,7 @@ def up(args):
         collector('kick')
     link = setup_link(MAIN, values)
     print()
-    say(f'intelligents is running at {MAIN.url(values)}')
+    say(f'intellagents is running at {MAIN.url(values)}')
     if '?setup=' in link:
         say('Open this link to choose your password. It works once:')
         print(f'\n    {link}\n')
@@ -235,7 +235,7 @@ def send_telemetry(values, payload):
         if count.isdigit() and int(count) >= expected:
             return
         time.sleep(1)
-    raise SystemExit('The telemetry did not reach the database within 30 seconds. Run: ./intelligents logs ingest')
+    raise SystemExit('The telemetry did not reach the database within 30 seconds. Run: ./intellagents logs ingest')
 
 
 def demo(args):
@@ -272,7 +272,7 @@ def demo(args):
         send_telemetry(values, telemetry)
     link = setup_link(DEMO, values)
     print()
-    say(f'The demo is running at {DEMO.url(values)}. It uses invented sessions only. Remove it with: ./intelligents demo --remove')
+    say(f'The demo is running at {DEMO.url(values)}. It uses invented sessions only. Remove it with: ./intellagents demo --remove')
     if '?setup=' in link:
         say('Open this link to choose a password for the demo:')
         print(f'\n    {link}\n')
@@ -282,7 +282,7 @@ def demo(args):
 
 def status(_args):
     if not MAIN.env_file.exists():
-        raise SystemExit('Not set up yet. Run: ./intelligents up')
+        raise SystemExit('Not set up yet. Run: ./intellagents up')
     MAIN.use_for_stack()
     ok = stack.status(None)
     print(f'address {MAIN.url()}')
@@ -298,7 +298,7 @@ def reset_password(_args):
               "fs.renameSync(f+'.new',f);process.stdout.write(fs.readFileSync(f,'utf8').trim())")
     result = MAIN.run('exec', '-T', 'app', 'node', '-e', script, SETUP_TOKEN, capture_output=True, text=True)
     if result.returncode or not result.stdout:
-        raise SystemExit('The app is not running. Start it with: ./intelligents up')
+        raise SystemExit('The app is not running. Start it with: ./intellagents up')
     say('Open this link to choose a new password. It works once and signs out every browser:')
     print(f'\n    {MAIN.url()}/auth/login?setup={result.stdout}\n')
 
@@ -381,7 +381,7 @@ def maintenance(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog='./intelligents', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(prog='./intellagents', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True, metavar='COMMAND')
     for name in ('up', 'update'):
         p = sub.add_parser(name, help='start everything and import your history' if name == 'up' else 'git pull, then up')

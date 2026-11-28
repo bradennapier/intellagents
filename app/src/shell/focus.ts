@@ -3,7 +3,7 @@ import { type RefObject, useEffect, useRef, useSyncExternalStore } from 'react'
 import { routeTitle, stripBase } from './nav'
 
 /** The visible app name, the last part of every document title. */
-export const APP_NAME = 'intelligents'
+export const APP_NAME = 'intellagents'
 
 function subscribeTitle(onChange: () => void): () => void {
   const observer = new MutationObserver(onChange)
@@ -35,7 +35,7 @@ export const PAGE_TITLE_ATTR = 'data-page-title'
 export const RETURN_FOCUS_ATTR = 'data-return-focus'
 export const returnFocusProps = (sessionId: string) => ({ [RETURN_FOCUS_ATTR]: sessionId })
 
-/** Sets the document title, "Sessions · intelligents", while the view is on screen. */
+/** Sets the document title, "Sessions · intellagents", while the view is on screen. */
 export function usePageTitle(title: string | undefined): void {
   useEffect(() => {
     if (title) document.title = `${title} · ${APP_NAME}`

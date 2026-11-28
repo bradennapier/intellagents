@@ -61,7 +61,7 @@ export function enrollmentPage(res: ServerResponse, page: Page, returnPath: stri
     'X-Content-Type-Options': 'nosniff',
   })
     .end(`<!doctype html><html lang="en"><head><meta charset="utf-8">${trialMeta}<meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>${title} · intelligents</title>${siteIconLinks}<style>${signInStyles}</style>${script}</head><body>${signInFrame(`${step}<h1>${title}</h1>${content}
+    <title>${title} · intellagents</title>${siteIconLinks}<style>${signInStyles}</style>${script}</head><body>${signInFrame(`${step}<h1>${title}</h1>${content}
     <nav class="choices" aria-label="Other sign-in methods">
     ${google ? `<a class="${page.step === 'fallback' ? 'primary' : ''}" href="${google === 'one-tap' ? '/auth/google?return=' : '/auth/login?provider=google&amp;return='}${encodeURIComponent(returnPath)}">Continue with Google</a>` : ''}
     <a class="${page.step === 'fallback' ? (google ? 'provider' : 'primary') : ''}" href="${signIn}">Sign in with a passkey</a>

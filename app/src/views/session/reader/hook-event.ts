@@ -30,7 +30,7 @@ export function hookDetails(row: Pick<TranscriptRow, 'is_error' | 'tool_input' |
   const launcher = readText(input?.launcher)
   const duration = readInteger(input?.durationMs)
   const details = [
-    ['Source', collector ? 'Intelligents collector' : input?.source === 'transcript' ? 'Session transcript' : ''],
+    ['Source', collector ? 'Intellagents collector' : input?.source === 'transcript' ? 'Session transcript' : ''],
     ['Hook name', name === event ? '' : name],
     [collector ? 'Emitter path' : 'Configured script', emitter],
     [collector ? 'Interpreter' : 'Configured launcher', launcher],

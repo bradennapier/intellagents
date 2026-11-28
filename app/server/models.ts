@@ -21,10 +21,10 @@ const previousDefault = 'claude-opus-5-5'
 
 /**
  * The message when no model provider is set. The Ask dock shows it as it is (`app/src/ask/AskDock.tsx`).
- * - A local install sets the provider with `./intelligents ask` (`ASK_BASE_URL` and the key file).
+ * - A local install sets the provider with `./intellagents ask` (`ASK_BASE_URL` and the key file).
  */
 export const ASK_NOT_CONNECTED =
-  'Ask is not connected to a model provider. Run ./intelligents ask in the project folder to connect one.'
+  'Ask is not connected to a model provider. Run ./intellagents ask in the project folder to connect one.'
 
 async function proxyConnection(config: ServerConfig) {
   const apiKey = config.proxyBaseUrl && config.proxyKeyFile ? (await readFile(config.proxyKeyFile, 'utf8')).trim() : ''

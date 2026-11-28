@@ -1,17 +1,17 @@
-# intelligents: ClickHouse, the OpenTelemetry collector and the app on one computer.
-# Use `./intelligents up`. It writes .env (free ports, random passwords, your time zone) before it starts this file.
+# intellagents: ClickHouse, the OpenTelemetry collector and the app on one computer.
+# Use `./intellagents up`. It writes .env (free ports, random passwords, your time zone) before it starts this file.
 # Every port listens on 127.0.0.1 only. Other computers cannot connect.
-name: ${COMPOSE_PROJECT_NAME:-intelligents}
+name: ${COMPOSE_PROJECT_NAME:-intellagents}
 
 services:
   db:
     image: clickhouse/clickhouse-server:26.3.64.3@sha256:deadd72fe8b8b8608f8b7d6a988fcb5a8aee21dfaadc0f106c75f21bb9536395
     environment:
       TZ: ${TZ:-UTC}
-      IDB_INGEST_PASSWORD: ${IDB_INGEST_PASSWORD:?Run ./intelligents up}
-      IDB_OTEL_PASSWORD: ${IDB_OTEL_PASSWORD:?Run ./intelligents up}
-      IDB_READER_PASSWORD: ${IDB_READER_PASSWORD:?Run ./intelligents up}
-      IDB_AGENT_PASSWORD: ${IDB_AGENT_PASSWORD:?Run ./intelligents up}
+      IDB_INGEST_PASSWORD: ${IDB_INGEST_PASSWORD:?Run ./intellagents up}
+      IDB_OTEL_PASSWORD: ${IDB_OTEL_PASSWORD:?Run ./intellagents up}
+      IDB_READER_PASSWORD: ${IDB_READER_PASSWORD:?Run ./intellagents up}
+      IDB_AGENT_PASSWORD: ${IDB_AGENT_PASSWORD:?Run ./intellagents up}
     volumes:
       - db-data:/var/lib/clickhouse
       # Single files, not folders: a read-only users.d folder makes the image entrypoint exit.
@@ -34,9 +34,9 @@ services:
     image: otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
     command: [--config=/etc/otelcol/collector.yaml]
     environment:
-      IDB_OTEL_PASSWORD: ${IDB_OTEL_PASSWORD:?Run ./intelligents up}
+      IDB_OTEL_PASSWORD: ${IDB_OTEL_PASSWORD:?Run ./intellagents up}
       # Claude Code and Codex send this as a bearer token. It is the same value as the ingest password.
-      IDB_OTLP_TOKEN: ${IDB_INGEST_PASSWORD:?Run ./intelligents up}
+      IDB_OTLP_TOKEN: ${IDB_INGEST_PASSWORD:?Run ./intellagents up}
     volumes:
       - ./stack/otel/collector.yaml:/etc/otelcol/collector.yaml:ro
     ports:
@@ -47,14 +47,14 @@ services:
 
   app:
     build: .
-    image: intelligents-app:local
+    image: intellagents-app:local
     environment:
       TZ: ${TZ:-UTC}
       CLICKHOUSE_URL: http://db:8123
       IDB_QUERIES_DIR: /queries
-      IDB_READER_PASSWORD: ${IDB_READER_PASSWORD:?Run ./intelligents up}
-      IDB_AGENT_PASSWORD: ${IDB_AGENT_PASSWORD:?Run ./intelligents up}
-      EXPLORER_PASSWORD: ${EXPLORER_PASSWORD:?Run ./intelligents up}
+      IDB_READER_PASSWORD: ${IDB_READER_PASSWORD:?Run ./intellagents up}
+      IDB_AGENT_PASSWORD: ${IDB_AGENT_PASSWORD:?Run ./intellagents up}
+      EXPLORER_PASSWORD: ${EXPLORER_PASSWORD:?Run ./intellagents up}
       # The browser addresses of this install. Local sign-in accepts only these.
       # IDB_DEV_ORIGINS adds the Vite dev server for contributors (see CONTRIBUTING.md).
       EXPLORER_ORIGINS: http://localhost:${IDB_PORT:-7317},http://127.0.0.1:${IDB_PORT:-7317}${IDB_DEV_ORIGINS:+,${IDB_DEV_ORIGINS}}
@@ -62,7 +62,7 @@ services:
       EXPLORER_PUBLIC_ORIGIN: http://localhost:${IDB_PORT:-7317}
       ASK_CONNECTOR_DIR: /var/lib/intelligents
       ASK_STREAM_LOCK_DIR: /var/lib/intelligents/ask-stream-locks
-      # Ask is optional. `./intelligents ask` sets the address and writes the key file.
+      # Ask is optional. `./intellagents ask` sets the address and writes the key file.
       ASK_BASE_URL: ${ASK_BASE_URL:-}
       ASK_API_KEY_FILE: /run/secrets/ask-api-key
       ASK_SLACK_CLIENT_ID: ${ASK_SLACK_CLIENT_ID:-}

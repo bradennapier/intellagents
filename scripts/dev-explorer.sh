@@ -1,12 +1,12 @@
 #!/bin/sh
 # Run the explorer server from this checkout against the database of a local install, at http://127.0.0.1:8099.
-# - Start the install first: ./intelligents up
+# - Start the install first: ./intellagents up
 # - Front-end edits show on a browser refresh. Server and query edits restart node.
 # - Build the app first for the browser pages and Ask: pnpm -C app build
 # - The passwords come from .env into the environment only, never into argv.
 set -eu
 cd "$(dirname "$0")/.."
-[ -f .env ] || { echo 'Run ./intelligents up first.' >&2; exit 1; }
+[ -f .env ] || { echo 'Run ./intellagents up first.' >&2; exit 1; }
 set -a
 . ./.env
 set +a

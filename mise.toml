@@ -1,11 +1,11 @@
-# Developer tasks. Users only need ./intelligents (see README.md).
+# Developer tasks. Users only need ./intellagents (see README.md).
 [tasks.up]
 description = "Start the local install and import this computer's history"
-run = "./intelligents up"
+run = "./intellagents up"
 
 [tasks.demo]
 description = "Start a separate install with invented sessions"
-run = "./intelligents demo"
+run = "./intellagents demo"
 
 [tasks.test]
 description = "Collector and schema unit tests"
@@ -20,5 +20,5 @@ description = "Explorer server from this checkout on 127.0.0.1:8099, against the
 run = "scripts/dev-explorer.sh"
 
 [tasks.app-dev]
-description = "Vite dev server on localhost:5199. Add IDB_DEV_ORIGINS=http://localhost:5199 to .env and run ./intelligents up first"
+description = "Vite dev server on localhost:5199. Add IDB_DEV_ORIGINS=http://localhost:5199 to .env and run ./intellagents up first"
 run = ["pnpm -C app install --frozen-lockfile", "app/scripts/dev.sh"]

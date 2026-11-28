@@ -294,10 +294,10 @@ def basic_auth(password):
 
 def local_stack_env():
     """On the computer that runs the database: read the generated passwords from the running db container
-    (the db service of the compose project `intelligents`). Else {}."""
+    (the db service of the compose project `intellagents`). Else {}."""
     if not shutil.which('docker'):
         return {}
-    ids = subprocess.run(['docker', 'ps', '-q', '--filter', 'label=com.docker.compose.project=intelligents', '--filter', 'label=com.docker.compose.service=db'],
+    ids = subprocess.run(['docker', 'ps', '-q', '--filter', 'label=com.docker.compose.project=intellagents', '--filter', 'label=com.docker.compose.service=db'],
                          capture_output=True, text=True).stdout.split()
     if len(ids) != 1:
         return {}
@@ -1517,7 +1517,7 @@ def reconcile(args):
             result = reconcile_check(host, password, since)
             print_reconcile(host, result, ' (after --fix)')
     except urllib.error.HTTPError as error:
-        print(f'idb reconcile: the server refused the progress query (HTTP {error.code}). Apply the newest database schema (./intelligents migrate).')
+        print(f'idb reconcile: the server refused the progress query (HTTP {error.code}). Apply the newest database schema (./intellagents migrate).')
         return 2
     except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
         print(f'idb reconcile: the server cannot be reached ({type(error).__name__})')
@@ -1533,7 +1533,7 @@ def resend(args):
     - Holds the sweep lock, so a running sweep cannot write an old offset back over a reset.
     - Safe against a full store: raw_lines is a ReplacingMergeTree on (host, file_key, offset), so a resent line merges.
     - parts and usage are keyed by session_id first: when a resent file gets other context columns (a client update that changes its
-      session ids), their old rows stay until ./intelligents rebuild refills them from raw_lines."""
+      session ids), their old rows stay until ./intellagents rebuild refills them from raw_lines."""
     if not args.all and not args.path_contains:
         print('idb resend: give a non-empty --path-contains text, or --all')
         return 2
@@ -2108,7 +2108,7 @@ def doctor(_args):
             try:
                 check('ingest can read idb.file_progress (idb reconcile)', isinstance(fetch_progress(client['host'], password, url), dict))
             except (OSError, ValueError) as error:
-                check('ingest can read idb.file_progress (idb reconcile)', False, f'{str(error)[:120]} (apply the newest database schema: ./intelligents migrate)')
+                check('ingest can read idb.file_progress (idb reconcile)', False, f'{str(error)[:120]} (apply the newest database schema: ./intellagents migrate)')
     compressed, detail = compressed_report(client)
     check('compressed Codex files are read', not compressed, detail)
     check('sweep timer active', timer_active())
@@ -2135,7 +2135,7 @@ def doctor(_args):
             check('rows per host', bool(rows), '; '.join(f"{r['host']} {r['lines']} lines, latest {r['latest']}" for r in rows))
             errors = read("SELECT count() AS n FROM system.query_views_log WHERE status != 'QueryFinish' AND event_time > now() - INTERVAL 1 DAY") \
                 if read("SELECT count() AS n FROM system.tables WHERE database = 'system' AND name = 'query_views_log'")[0]['n'] else [{'n': 0}]
-            check('no MV errors in 24 h', int(errors[0]['n']) == 0, f"{errors[0]['n']} errors; repair with ./intelligents rebuild")
+            check('no MV errors in 24 h', int(errors[0]['n']) == 0, f"{errors[0]['n']} errors; repair with ./intellagents rebuild")
         except (OSError, KeyError, IndexError) as error:
             check('server checks as reader', False, str(error)[:160])
         # The saved queries that the explorer runs: the folder of IDB_QUERIES_DIR, when it is set.
@@ -2181,7 +2181,7 @@ def main():
     rs = sub.add_parser('resend', help='reset stored offsets, so the next sweep sends those files again from offset 0')
     which = rs.add_mutually_exclusive_group(required=True)
     which.add_argument('--path-contains', metavar='TEXT', help='only files whose path contains TEXT, for example one session id. When the new client '
-                       'reads those files with other context columns, run ./intelligents rebuild after the sweep: parts and usage keep the old rows')
+                       'reads those files with other context columns, run ./intellagents rebuild after the sweep: parts and usage keep the old rows')
     which.add_argument('--all', action='store_true', help='every file, and the metadata and link records (re-sync into cleared tables)')
     rs.set_defaults(func=resend)
     en = sub.add_parser('enroll', help='Tailscale installs only: install on another computer over SSH and turn capture on there')

@@ -444,7 +444,7 @@ test('Vite carries the verified account, approved origin, and only the cookies e
   const { explorerDevConfig } = await import('../../app/vite.explorer.ts')
   const site = origins[1]
   const root = await mkdtemp(join(tmpdir(), 'intelligents-vite-'))
-  await writeFile(join(root, 'index.html'), '<title>intelligents</title>')
+  await writeFile(join(root, 'index.html'), '<title>intellagents</title>')
   const config = explorerDevConfig(base, 8445)
   const vite = await createServer({
     ...config,

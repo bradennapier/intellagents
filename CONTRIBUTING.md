@@ -6,7 +6,7 @@ Thank you for your help. Read [AGENTS.md](AGENTS.md) for the project rules. They
 
 1. Say what you did, what you expected and what you saw.
 2. Give the Git commit (`git rev-parse --short HEAD`) and your system (Mac or Linux, Docker version).
-3. Add the output of `./intelligents status` and `python3 bin/idb doctor`.
+3. Add the output of `./intellagents status` and `python3 bin/idb doctor`.
 4. Use invented data. Do not paste your own sessions: they can hold secrets.
 
 ## Set up a development checkout
@@ -14,8 +14,8 @@ Thank you for your help. Read [AGENTS.md](AGENTS.md) for the project rules. They
 You need Node.js 26 and pnpm 12.15, plus the user requirements in the [README](README.md).
 
 ```sh
-./intelligents up --no-capture     # the database and the app, without collection on this computer
-./intelligents demo                # optional: a second install with invented sessions
+./intellagents up --no-capture     # the database and the app, without collection on this computer
+./intellagents demo                # optional: a second install with invented sessions
 pnpm -C app install --frozen-lockfile
 ```
 
@@ -26,9 +26,9 @@ pnpm -C app install --frozen-lockfile
 | Server tests | `node --test explorer/` |
 | Collector and schema tests | `python3 -m unittest discover -s tests` |
 | Format | `pnpm fmt` (check only: `pnpm fmt:check`) |
-| Vite dev server | Add `IDB_DEV_ORIGINS=http://localhost:5199` to `.env`, run `./intelligents up`, then `app/scripts/dev.sh` |
+| Vite dev server | Add `IDB_DEV_ORIGINS=http://localhost:5199` to `.env`, run `./intellagents up`, then `app/scripts/dev.sh` |
 | Server from this checkout | `pnpm -C app build`, then `scripts/dev-explorer.sh` (port 8099) |
-| Rebuild the app container | `./intelligents up` (it rebuilds the image when files changed) |
+| Rebuild the app container | `./intellagents up` (it rebuilds the image when files changed) |
 
 ## Send a change
 

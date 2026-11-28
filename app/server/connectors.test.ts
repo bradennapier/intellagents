@@ -67,7 +67,7 @@ function provider(service: ConnectorId, origin?: string) {
     }
     if (!registered && url.href === issuer + '/register') {
       const registration = await req.json()
-      expect(registration.client_name).toBe('intelligents')
+      expect(registration.client_name).toBe('intellagents')
       expect(registration.redirect_uris).toEqual([callbackUri(service, origin)])
       return Response.json({ ...registration, client_id: 'ask-fixture' }, { status: 201 })
     }

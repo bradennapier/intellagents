@@ -92,7 +92,7 @@ export async function openConnectorTools(
         readNames[id].has(tool.name) && tool.annotations?.readOnlyHint !== false
       try {
         const client = await createMCPClient({
-          name: 'intelligents',
+          name: 'intellagents',
           prefix: 'connector_' + id,
           transport: { type: 'http', url: endpoints[id], fetch: authenticated },
           requestOptions: { timeout: 30_000 },
@@ -103,7 +103,7 @@ export async function openConnectorTools(
         tools.push(...(await client.tools({ lazy: true, signal })))
       } catch {
         throw new RequestError(
-          `Could not load tools from ${name}. Check the connection in intelligents Settings and reconnect if needed.`,
+          `Could not load tools from ${name}. Check the connection in intellagents Settings and reconnect if needed.`,
           502,
         )
       }

@@ -209,7 +209,7 @@ describe('ClickHouse requests and answers', () => {
     assert.match(index.headers.get('content-security-policy'), /default-src 'none'/)
     const classic = await call(app.base, '/classic/')
     assert.equal(classic.status, 200)
-    assert.match(classic.text, /<title>intelligents<\/title>/)
+    assert.match(classic.text, /<title>intellagents<\/title>/)
     const assets = [...classic.text.matchAll(/(?:href|src)="([^"]+\.(?:css|js))"/g)].map((m) => m[1])
     assert.deepEqual(
       assets,
