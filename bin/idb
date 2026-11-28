@@ -1790,6 +1790,34 @@ def foreign_env_keys(env, restore):
     return [key for key, value in env.items() if key.startswith(OTLP_PREFIX) and value_hash(value) not in (written.get(key) or [])]
 
 
+HEADERS_KEY = 'OTEL_EXPORTER_OTLP_HEADERS'
+HEADERS_REMOVED = ('Removed this install\'s ingest password (OTEL_EXPORTER_OTLP_HEADERS) from the Claude Code settings, '
+                   'because the endpoint there is not this install\'s.')
+CODEX_PASSWORD_LEFT = ('The Codex [otel] table holds this install\'s ingest password next to another address. '
+                       'Remove that authorization header by hand.')
+
+
+def strip_our_headers(text, restore):
+    """(settings.json text, removed) for a FOREIGN Claude Code env: the text without OTEL_EXPORTER_OTLP_HEADERS when its value
+    is one that this collector wrote (a hash in claude_written).
+    - The header holds this install's ingest password. Claude Code sends it to every endpoint in the env, so it must not
+      stay next to an endpoint that this collector does not own.
+    - No other program writes that exact value, so this never removes another program's setting. The other managed keys
+      stay: the private collector writes the same constant values (advisor round 4)."""
+    data = json.loads(text) if text.strip() else {}
+    env = data.get('env') if isinstance(data, dict) else None
+    written = restore.get('claude_written') if isinstance(restore.get('claude_written'), dict) else {}
+    if not isinstance(env, dict) or HEADERS_KEY not in env or value_hash(env[HEADERS_KEY]) not in (written.get(HEADERS_KEY) or []):
+        return text, False
+    del env[HEADERS_KEY]
+    return json.dumps(data, indent=2, ensure_ascii=False) + '\n', True
+
+
+def holds_our_password(text, password):
+    """True when config.toml text holds this install's ingest password: our authorization header next to a FOREIGN endpoint."""
+    return bool(password) and f'Bearer {password}' in text
+
+
 def otel_endpoints(node):
     """Each value of an `endpoint` key at any depth: otlp-http, otlp-grpc, trace_exporter and any other form."""
     if isinstance(node, dict):
@@ -2000,10 +2028,13 @@ def capture_on(args):
             env = settings_env(text)
             foreign = foreign_env_keys(env, restore)
             if foreign:
+                new_text, removed = strip_our_headers(text, restore)
                 restore.pop('claude_env', None)
                 restore.pop('claude_written', None)
                 unchanged.append(('Claude Code', FOREIGN))
                 notes.append(foreign_note('Claude Code', [env[key] for key in foreign if key.endswith('ENDPOINT')], foreign))
+                if removed:
+                    notes.append(HEADERS_REMOVED)
             else:
                 managed = managed_env(host, password, otlp)
                 new_text, previous_env = merge_env(text, managed)
@@ -2038,6 +2069,8 @@ def capture_on(args):
                 restore.pop(key, None)
             unchanged.append(('Codex', FOREIGN))
             notes.append(foreign_note('Codex', foreign, ['[otel] endpoint']))
+            if holds_our_password(text, password):
+                notes.append(CODEX_PASSWORD_LEFT)
         else:
             unchanged.append(('Codex', NOT_CHECKED))
             notes.append(f'Codex telemetry not checked: {codex_unreadable()}. The file did not change.')
@@ -2078,7 +2111,11 @@ def capture_off(_args):
         if foreign:
             left['Claude Code'] = FOREIGN
             notes.append(foreign_note('Claude Code', [env[key] for key in foreign if key.endswith('ENDPOINT')], foreign))
-        new_text = unmerge_env(text, records['claude_env']) if not foreign and 'claude_env' in records else text
+            new_text, removed = strip_our_headers(text, records)
+            if removed:
+                notes.append(HEADERS_REMOVED)
+        else:
+            new_text = unmerge_env(text, records['claude_env']) if 'claude_env' in records else text
         # The hooks are found by their command, so they go even when restore.json is missing.
         new_text = unmerge_hooks(new_text, records.get('claude_hooks') or {})
         if new_text != text:
@@ -2097,6 +2134,8 @@ def capture_off(_args):
         if decision == FOREIGN:
             left['Codex'] = FOREIGN
             notes.append(foreign_note('Codex', foreign, ['[otel] endpoint']))
+            if holds_our_password(text, ingest_password()):
+                notes.append(CODEX_PASSWORD_LEFT)
         elif decision == NOT_CHECKED:
             left['Codex'] = NOT_CHECKED
             kept = {key: records[key] for key in CODEX_RECORDS if key in records}

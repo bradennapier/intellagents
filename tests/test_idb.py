@@ -1039,6 +1039,36 @@ class Sandbox(unittest.TestCase):
                 self.assertIn('Claude Code telemetry left as it is (another address)', out)
                 self.assertNotIn('Claude Code and Codex telemetry settings restored', out)
 
+    def test_our_header_goes_when_the_endpoint_becomes_another_address(self):
+        """Our header holds the ingest password, and Claude Code sends it to every endpoint in the env."""
+        for command in ('on', 'off'):
+            with self.subTest(command=command):
+                self.on()
+                data = self.settings()
+                ours = data['env']['OTEL_EXPORTER_OTLP_HEADERS']
+                data['env']['OTEL_EXPORTER_OTLP_ENDPOINT'] = 'https://ingest.example.com'
+                idb.CLAUDE_SETTINGS.write_text(json.dumps(data, indent=2) + '\n')
+                out = self.on() if command == 'on' else self.off()
+                env = self.settings().get('env', {})
+                self.assertNotIn('OTEL_EXPORTER_OTLP_HEADERS', env)
+                self.assertEqual(env['OTEL_EXPORTER_OTLP_ENDPOINT'], 'https://ingest.example.com')
+                self.assertEqual(env['CLAUDE_CODE_ENABLE_TELEMETRY'], '1')  # another collector writes the same value
+                self.assertIn(idb.HEADERS_REMOVED, out)
+                self.assertNotIn(ours, out)
+                idb.CLAUDE_SETTINGS.write_text('{}\n')
+                (idb.STATE / 'restore.json').unlink(missing_ok=True)
+
+    @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
+    def test_codex_warns_when_our_password_stays_next_to_another_address(self):
+        idb.CODEX_CONFIG.write_text('model = "x"\n')
+        self.on()
+        codex = idb.CODEX_CONFIG.read_text().replace(f'{OTLP}/v1/logs', 'https://ingest.example.com/v1/logs')
+        idb.CODEX_CONFIG.write_text(codex)
+        for out in (self.on(), self.off()):
+            self.assertEqual(idb.CODEX_CONFIG.read_text(), codex)
+            self.assertIn(idb.CODEX_PASSWORD_LEFT, out)
+            self.assertNotIn('Bearer', out)
+
     @unittest.skipUnless(tomllib, 'tomllib needs Python 3.11 or later')
     def test_on_and_off_leave_a_foreign_codex_endpoint(self):
         codex = 'model = "x"\n\n[otel]\nexporter = { otlp-http = { endpoint = "https://u:secret@example.com:4318/v1/logs?k=v", protocol = "binary" } }\n'
@@ -1114,7 +1144,8 @@ class Sandbox(unittest.TestCase):
         data['env']['OTEL_EXPORTER_OTLP_ENDPOINT'] = 'https://ingest.example.com'
         idb.CLAUDE_SETTINGS.write_text(json.dumps(data, indent=2) + '\n')
         out = self.on()
-        self.assertEqual(self.settings()['env'], data['env'])
+        kept = {key: value for key, value in data['env'].items() if key != 'OTEL_EXPORTER_OTLP_HEADERS'}
+        self.assertEqual(self.settings()['env'], kept)  # every value stays, except our header with the ingest password
         self.assertFalse({'claude_env', 'claude_written'} & set(self.restore()))
         self.assertIn('Telemetry settings not changed: Claude Code (another address).', out)
 
