@@ -38,7 +38,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import stack  # noqa: E402  (scripts/stack.py: schema and data maintenance)
 
 COLLECTOR = ROOT / 'bin' / 'idb'
-INSTALLED_COLLECTOR = Path.home() / '.local/share/intelligents-db/idb'
+INSTALLED_COLLECTOR = Path.home() / '.local/share/intellagents/collector'
 PASSWORDS = ('IDB_INGEST_PASSWORD', 'IDB_OTEL_PASSWORD', 'IDB_READER_PASSWORD', 'IDB_AGENT_PASSWORD', 'EXPLORER_PASSWORD')
 SETUP_TOKEN = '/var/lib/intelligents/setup-token'
 
@@ -254,7 +254,7 @@ def demo(args):
         say('Writing invented sessions.')
         subprocess.run([sys.executable, str(ROOT / 'scripts/demo/make-demo-home.py'), str(home),
                         '--otlp-out', str(telemetry), '--otlp-host', DEMO_HOST], check=True)
-    config = home / '.config' / 'intelligents-db'
+    config = home / '.config' / 'intellagents'
     config.mkdir(parents=True, exist_ok=True)
     (config / 'client.json').write_text(json.dumps({'host': DEMO_HOST, 'db_url': f"http://127.0.0.1:{values['IDB_DB_PORT']}",
                                                      'otlp_url': '', 'codex_since': 0}, indent=2) + '\n')

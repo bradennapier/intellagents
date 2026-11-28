@@ -38,9 +38,9 @@ The main tables are `idb.parts` (one row per content part), `idb.usage_unique` (
 
 ## How it runs
 
-1. A timer starts `idb sweep` every 60 seconds at idle CPU and disk priority. Linux uses a systemd user timer. macOS uses a launchd agent that runs as a background process.
+1. A timer starts `idb sweep` every 60 seconds at idle CPU and disk priority. Linux uses the systemd user timer `intellagents-sweep.timer`. macOS uses the launchd agent `local.intellagents.sweep`, which runs as a background process.
 2. Claude Code `Stop` and `SessionEnd` hooks run `idb kick`. That asks the timer for one extra sweep, so a reply shows up within seconds. The hook exits at once and prints nothing.
-3. The sweep reads only new lines. It keeps an offset for each file in `~/.local/state/intelligents-db/`.
+3. The sweep reads only new lines. It keeps an offset for each file in `~/.local/state/intellagents/`.
 4. When the database is down, nothing is lost. The files are the queue. The next sweep continues from the stored offsets.
 
 The first sweep imports all your history. A file older than 14 days is read again only by `idb backfill` or `idb reconcile --fix`.
@@ -48,10 +48,10 @@ The first sweep imports all your history. A file older than 14 days is read agai
 <details>
 <summary><b>🔒 Where it may send data</b></summary>
 
-- The address in `~/.config/intelligents-db/client.json` (`db_url`). `./intellagents up` sets it to `http://127.0.0.1:<port>`.
+- The address in `~/.config/intellagents/client.json` (`db_url`). `./intellagents up` sets it to `http://127.0.0.1:<port>`.
 - A local address (`127.0.0.1`, `::1` or `localhost`) is always allowed.
 - Any other address is allowed only when Tailscale runs and the name resolves to Tailscale addresses only. This keeps the password and your transcripts off other networks. Multi-computer import over Tailscale comes in a later release.
-- The ingest password is in `~/.config/intelligents-db/ingest.env` (mode 0600). The `ingest` database user can insert lines and read file offsets. It cannot read any transcript text.
+- The ingest password is in `~/.config/intellagents/ingest.env` (mode 0600). The `ingest` database user can insert lines and read file offsets. It cannot read any transcript text.
 
 </details>
 
@@ -69,7 +69,7 @@ Both send to the local collector at `http://127.0.0.1:<port>`. A running session
 
 ## Commands
 
-Run `./intellagents status` for a summary. For details, use the installed collector at `~/.local/share/intelligents-db/idb`, or `python3 bin/idb` from the project folder.
+Run `./intellagents status` for a summary. For details, use the installed collector at `~/.local/share/intellagents/collector`, or `python3 bin/idb` from the project folder.
 
 | Command | What it does |
 | --- | --- |

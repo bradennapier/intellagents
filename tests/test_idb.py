@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import os
 import platform
+import re
+import shlex
 import sys
 import time
 import unittest
@@ -31,6 +33,8 @@ _loader.exec_module(idb)
 DB = 'http://127.0.0.1:8123'
 OTLP = 'http://127.0.0.1:4318'
 REMOTE_DB = 'http://db.example.ts.net.:8123'
+PRIVATE_HOOK_COMMAND = '/usr/bin/python3 /home/u/.local/share/intelligents-db/idb kick'
+"""The hook of another collector that runs as the same user, with the old names. Ours must never match it."""
 
 
 class FakePost:
@@ -305,7 +309,7 @@ class ConfigEdits(unittest.TestCase):
         user_stop = {'hooks': [{'type': 'command', 'command': 'notify-send done'}]}
         start = [{'matcher': 'startup', 'hooks': [{'type': 'command', 'command': 'x', 'timeout': 10}]}]
         original = json.dumps({'model': 'opus', 'hooks': {'SessionStart': start, 'Stop': [user_stop]}}, indent=2) + '\n'
-        command = '/usr/bin/python3 /home/u/.local/share/intelligents-db/idb kick'
+        command = '/usr/bin/python3 /home/u/.local/share/intellagents/collector kick'
         ours = {'hooks': [{'type': 'command', 'command': command, 'timeout': idb.HOOK_TIMEOUT}]}
         merged, previous = idb.merge_hooks(original, command)
         hooks = json.loads(merged)['hooks']
@@ -320,10 +324,12 @@ class ConfigEdits(unittest.TestCase):
         self.assertEqual(idb.unmerge_hooks(merged, previous), plain)
 
     def test_only_our_hook_entries_are_ours(self):
-        self.assertTrue(idb.is_our_hook({'type': 'command', 'command': "/usr/bin/python3 '/Users/a b/.local/share/intelligents-db/idb' kick"}))
+        self.assertTrue(idb.is_our_hook({'type': 'command', 'command': "/usr/bin/python3 '/Users/a b/.local/share/intellagents/collector' kick"}))
+        self.assertFalse(idb.is_our_hook({'type': 'command', 'command': PRIVATE_HOOK_COMMAND}))
+        self.assertFalse(idb.is_our_hook({'type': 'command', 'command': '/usr/bin/python3 /home/u/.local/share/myintellagents/collector kick'}))
         self.assertFalse(idb.is_our_hook({'type': 'command', 'command': 'bash ~/.claude/hooks/agent-state.sh session'}))
         self.assertFalse(idb.is_our_hook({'type': 'prompt', 'prompt': 'idb kick'}))
-        shared = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': '/x/idb kick'}, {'type': 'command', 'command': 'say hi'}]}]}}
+        shared = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': '/x/.local/share/intellagents/collector kick'}, {'type': 'command', 'command': 'say hi'}]}]}}
         text = json.dumps(shared, indent=2) + '\n'
         self.assertEqual(json.loads(idb.unmerge_hooks(text, {'Stop': True}))['hooks']['Stop'], [{'hooks': [{'type': 'command', 'command': 'say hi'}]}])
 
@@ -339,6 +345,71 @@ class ConfigEdits(unittest.TestCase):
         self.assertEqual(parsed['projects'], {'/home/alex/projects/storefront': {'trust_level': 'trusted'}})
         self.assertEqual(idb.restore_otel(new, old), original)
 
+    def test_hooks_of_another_collector_stay_byte_equal(self):
+        private = {'hooks': [{'type': 'command', 'command': PRIVATE_HOOK_COMMAND, 'timeout': 3}]}
+        original = json.dumps({'hooks': {event: [private] for event in idb.HOOK_EVENTS}}, indent=2) + '\n'
+        self.assertEqual(idb.installed_hook_events(json.loads(original)), [])
+        ours = idb.hook_command(Path('/home/u/.local/share/intellagents/collector'))
+        merged, previous = idb.merge_hooks(original, ours)
+        hooks = json.loads(merged)['hooks']
+        for event in idb.HOOK_EVENTS:
+            self.assertEqual(len(hooks[event]), 2)
+            self.assertEqual(json.dumps(hooks[event][0]), json.dumps(private))
+            self.assertEqual(hooks[event][1], {'hooks': [{'type': 'command', 'command': ours, 'timeout': idb.HOOK_TIMEOUT}]})
+        self.assertEqual(idb.unmerge_hooks(merged, previous), original)
+
+    def test_the_hook_pattern_of_another_collector_does_not_match_ours(self):
+        private = re.compile(r"\bidb'?\s+kick\b")
+        self.assertTrue(private.search(PRIVATE_HOOK_COMMAND))
+        for home in ('/home/u', '/Users/a b'):
+            command = idb.hook_command(Path(home) / '.local/share/intellagents/collector')
+            self.assertIsNone(private.search(command), command)
+            self.assertTrue(idb.is_our_hook({'type': 'command', 'command': command}), command)
+
+
+class OwnNames(unittest.TestCase):
+    """The collector uses its own folders, script, timer and hooks, so it can run next to a collector that uses the old names."""
+
+    def test_capture_on_writes_only_under_its_own_names(self):
+        home, tmp, stubs = (Path(tempfile.mkdtemp()) for _ in range(3))
+        log = stubs / 'calls.log'
+        for name in ('systemctl', 'launchctl', 'docker', 'tailscale'):
+            stub = stubs / name
+            stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "{name} $*" >> {shlex.quote(str(log))}\nexit 0\n')
+            stub.chmod(0o755)
+        (home / '.claude').mkdir()
+        result = subprocess.run([sys.executable, str(ROOT / 'bin/idb'), 'capture', 'on', '--db-url', 'http://127.0.0.1:1', '--ingest-password-stdin'],
+                                input='pw\n', capture_output=True, text=True, env={'HOME': str(home), 'TMPDIR': str(tmp), 'PATH': str(stubs)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        script = home / '.local/share/intellagents/collector'
+        self.assertTrue(os.access(script, os.X_OK))
+        self.assertEqual(json.loads((home / '.config/intellagents/client.json').read_text())['script'], str(script))
+        self.assertTrue((home / '.local/state/intellagents/restore.json').exists())
+        files = [str(path.relative_to(home)) for path in home.rglob('*')]
+        self.assertEqual([path for path in files if 'intelligents-db' in path or 'idb-sweep' in path], [])
+        hooks = json.loads((home / '.claude/settings.json').read_text())['hooks']
+        commands = [handler['command'] for event in idb.HOOK_EVENTS for group in hooks[event] for handler in group['hooks']]
+        self.assertEqual(len(commands), 2)
+        self.assertTrue(all(command.endswith(f'{script} kick') for command in commands), commands)
+        calls = log.read_text()
+        if platform.system() == 'Darwin':
+            self.assertIn('launchctl bootstrap', calls)
+            self.assertTrue((home / 'Library/LaunchAgents/local.intellagents.sweep.plist').exists())
+        else:
+            self.assertIn('systemctl --user enable --now intellagents-sweep.timer', calls)
+            self.assertTrue((home / '.config/systemd/user/intellagents-sweep.timer').exists())
+
+    def test_timer_install_writes_and_enables_its_own_units(self):
+        home = Path(tempfile.mkdtemp())
+        script = home / '.local/share/intellagents/collector'
+        calls = []
+        with patch.object(idb, 'HOME', home), patch.object(idb.platform, 'system', return_value='Linux'), \
+                patch.object(idb.subprocess, 'run', side_effect=lambda command, **kwargs: calls.append(command)):
+            idb.timer_install('/usr/bin/python3', script)
+        units = home / '.config/systemd/user'
+        self.assertEqual(sorted(path.name for path in units.iterdir()), ['intellagents-sweep.service', 'intellagents-sweep.timer'])
+        self.assertIn(f'ExecStart=/usr/bin/python3 {script} sweep\n', (units / 'intellagents-sweep.service').read_text())
+        self.assertEqual(calls, [['systemctl', '--user', 'daemon-reload'], ['systemctl', '--user', 'enable', '--now', 'intellagents-sweep.timer']])
 
 
 class SendGuard(unittest.TestCase):
@@ -488,8 +559,8 @@ class Sandbox(unittest.TestCase):
                                                    'local_stack_env', 'post_rows', 'fetch_progress', 'idle_priority')}
         self.saved_config_dir = os.environ.pop('CLAUDE_CONFIG_DIR', None)
         idb.idle_priority = lambda: None
-        idb.HOME, idb.CONFIG = self.home, self.home / '.config/intelligents-db'
-        idb.STATE, idb.SHARE = self.home / '.local/state/intelligents-db', self.home / '.local/share/intelligents-db'
+        idb.HOME, idb.CONFIG = self.home, self.home / '.config/intellagents'
+        idb.STATE, idb.SHARE = self.home / '.local/state/intellagents', self.home / '.local/share/intellagents'
         idb.CLAUDE_SETTINGS, idb.CODEX_CONFIG = self.home / '.claude/settings.json', self.home / '.codex/config.toml'
         idb.timer_install = idb.timer_remove = lambda *a: None
         idb.timer_active = lambda: False
@@ -578,7 +649,7 @@ class Sandbox(unittest.TestCase):
         data = json.loads(idb.CLAUDE_SETTINGS.read_text())
         self.assertEqual(idb.installed_hook_events(data), list(idb.HOOK_EVENTS))
         self.assertEqual(len(data['hooks']['Stop']), 2)
-        self.assertTrue(data['hooks']['SessionEnd'][0]['hooks'][0]['command'].endswith(f"{idb.SHARE / 'idb'} kick"))
+        self.assertTrue(data['hooks']['SessionEnd'][0]['hooks'][0]['command'].endswith(f"{idb.SHARE / 'collector'} kick"))
         self.off()
         self.assertEqual(idb.CLAUDE_SETTINGS.read_text(), settings)
 
@@ -868,7 +939,7 @@ class Sandbox(unittest.TestCase):
         calls = []
         with patch.object(idb.subprocess, 'run', side_effect=lambda command, **kwargs: calls.append((command, kwargs.get('input')))):
             idb.enroll(argparse.Namespace(host='laptop'))
-        self.assertEqual(calls[1], (['ssh', 'laptop', 'python3 ~/.local/share/intelligents-db/idb capture on --ingest-password-stdin '
+        self.assertEqual(calls[1], (['ssh', 'laptop', 'python3 ~/.local/share/intellagents/collector capture on --ingest-password-stdin '
                                      '--db-url http://db.example.ts.net.:8123 --otlp-url http://db.example.ts.net.:4318'], 'pw\n'))
 
     def codex_pair(self):
@@ -1024,7 +1095,7 @@ class Kick(unittest.TestCase):
                                         input=line({**payload, 'hook_event_name': event}), env={'HOME': str(home), 'PATH': ''})
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'', b''))
 
-            state_dir = home / '.local/state/intelligents-db'
+            state_dir = home / '.local/state/intellagents'
             with patch.object(idb, 'STATE', state_dir), patch.object(idb, 'HOME', home):
                 files = list(idb.iter_files(14))
                 self.assertEqual(len(files), 1)

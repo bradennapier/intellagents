@@ -28,7 +28,7 @@ cd intellagents
 2. Writes `.env` on the first run (mode 0600): three free ports, five random database passwords and your time zone. Later runs keep these values.
 3. Builds the app image and starts three containers: ClickHouse (`db`), the OpenTelemetry collector (`ingest`) and the app (`app`). It waits until each one is healthy.
 4. Applies the database schema and checks the SQL functions.
-5. Runs `bin/idb capture on`. That installs the collector in `~/.local/share/intelligents-db/`, a timer, two Claude Code hooks and (unless `--no-telemetry`) the telemetry settings. See [the collector](collector.md).
+5. Runs `bin/idb capture on`. That installs the collector in `~/.local/share/intellagents/`, a timer, two Claude Code hooks and (unless `--no-telemetry`) the telemetry settings. See [the collector](collector.md).
 6. Starts the first import in the background.
 7. Prints the address and a one-time setup link, and opens your browser.
 

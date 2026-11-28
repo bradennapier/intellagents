@@ -19,6 +19,8 @@ You need Node.js 26 and pnpm 12.15, plus the user requirements in the [README](R
 pnpm -C app install --frozen-lockfile
 ```
 
+When another install runs on this computer, set a unique `COMPOSE_PROJECT_NAME` in `.env` before the first `up`, and in `.env.demo` before the first `demo`. If you do not, the command recreates the containers of that install with new passwords. For example: `(umask 077; printf 'COMPOSE_PROJECT_NAME=intellagents-dev\n' > .env)`.
+
 | Task | Command |
 | --- | --- |
 | App unit tests | `pnpm -C app test` |

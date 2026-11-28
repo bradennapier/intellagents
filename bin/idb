@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""idb — send the Claude Code and Codex history of this computer to an intelligents-db database, and turn telemetry on or off.
+"""idb — send the Claude Code and Codex history of this computer to an intellagents database, and turn telemetry on or off.
 
   idb capture on --db-url URL [--otlp-url URL] [--no-telemetry] [--ingest-password-stdin]
                                              turn capture on for this computer (safe to run again)
@@ -15,7 +15,7 @@
   idb enroll <ssh-host>                      Tailscale installs only: install on another computer and turn capture on there
   idb doctor                                 check endpoints, rights, timer and the last sweep
 
-Settings: ~/.config/intelligents-db/client.json (db_url, otlp_url, host) and ~/.config/intelligents-db/ingest.env (password).
+Settings: ~/.config/intellagents/client.json (db_url, otlp_url, host) and ~/.config/intellagents/ingest.env (password).
 A db_url on a loopback address (127.0.0.1, ::1, localhost) gets data with no other check. Any other db_url gets data only
 when Tailscale runs and its host name resolves to tailnet addresses only.
 Python 3.9 or later. Standard library only. Compressed Codex files (.jsonl.zst) need Python 3.14 or later (compression.zstd).
@@ -59,9 +59,9 @@ ZSTD_FIX = 'Install Python 3.14 or later to read compressed Codex files.'
 # Tailscale address ranges. ISP CGNAT also uses 100.64.0.0/10, so an address in it is safe only while Tailscale runs.
 TAILNET_NETS = (ipaddress.ip_network('100.64.0.0/10'), ipaddress.ip_network('fd7a:115c:a1e0::/48'))
 HOME = Path.home()
-CONFIG = HOME / '.config/intelligents-db'
-STATE = HOME / '.local/state/intelligents-db'
-SHARE = HOME / '.local/share/intelligents-db'
+CONFIG = HOME / '.config/intellagents'
+STATE = HOME / '.local/state/intellagents'
+SHARE = HOME / '.local/share/intellagents'
 CLAUDE_SETTINGS = HOME / '.claude/settings.json'
 CODEX_CONFIG = HOME / '.codex/config.toml'
 SWEEP_DAYS = 14
@@ -69,8 +69,8 @@ MAX_LINE = 4 * 1024 * 1024  # a longer line is cut and marked truncated
 MAX_REQUEST = 8 * 1024 * 1024  # JSON bytes per insert, before gzip
 MEDIA_MAX = 32 * 1024 * 1024  # a larger attachment is recorded as too_large, without its bytes
 MEDIA_ATTEMPTS = 3  # the hub refuses one attachment record this many times: ship_media gives it up and sends the rest
-TIMER_UNIT = 'idb-sweep'
-LAUNCHD_LABEL = 'local.intelligents-db.idb-sweep'
+TIMER_UNIT = 'intellagents-sweep'
+LAUNCHD_LABEL = 'local.intellagents.sweep'
 # Claude Code hook events that run `idb kick`: after each reply, and when a session ends.
 HOOK_EVENTS = ('Stop', 'SessionEnd')
 HOOK_TIMEOUT = 3  # seconds. SessionEnd hooks share a 1.5 s budget, which a longer timeout raises (Claude Code hooks docs).
@@ -475,7 +475,7 @@ def logical_size(path):
 
 
 class State:
-    """Offsets and per-file context in ~/.local/state/intelligents-db/offsets.sqlite3, keyed by file_key."""
+    """Offsets and per-file context in ~/.local/state/intellagents/offsets.sqlite3, keyed by file_key."""
 
     def __init__(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1614,8 +1614,9 @@ def unmerge_env(text, previous):
     return json.dumps(data, indent=2, ensure_ascii=False) + '\n'
 
 
-# Our hook entries are the ones whose command runs `idb kick` (with or without a quoted script path).
-OUR_HOOK = re.compile(r"\bidb'?\s+kick\b")
+# Our hook entries run `<home>/.local/share/intellagents/collector kick`, with the script path quoted or not.
+# Another collector can run as the same user with its own `idb kick` hooks. This pattern must never match those.
+OUR_HOOK = re.compile(r"/\.local/share/intellagents/collector'?\s+kick\b")
 
 
 def is_our_hook(handler):
@@ -1698,6 +1699,11 @@ def hook_python():
     return stable_python()
 
 
+def installed_script():
+    """The copy of this file that the timer and the hooks run. Built from SHARE at each call, so a test that moves SHARE moves it too."""
+    return SHARE / 'collector'
+
+
 def hook_command(script):
     return f'{shlex.quote(hook_python())} {shlex.quote(str(script))} kick'
 
@@ -1763,7 +1769,7 @@ def timer_install(python, script):
     if platform.system() == 'Darwin':
         plist = HOME / f'Library/LaunchAgents/{LAUNCHD_LABEL}.plist'
         plist.parent.mkdir(parents=True, exist_ok=True)
-        log = HOME / 'Library/Logs/idb-sweep.log'
+        log = HOME / f'Library/Logs/{TIMER_UNIT}.log'
         plist.write_text(f'''<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -1787,7 +1793,7 @@ def timer_install(python, script):
     units = HOME / '.config/systemd/user'
     units.mkdir(parents=True, exist_ok=True)
     (units / f'{TIMER_UNIT}.service').write_text(f'''[Unit]
-Description=Send Claude Code and Codex transcripts to the intelligents-db database
+Description=Send Claude Code and Codex transcripts to the intellagents database
 
 [Service]
 Type=oneshot
@@ -1799,7 +1805,7 @@ CPUSchedulingPolicy=idle
 IOSchedulingClass=idle
 ''')
     (units / f'{TIMER_UNIT}.timer').write_text(f'''[Unit]
-Description=Run idb sweep every 60 seconds
+Description=Run the intellagents collector sweep every 60 seconds
 
 [Timer]
 OnBootSec=2min
@@ -1922,7 +1928,7 @@ def capture_on(args):
     telemetry = bool(otlp) and not args.no_telemetry
     python = stable_python()
     SHARE.mkdir(parents=True, exist_ok=True)
-    script = SHARE / 'idb'
+    script = installed_script()
     if Path(__file__).resolve() != script.resolve():
         shutil.copy2(__file__, script)
         script.chmod(0o755)
@@ -2057,9 +2063,9 @@ def enroll(args):
     password = ingest_password() or local_stack_env().get('IDB_INGEST_PASSWORD')
     if not password:
         raise SystemExit('idb enroll: no ingest password on this computer. Run idb capture on --ingest-password-stdin first.')
-    target = '~/.local/share/intelligents-db/idb'
+    target = '~/.local/share/intellagents/collector'
     with open(__file__, 'rb') as handle:
-        subprocess.run(['ssh', args.host, f'mkdir -p ~/.local/share/intelligents-db && cat > {target} && chmod 755 {target}'],
+        subprocess.run(['ssh', args.host, f'mkdir -p ~/.local/share/intellagents && cat > {target} && chmod 755 {target}'],
                        stdin=handle, check=True)
     options = ['--db-url', url] + (['--otlp-url', client['otlp_url']] if client.get('otlp_url') else [])
     # The password goes on stdin, never into an argument or the remote shell history.
