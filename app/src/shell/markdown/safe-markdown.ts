@@ -43,7 +43,8 @@ export function dropUnsafeIds(node: HastNode): void {
 /**
  * Streamdown's `sanitize` step and schema, with `href` limited to {@link LINK_PROTOCOLS}, then {@link dropUnsafeIds}.
  * - Streamdown's schema also allows `irc`, `ircs`, `xmpp`, `tel` and `streamdown` hrefs. The `harden` step's `allowedProtocols` adds to that list and cannot remove from it.
- * - Streamdown's schema sets `clobberPrefix: ''`, so an `id` or `name` from raw HTML in a chat answer could shadow a browser global (DOM clobbering). A non-empty prefix is no fix: `hast-util-sanitize` adds it to every id, also to footnote ids that already have it, which breaks footnote links. So ids without {@link SAFE_ID_PREFIX} are dropped instead.
+ * - The schema sets `clobberPrefix: ''`, so an `id` or `name` from raw HTML keeps its value, and {@link dropUnsafeIds} then removes it. That stops DOM clobbering (an id that shadows a browser global). A non-empty prefix is no fix: `hast-util-sanitize` adds it to every id, also to footnote ids that already have it, which breaks footnote links.
+ * - Streamdown 2.7 set `clobberPrefix: ''` in its own schema. Streamdown 2.8 leaves it out, so the `hast-util-sanitize` default `user-content-` applies unless this schema sets it.
  * <agent>The reader (`views/session/reader/widgets.tsx`) and the Ask chat (`ask/components/MarkdownText.tsx`) both use this in place of `defaultRehypePlugins.sanitize`.</agent>
  */
 export const SANITIZE_PLUGIN: RehypePlugin = (() => {
@@ -51,7 +52,7 @@ export const SANITIZE_PLUGIN: RehypePlugin = (() => {
     (this: unknown, options: unknown) => (tree: HastNode) => HastNode | undefined,
     SanitizeSchema,
   ]
-  const restricted = { ...schema, protocols: { ...schema.protocols, href: [...LINK_PROTOCOLS] } }
+  const restricted = { ...schema, clobberPrefix: '', protocols: { ...schema.protocols, href: [...LINK_PROTOCOLS] } }
   function sanitizeAndDropIds(this: unknown) {
     const transform = sanitize.call(this, restricted)
     return (tree: HastNode) => {
