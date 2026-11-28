@@ -12,6 +12,7 @@ import os
 import platform
 import re
 import shlex
+import shutil
 import sys
 import time
 import unittest
@@ -329,7 +330,11 @@ class ConfigEdits(unittest.TestCase):
         self.assertFalse(idb.is_our_hook({'type': 'command', 'command': '/usr/bin/python3 /home/u/.local/share/myintellagents/collector kick'}))
         self.assertFalse(idb.is_our_hook({'type': 'command', 'command': 'bash ~/.claude/hooks/agent-state.sh session'}))
         self.assertFalse(idb.is_our_hook({'type': 'prompt', 'prompt': 'idb kick'}))
-        shared = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': '/x/.local/share/intellagents/collector kick'}, {'type': 'command', 'command': 'say hi'}]}]}}
+        for command in ('echo /home/u/.local/share/intellagents/collector kick',
+                        'notify-send done; /usr/bin/python3 /home/u/.local/share/intellagents/collector kick',
+                        '/usr/bin/python3 /home/u/.local/share/intellagents/collector kick-off'):
+            self.assertFalse(idb.is_our_hook({'type': 'command', 'command': command}), command)
+        shared = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': '/usr/bin/python3 /x/.local/share/intellagents/collector kick'}, {'type': 'command', 'command': 'say hi'}]}]}}
         text = json.dumps(shared, indent=2) + '\n'
         self.assertEqual(json.loads(idb.unmerge_hooks(text, {'Stop': True}))['hooks']['Stop'], [{'hooks': [{'type': 'command', 'command': 'say hi'}]}])
 
@@ -372,6 +377,8 @@ class OwnNames(unittest.TestCase):
 
     def test_capture_on_writes_only_under_its_own_names(self):
         home, tmp, stubs = (Path(tempfile.mkdtemp()) for _ in range(3))
+        for folder in (home, tmp, stubs):
+            self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
         log = stubs / 'calls.log'
         for name in ('systemctl', 'launchctl', 'docker', 'tailscale'):
             stub = stubs / name
@@ -401,6 +408,7 @@ class OwnNames(unittest.TestCase):
 
     def test_timer_install_writes_and_enables_its_own_units(self):
         home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
         script = home / '.local/share/intellagents/collector'
         calls = []
         with patch.object(idb, 'HOME', home), patch.object(idb.platform, 'system', return_value='Linux'), \
@@ -1028,7 +1036,7 @@ class Sandbox(unittest.TestCase):
                 self.assertEqual(self.settings()['env'], env)
                 self.assertEqual(idb.installed_hook_events(self.settings()), list(idb.HOOK_EVENTS))
                 self.assertFalse({'claude_env', 'claude_written'} & set(self.restore()))
-                self.assertIn('Telemetry settings not changed: Claude Code (another address).', out)
+                self.assertIn('Claude Code (another address)', out)
                 self.assertIn(f'idb capture on: Claude Code {note}. Left as it is.', out)
                 for secret in ('secret', 'u:', '/otlp', 'k=v', '/v1/', 'other-token', 'Bearer'):
                     self.assertNotIn(secret, out)
@@ -1147,7 +1155,7 @@ class Sandbox(unittest.TestCase):
         kept = {key: value for key, value in data['env'].items() if key != 'OTEL_EXPORTER_OTLP_HEADERS'}
         self.assertEqual(self.settings()['env'], kept)  # every value stays, except our header with the ingest password
         self.assertFalse({'claude_env', 'claude_written'} & set(self.restore()))
-        self.assertIn('Telemetry settings not changed: Claude Code (another address).', out)
+        self.assertIn('Claude Code (another address)', out)
 
     def test_off_restores_the_originals_when_our_endpoint_keys_are_gone(self):
         settings = json.dumps({'env': {'A': '1'}}, indent=2) + '\n'

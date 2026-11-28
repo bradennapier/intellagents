@@ -7,7 +7,7 @@ This file is for coding agents. Claude Code reads it through `CLAUDE.md`.
 The user wants their own Claude Code and Codex history in the app on this computer.
 
 1. Check the requirements. Run `docker info`, `docker compose version` and `python3 --version` (3.9 or later). If Docker is missing, tell the user which app to install: Docker Desktop or OrbStack on a Mac, Docker Engine with the Compose plugin on Linux. Stop until it runs.
-2. Ask one question: "Do you want Claude Code and Codex telemetry (cost and permission charts)? It adds settings to `~/.claude/settings.json` and `~/.codex/config.toml`." Use `--no-telemetry` for no. When a tool already sends telemetry to another address, `up` does not change the settings of that tool and prints a note. Give the note to the user.
+2. Ask one question: "Do you want Claude Code and Codex telemetry (cost and permission charts)? It adds settings to `~/.claude/settings.json` and `~/.codex/config.toml`." Use `--no-telemetry` for no. When a tool already sends telemetry to another address, `up` does not change the settings of that tool, except the ingest password of this install, and prints a note. Give the note to the user.
 3. Run `./intellagents up --no-open` (add `--no-telemetry` if needed). The first run builds the app image. Expect a few minutes.
 4. Give the user the setup link that the command prints. It works once. The user opens it and chooses a password. Do not open it yourself, and do not put it in a file.
 5. Run `./intellagents status`. Report the address, the container health and the collector state.

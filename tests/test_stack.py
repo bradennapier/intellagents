@@ -132,3 +132,11 @@ class LinkModelChecksTest(unittest.TestCase):
             self.assertNotIn('wf_t1/journal', query, name)
             self.assertTrue(all(f'{{{key}:String}}' in query for key in params if key.startswith('l')), name)
         self.assertEqual(checks[-1][2]['session'], 'a1')
+
+
+class CollectorPaths(unittest.TestCase):
+    def test_the_cli_and_the_collector_name_the_same_install(self):
+        loader = importlib.machinery.SourceFileLoader('idb_paths', str(ROOT / 'bin/idb'))
+        idb = importlib.util.module_from_spec(importlib.util.spec_from_loader('idb_paths', loader))
+        loader.exec_module(idb)
+        self.assertEqual(cli.INSTALLED_COLLECTOR.relative_to(Path.home()), idb.installed_script().relative_to(idb.HOME))

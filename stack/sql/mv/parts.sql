@@ -8,7 +8,7 @@ WITH
   JSONExtractString(attachment, 'command') AS hook_command,
   -- The first literal path is the configured launcher. The other command arguments can contain secrets.
   extract(hook_command, '^(/[-A-Za-z0-9_./]+)(?: |$)') AS hook_launcher,
-  -- The hook of either collector that can run as this user (the 2 script paths below), as hook_command (bin/idb) writes it:
+  -- The hook of this collector or of the private collector (the 2 script paths below), as hook_command (bin/idb) writes it:
   -- a python3 launcher, the script path and kick, with shlex.quote quotes. Such a hook only starts a sweep, so it makes no part.
   -- This also hides its failures. Only a whole-command match counts: a chained or echoed command that names a script makes a part.
   match(hook_command, '^(\'/[^\']*/python3(\\.[0-9]+)?\'|/([-A-Za-z0-9_@%+=:,./]*/)?python3(\\.[0-9]+)?) +(\'[^\']*/\\.local/share/(intelligents-db/idb|intellagents/collector)\'|[-A-Za-z0-9_@%+=:,./]*/\\.local/share/(intelligents-db/idb|intellagents/collector)) +kick *$') AS collector_hook,

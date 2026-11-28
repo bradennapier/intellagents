@@ -39,7 +39,7 @@ The main tables are `idb.parts` (one row per content part), `idb.usage_unique` (
 ## How it runs
 
 1. A timer starts `idb sweep` every 60 seconds at idle CPU and disk priority. Linux uses the systemd user timer `intellagents-sweep.timer`. macOS uses the launchd agent `local.intellagents.sweep`, which runs as a background process.
-2. Claude Code `Stop` and `SessionEnd` hooks run `idb kick`. That asks the timer for one extra sweep, so a reply shows up within seconds. The hook exits at once and prints nothing. The app does not show the records of these hooks, also not the records of a collector at `~/.local/share/intelligents-db/idb`. So their failures do not show either. Every other hook shows.
+2. Claude Code `Stop` and `SessionEnd` hooks run `~/.local/share/intellagents/collector kick`. That asks the timer for one extra sweep, so a reply shows up within seconds. The hook exits at once and prints nothing. The app does not show the records of these hooks, also not the records of a collector at `~/.local/share/intelligents-db/idb`. So their failures do not show either. Every other hook shows.
 3. The sweep reads only new lines. It keeps an offset for each file in `~/.local/state/intellagents/`.
 4. When the database is down, nothing is lost. The files are the queue. The next sweep continues from the stored offsets.
 
@@ -65,12 +65,12 @@ With telemetry on (the default), `capture on` adds OpenTelemetry settings to two
 
 Both send to the local collector at `http://127.0.0.1:<port>`. A running session keeps its old settings until it restarts. `idb capture off` restores the settings that it changed. To keep both files unchanged, run `./intellagents up --no-telemetry`. Cost and permission charts then stay empty.
 
-Claude Code and Codex send telemetry to one address only. So the collector changes the settings of a tool only when they are free or its own:
+Claude Code and Codex send telemetry to one address only. So the collector changes the settings of a tool only when they are not set or are its own:
 
-| Tool        | The collector changes the settings when                                                            | Else                         |
-| ----------- | -------------------------------------------------------------------------------------------------- | ---------------------------- |
-| Claude Code | `env` has no `OTEL_EXPORTER_OTLP_*` key, or each such key holds the value that the collector wrote | It leaves `env` as it is     |
-| Codex       | The `[otel]` table has no `endpoint` value, or only the endpoint that the collector wrote          | It leaves the table as it is |
+| Tool        | The collector changes the settings when                                                            | Else                                                                 |
+| ----------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Claude Code | `env` has no `OTEL_EXPORTER_OTLP_*` key, or each such key holds the value that the collector wrote | It leaves `env` as it is, except the ingest password of this install |
+| Codex       | The `[otel]` table has no `endpoint` value, or only the endpoint that the collector wrote          | It leaves the table as it is                                         |
 
 - `capture on` and `capture off` use the same rule. The hooks and the history import work in each case.
 - `~/.local/state/intellagents/restore.json` keeps a SHA-256 hash of each value that the collector wrote, not the value.
@@ -96,7 +96,7 @@ To move the telemetry of a tool to this install, remove the other setting first,
 
 ## Commands
 
-Run `./intellagents status` for a summary. For details, use the installed collector at `~/.local/share/intellagents/collector`, or `python3 bin/idb` from the project folder.
+Run `./intellagents status` for a summary. For details, use the installed collector at `~/.local/share/intellagents/collector`, or `python3 bin/idb` from the project folder. `idb` in the table means either of them.
 
 | Command                           | What it does                                                                         |
 | --------------------------------- | ------------------------------------------------------------------------------------ |

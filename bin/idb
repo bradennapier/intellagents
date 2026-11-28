@@ -70,7 +70,7 @@ MEDIA_MAX = 32 * 1024 * 1024  # a larger attachment is recorded as too_large, wi
 MEDIA_ATTEMPTS = 3  # the hub refuses one attachment record this many times: ship_media gives it up and sends the rest
 TIMER_UNIT = 'intellagents-sweep'
 LAUNCHD_LABEL = 'local.intellagents.sweep'
-# Claude Code hook events that run `idb kick`: after each reply, and when a session ends.
+# Claude Code hook events that run `collector kick`: after each reply, and when a session ends.
 HOOK_EVENTS = ('Stop', 'SessionEnd')
 HOOK_TIMEOUT = 3  # seconds. SessionEnd hooks share a 1.5 s budget, which a longer timeout raises (Claude Code hooks docs).
 COLUMNS = ('host', 'harness', 'profile', 'file_key', 'offset', 'ts', 'session_id', 'parent_session_id', 'parent_agent_id',
@@ -1608,12 +1608,18 @@ def unmerge_env(text, previous):
 
 
 # Our hook entries run `<home>/.local/share/intellagents/collector kick`, with the script path quoted or not.
-# Another collector can run as the same user with its own `idb kick` hooks. This pattern must never match those.
-OUR_HOOK = re.compile(r"/\.local/share/intellagents/collector'?\s+kick\b")
-
-
 def is_our_hook(handler):
-    return isinstance(handler, dict) and handler.get('type') == 'command' and bool(OUR_HOOK.search(str(handler.get('command') or '')))
+    """True only for the exact command that hook_command writes: <python> <~/.local/share/intellagents/collector> kick, each part
+    shell-quoted. Another collector can run as the same user with its own `idb kick` hooks, and a user hook can chain or echo
+    our script. Neither is ours."""
+    if not (isinstance(handler, dict) and handler.get('type') == 'command'):
+        return False
+    try:
+        parts = shlex.split(str(handler.get('command') or ''))
+    except ValueError:
+        return False
+    return (len(parts) == 3 and os.path.isabs(parts[0]) and bool(re.fullmatch(r'python[0-9.]*', os.path.basename(parts[0])))
+            and parts[1].endswith('/.local/share/intellagents/collector') and parts[2] == 'kick')
 
 
 def merge_hooks(text, command):
@@ -1791,15 +1797,16 @@ def foreign_env_keys(env, restore):
 
 
 HEADERS_KEY = 'OTEL_EXPORTER_OTLP_HEADERS'
-HEADERS_REMOVED = ('Removed this install\'s ingest password (OTEL_EXPORTER_OTLP_HEADERS) from the Claude Code settings, '
-                   'because the endpoint there is not this install\'s.')
-CODEX_PASSWORD_LEFT = ('The Codex [otel] table holds this install\'s ingest password next to another address. '
+HEADERS_REMOVED = ('This collector removed the ingest password of this install (OTEL_EXPORTER_OTLP_HEADERS) from the Claude Code '
+                   'settings. Claude Code sends that header to each telemetry address, and another address is set there.')
+CODEX_PASSWORD_LEFT = ('The Codex [otel] table holds the ingest password of this install next to another address. '
                        'Remove that authorization header by hand.')
 
 
-def strip_our_headers(text, restore):
-    """(settings.json text, removed) for a FOREIGN Claude Code env: the text without OTEL_EXPORTER_OTLP_HEADERS when its value
-    is one that this collector wrote (a hash in claude_written).
+def strip_our_headers(text, restore, foreign, password):
+    """(settings.json text, removed) for a FOREIGN Claude Code env: the text without OTEL_EXPORTER_OTLP_HEADERS when a foreign
+    key is an endpoint and the header is ours (a hash in claude_written, or the header of the current ingest password, which
+    also covers a run that stopped after restore.json).
     - The header holds this install's ingest password. Claude Code sends it to every endpoint in the env, so it must not
       stay next to an endpoint that this collector does not own.
     - No other program writes that exact value, so this never removes another program's setting. The other managed keys
@@ -1807,15 +1814,36 @@ def strip_our_headers(text, restore):
     data = json.loads(text) if text.strip() else {}
     env = data.get('env') if isinstance(data, dict) else None
     written = restore.get('claude_written') if isinstance(restore.get('claude_written'), dict) else {}
-    if not isinstance(env, dict) or HEADERS_KEY not in env or value_hash(env[HEADERS_KEY]) not in (written.get(HEADERS_KEY) or []):
+    if not any(key.endswith('ENDPOINT') for key in foreign) or not isinstance(env, dict) or HEADERS_KEY not in env:
+        return text, False
+    value = env[HEADERS_KEY]
+    if value_hash(value) not in (written.get(HEADERS_KEY) or []) and not (password and value == f'Authorization=Bearer {password}'):
         return text, False
     del env[HEADERS_KEY]
     return json.dumps(data, indent=2, ensure_ascii=False) + '\n', True
 
 
-def holds_our_password(text, password):
-    """True when config.toml text holds this install's ingest password: our authorization header next to a FOREIGN endpoint."""
-    return bool(password) and f'Bearer {password}' in text
+def codex_password_at_foreign_endpoint(text, password, restore):
+    """True when an exporter of the Codex [otel] table has an endpoint that this collector did not write and holds our
+    authorization header (Bearer <ingest password>). Codex sends that header to that endpoint. False when this Python cannot
+    read the text."""
+    if not password or tomllib is None:
+        return False
+    try:
+        otel = tomllib.loads(text).get('otel')
+    except ValueError:  # tomllib.TOMLDecodeError
+        return False
+    written = restore.get('codex_written') if isinstance(restore.get('codex_written'), list) else []
+    bearer = f'Bearer {password}'
+
+    def exposed(node):
+        if isinstance(node, dict):
+            endpoint = node.get('endpoint')
+            if isinstance(endpoint, str) and value_hash(endpoint) not in written and bearer in json.dumps(node):
+                return True
+            return any(exposed(value) for value in node.values())
+        return isinstance(node, list) and any(exposed(item) for item in node)
+    return exposed(otel)
 
 
 def otel_endpoints(node):
@@ -2028,7 +2056,7 @@ def capture_on(args):
             env = settings_env(text)
             foreign = foreign_env_keys(env, restore)
             if foreign:
-                new_text, removed = strip_our_headers(text, restore)
+                new_text, removed = strip_our_headers(text, restore, foreign, password)
                 restore.pop('claude_env', None)
                 restore.pop('claude_written', None)
                 unchanged.append(('Claude Code', FOREIGN))
@@ -2065,11 +2093,12 @@ def capture_on(args):
             writes.append((CODEX_CONFIG, new_text))
             telemetry_on.append('Codex')
         elif decision == FOREIGN:
+            exposed = codex_password_at_foreign_endpoint(text, password, restore)
             for key in CODEX_RECORDS:
                 restore.pop(key, None)
             unchanged.append(('Codex', FOREIGN))
             notes.append(foreign_note('Codex', foreign, ['[otel] endpoint']))
-            if holds_our_password(text, password):
+            if exposed:
                 notes.append(CODEX_PASSWORD_LEFT)
         else:
             unchanged.append(('Codex', NOT_CHECKED))
@@ -2111,7 +2140,7 @@ def capture_off(_args):
         if foreign:
             left['Claude Code'] = FOREIGN
             notes.append(foreign_note('Claude Code', [env[key] for key in foreign if key.endswith('ENDPOINT')], foreign))
-            new_text, removed = strip_our_headers(text, records)
+            new_text, removed = strip_our_headers(text, records, foreign, ingest_password())
             if removed:
                 notes.append(HEADERS_REMOVED)
         else:
@@ -2134,7 +2163,7 @@ def capture_off(_args):
         if decision == FOREIGN:
             left['Codex'] = FOREIGN
             notes.append(foreign_note('Codex', foreign, ['[otel] endpoint']))
-            if holds_our_password(text, ingest_password()):
+            if codex_password_at_foreign_endpoint(text, ingest_password(), records):
                 notes.append(CODEX_PASSWORD_LEFT)
         elif decision == NOT_CHECKED:
             left['Codex'] = NOT_CHECKED
@@ -2210,9 +2239,9 @@ def enroll(args):
     password = ingest_password() or local_stack_env().get('IDB_INGEST_PASSWORD')
     if not password:
         raise SystemExit('idb enroll: no ingest password on this computer. Run idb capture on --ingest-password-stdin first.')
-    target = '~/.local/share/intellagents/collector'
+    target = '~/' + str(installed_script().relative_to(HOME))
     with open(__file__, 'rb') as handle:
-        subprocess.run(['ssh', args.host, f'mkdir -p ~/.local/share/intellagents && cat > {target} && chmod 755 {target}'],
+        subprocess.run(['ssh', args.host, f'mkdir -p ~/{installed_script().parent.relative_to(HOME)} && cat > {target} && chmod 755 {target}'],
                        stdin=handle, check=True)
     options = ['--db-url', url] + (['--otlp-url', client['otlp_url']] if client.get('otlp_url') else [])
     # The password goes on stdin, never into an argument or the remote shell history.
@@ -2266,7 +2295,7 @@ def doctor(_args):
     check('compressed Codex files are read', not compressed, detail)
     check('sweep timer active', timer_active())
     events = installed_hook_events(load_json(CLAUDE_SETTINGS, {}))
-    check('Claude Code hooks run idb kick', len(events) == len(HOOK_EVENTS),
+    check('Claude Code hooks run collector kick', len(events) == len(HOOK_EVENTS),
           ', '.join(events) if events else 'none (run idb capture on)')
     last = load_json(STATE / 'last_sweep.json', {})
     age = (now_utc() - datetime.datetime.fromisoformat(last['time'])).total_seconds() if last.get('time') else None
