@@ -1,4 +1,7 @@
-import { oneLine, toNumber } from '../../data/format'
+import { NO_PROJECT_VALUE, oneLine, toNumber } from '../../data/format'
+import { Dimension } from '../../data/metrics'
+import { type FilterKey, FilterOrigin, type FilterPatch, FilterRange, type GlobalFilters } from '../filters'
+import type { ExplainSlice } from './explain'
 
 type Row = Readonly<Record<string, unknown>>
 
@@ -58,3 +61,62 @@ export function groupPrompts(trees: readonly Row[], max = EXPLAIN_LIST_MAX): Pro
 
 /** The search text for a prompt group: without the ellipsis, at most 60 characters. */
 export const promptQuery = (text: string): string => text.replace(/…$/, '').slice(0, 60)
+
+const DATE_TEXT = /^(\d{4})-(\d{2})-(\d{2})$/
+
+/**
+ * A custom range from local midnight of the `YYYY-MM-DD` day to local midnight `days` later, or null when the text is not a real date.
+ * - The days are added with `Date.UTC` on the date text, so a clock change does not move the date.
+ * - `from` and `to` have no zone. The browser reads them in its own time zone (`effectiveFilters` in `shell/filters.ts`), as it reads the filter bar's own values.
+ */
+function dateRange(text: string, days: number): FilterPatch | null {
+  const match = DATE_TEXT.exec(text)
+  if (!match) return null
+  const [year, month, day] = [Number(match[1]), Number(match[2]) - 1, Number(match[3])]
+  if (new Date(Date.UTC(year, month, day)).toISOString().slice(0, 10) !== text) return null
+  const end = new Date(Date.UTC(year, month, day + days)).toISOString().slice(0, 10)
+  return { range: FilterRange.Custom, from: `${text}T00:00`, to: `${end}T00:00` }
+}
+
+function slicePatch({ dim, value }: ExplainSlice): FilterPatch | null {
+  switch (dim) {
+    case Dimension.Project:
+      return { project: value === '' ? NO_PROJECT_VALUE : value }
+    case Dimension.Model:
+    case Dimension.Harness:
+    case Dimension.Host:
+    case Dimension.Client:
+    case Dimension.Ticket: {
+      if (value === '') return null
+      const patch: FilterPatch = {}
+      patch[dim] = value
+      return patch
+    }
+    case Dimension.Origin:
+      if (value === FilterOrigin.Automated) return { origin: FilterOrigin.Automated }
+      return value === FilterOrigin.Interactive ? { origin: undefined } : null
+    case Dimension.Day:
+      return dateRange(value, 1)
+    case Dimension.Week:
+      return dateRange(value, 7)
+    default:
+      return null
+  }
+}
+
+/** The URL value of a filter key. An explicit `origin=interactive` reads as absent, because both mean interactive. */
+const currentValue = (filters: GlobalFilters, key: FilterKey): string | undefined =>
+  key === 'origin' && filters.origin === FilterOrigin.Interactive ? undefined : filters[key]
+
+/**
+ * The filter change that narrows every page to the slice, for the "Show only this …" button of the "why" panel.
+ * - Null for a dimension with no filter key (tool, program, subagent type, branch and others), for an empty or invalid value, and for a patch that the current filters already hold.
+ * - The empty project becomes {@link NO_PROJECT_VALUE}. An `interactive` origin removes the `origin` key, because the filter bar writes interactive as no key.
+ * - A day or a week becomes a custom range. See {@link dateRange}.
+ */
+export function sliceFilter(slice: ExplainSlice, filters: GlobalFilters): FilterPatch | null {
+  const patch = slicePatch(slice)
+  if (!patch) return null
+  const same = Object.entries(patch).every(([key, value]) => currentValue(filters, key as FilterKey) === value)
+  return same ? null : patch
+}

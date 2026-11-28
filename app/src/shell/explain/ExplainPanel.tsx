@@ -1,20 +1,31 @@
 import './explain.css'
 import { Link } from '@tanstack/react-router'
 import { XIcon } from 'lucide-react'
-import { type MouseEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { useSavedQuery } from '../../data/client'
+import { type MouseEvent, type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useGlobalFilters, useSavedQuery } from '../../data/client'
 import { SessionLink } from '../../data/session-links'
 import { formatCompact, formatNumber, toNumber } from '../../data/format'
 import { GROUP_LABELS } from '../../data/labels'
 import { Dimension, Metric } from '../../data/metrics'
 import { SearchKind } from '../../views/search/search'
+import { announce } from '../announce'
+import { useSetFilters } from '../FilterBar'
+import { PAGE_TITLE_ATTR } from '../focus'
 import { useLightDismiss, usePhone } from '../phone'
 import { Sheet, SheetSize } from '../sheet/Sheet'
 import { Tip } from '../tip/Tip'
 import { FlagChips, OriginChip, TokenBar } from '../tokens/tokens'
 import { IgnoresNote, Spinner } from '../View'
 import { closeExplain, type ExplainSlice, useExplainSlice } from './explain'
-import { EXPLAIN_LIST_MAX, ExplainSection, groupPrompts, promptQuery, rankTrees, sectionRows } from './explain-model'
+import {
+  EXPLAIN_LIST_MAX,
+  ExplainSection,
+  groupPrompts,
+  promptQuery,
+  rankTrees,
+  sectionRows,
+  sliceFilter,
+} from './explain-model'
 
 type Row = Readonly<Record<string, unknown>>
 
@@ -41,13 +52,66 @@ const isPlainLinkClick = (event: MouseEvent) =>
  * - It keeps the last slice while it closes, so the exit animation does not show an empty panel.
  * - `AppShell` mounts it once. Callers open it with `useExplain()`.
  * - On a phone the same content opens in the shared {@link Sheet} ({@link ExplainSheet}), not in this side panel.
+ * - "Show only this …" ({@link FilterAction}) sets a filter, closes the panel and moves focus to the view `h1` ({@link finishClose}).
  */
 export function ExplainPanel() {
   const slice = useExplainSlice()
   const [shown, setShown] = useState<ExplainSlice | null>(slice)
   if (slice && slice !== shown) setShown(slice)
-  if (usePhone()) return <ExplainSheet slice={slice} shown={shown} />
-  return <ExplainDialog slice={slice} shown={shown} />
+  const pending = useRef<string | null>(null)
+  const onClose = () => finishClose(pending)
+  if (usePhone()) return <ExplainSheet slice={slice} shown={shown} pending={pending} onClose={onClose} />
+  return <ExplainDialog slice={slice} shown={shown} pending={pending} onClose={onClose} />
+}
+
+/**
+ * The close handler of both forms of the panel.
+ * - It moves focus here, not in the button handler: the browser (dialog) or {@link Sheet} focuses the opener first, and the opener can be gone after the filter draws the page again.
+ * - A close with no pending status (the X button, Escape, the scrim or a link) only calls `closeExplain()`.
+ * @param pending the status that {@link FilterAction} put in the ref, or null.
+ */
+function finishClose(pending: RefObject<string | null>): void {
+  const status = pending.current
+  pending.current = null
+  closeExplain()
+  if (!status) return
+  document.querySelector<HTMLElement>(`.shell-main [${PAGE_TITLE_ATTR}]`)?.focus({ preventScroll: true })
+  announce(status)
+}
+
+/**
+ * "Show only this project" and the other dimensions that {@link sliceFilter} narrows. No button for the other dimensions.
+ * - It sits under the `when` line, outside {@link ExplainBody}, so it shows while the body loads and after an error.
+ * - It closes its own `<dialog>`, as the X button does. With `closeExplain()`, the dialog closes later in an effect, and the opener focus then comes after the focus move.
+ * - A click while the dialog is not open (the exit motion) does nothing.
+ */
+function FilterAction({ slice, pending }: { slice: ExplainSlice; pending: RefObject<string | null> }) {
+  const filters = useGlobalFilters()
+  const setFilters = useSetFilters()
+  const patch = sliceFilter(slice, filters)
+  if (!patch) return null
+  const onClick = (event: MouseEvent<HTMLButtonElement>) => {
+    const dialog = event.currentTarget.closest('dialog')
+    if (!dialog?.open) return
+    pending.current = `Filter set: ${slice.dim} ${slice.value === '' ? 'None' : slice.value}.`
+    setFilters(patch)
+    dialog.close()
+  }
+  return (
+    <div className="toolbar explain-actions">
+      <button type="button" className="text-button" onClick={onClick}>
+        Show only this {slice.dim}
+      </button>
+    </div>
+  )
+}
+
+interface ExplainFormProps {
+  slice: ExplainSlice | null
+  shown: ExplainSlice | null
+  pending: RefObject<string | null>
+  /** {@link finishClose} with the ref of the panel. */
+  onClose: () => void
 }
 
 const sliceTitle = (shown: ExplainSlice | null) =>
@@ -59,11 +123,11 @@ const sliceKey = (shown: ExplainSlice) => `${shown.dim}\u0000${shown.value}\u000
  * - `shown` keeps the last slice while the sheet closes, so the exit motion does not show an empty sheet.
  * - The sheet closes itself when a link changes the page path. A link that keeps the path (Compare to Compare) closes it here.
  */
-function ExplainSheet({ slice, shown }: { slice: ExplainSlice | null; shown: ExplainSlice | null }) {
+function ExplainSheet({ slice, shown, pending, onClose }: ExplainFormProps) {
   return (
     <Sheet
       open={slice !== null}
-      onClose={closeExplain}
+      onClose={onClose}
       title={sliceTitle(shown)}
       size={SheetSize.Content}
       className="explain-sheet"
@@ -75,13 +139,14 @@ function ExplainSheet({ slice, shown }: { slice: ExplainSlice | null; shown: Exp
         }}
       >
         {shown?.when ? <p className="explain-when">{shown.when}</p> : null}
+        {shown ? <FilterAction slice={shown} pending={pending} /> : null}
         {shown ? <ExplainBody key={sliceKey(shown)} slice={shown} /> : null}
       </div>
     </Sheet>
   )
 }
 
-function ExplainDialog({ slice, shown }: { slice: ExplainSlice | null; shown: ExplainSlice | null }) {
+function ExplainDialog({ slice, shown, pending, onClose }: ExplainFormProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const dismiss = useLightDismiss()
@@ -98,7 +163,7 @@ function ExplainDialog({ slice, shown }: { slice: ExplainSlice | null; shown: Ex
       ref={dialogRef}
       className="explain-panel"
       aria-labelledby={titleId}
-      onClose={closeExplain}
+      onClose={onClose}
       onPointerDown={dismiss.onPointerDown}
       onClick={(event) => {
         dismiss.onClick(event)
@@ -117,6 +182,7 @@ function ExplainDialog({ slice, shown }: { slice: ExplainSlice | null; shown: Ex
         </button>
       </header>
       {shown?.when ? <p className="explain-when">{shown.when}</p> : null}
+      {shown ? <FilterAction slice={shown} pending={pending} /> : null}
       {shown ? <ExplainBody key={sliceKey(shown)} slice={shown} /> : null}
     </dialog>
   )

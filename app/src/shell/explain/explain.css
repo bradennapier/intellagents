@@ -60,6 +60,11 @@
   font-size: var(--text-md);
 }
 
+/* "Show only this …" under the `when` line. `.toolbar` (`shell/shell.css`) sets the row. */
+.explain-actions {
+  margin-block-start: var(--space-3);
+}
+
 .explain-loading {
   display: flex;
   align-items: center;
