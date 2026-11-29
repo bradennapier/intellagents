@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-/** Only the server build has the plugin for `?auth-client`. The real script reads `document` when it loads. */
+// Only the server build has the plugin for `?auth-client`. The real script reads `document` when it loads.
 vi.mock('./google-one-tap-client.js?auth-client', () => ({ default: '' }))
 
 import { createIdentity } from './explorer-identity'
@@ -27,7 +27,10 @@ function folder(): string {
   return path
 }
 
-/** Opens the setup link of a new local install, as the person who runs `./intellagents up`. Returns the owner id. */
+/**
+ * Opens the setup link of a new local install, as the person who runs `./intellagents up`.
+ * - Returns the identity, the owner id, and `before`: the `isOwner` answer for an invented id before the setup.
+ */
 async function setUpLocalOwner(directory: string) {
   const identity = await createIdentity({ localPassword: true, origins: [ORIGIN], directory })
   const server = createServer((req, res) => {
