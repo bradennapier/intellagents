@@ -1,6 +1,14 @@
 /** @packageDocumentation Manage the signed-in account and the services it can access. */
 import { useState } from 'react'
-import { CableIcon, FingerprintIcon, KeyRoundIcon, LogOutIcon, UserRoundIcon, type LucideIcon } from 'lucide-react'
+import {
+  CableIcon,
+  FingerprintIcon,
+  KeyRoundIcon,
+  LogOutIcon,
+  UserRoundIcon,
+  WebhookIcon,
+  type LucideIcon,
+} from 'lucide-react'
 import './settings.css'
 import { signInMethodName } from '../../../shared/sign-in-method'
 import { useEndSession } from '../../shell/BrowserSession'
@@ -10,6 +18,7 @@ import { ViewHeader } from '../../shell/View'
 import { AccountPasskeys } from './AccountPasskeys'
 import { AccountConnections } from './AccountConnections'
 import { AgentTokens } from './AgentTokens'
+import { HookAnalysisSettings } from './HookAnalysisSettings'
 
 function SignOutButton() {
   const endSession = useEndSession()
@@ -57,7 +66,7 @@ export function SettingsPage() {
       <ViewHeader
         title="Settings"
         filters={false}
-        intro="Your account, your passkeys, your agent tokens and the services that Ask can use."
+        intro="Your account, your passkeys, your agent tokens, the services that Ask can use, and the hook analysis of this install."
       />
       {account.isSuccess ? (
         <div className="settings-grid">
@@ -94,6 +103,9 @@ export function SettingsPage() {
           </Card>
           <Card className="settings-services" title={<SectionTitle icon={CableIcon}>Connected services</SectionTitle>}>
             <AccountConnections key={account.data.id} account={account.data} />
+          </Card>
+          <Card className="settings-hooks" title={<SectionTitle icon={WebhookIcon}>Hook analysis</SectionTitle>}>
+            <HookAnalysisSettings accountId={account.data.id} />
           </Card>
         </div>
       ) : account.isError ? (

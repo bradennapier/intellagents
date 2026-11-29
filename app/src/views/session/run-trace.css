@@ -1,7 +1,7 @@
 /*
- * The 3 views of a session (SessionPage.tsx), as tabs. Each tab has an icon, its name, and one line that says what the view holds.
- * - A reader who opens one view must see that the other views exist and what they hold (owner feedback, 2026-11-18): the transcript with every event and the events rail, the run trace, and the media.
- * - session.css ("Page head") sets the widths: below 68rem of tab row the tabs share the width, and in a page column below 46rem the notes go.
+ * The 4 views of a session (SessionPage.tsx), as tabs. Each tab has an icon, its name, and one line that says what the view holds.
+ * - A reader who opens one view must see that the other views exist and what they hold (owner feedback, 2026-11-18): the transcript with every event and the events rail, the run trace, the hooks, and the media.
+ * - session.css ("Page head") sets the widths: the tabs share the width of the tab row, and in a page column below 46rem the notes go.
  * - The current tab has the accent line under it and the accent on its icon.
  * - The line is its own element (`.session-view-line`), so it moves to the other tab in the view transition of a tab switch (shell/motion.css `.tab-line`).
  */

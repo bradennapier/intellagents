@@ -2,7 +2,7 @@ import './session.css'
 import { RunTrace } from './RunTrace'
 import { SessionTrace, SessionView, TREE_PARAMS, TreePanel } from './search'
 import { getRouteApi, Link } from '@tanstack/react-router'
-import { ImagesIcon, MessageSquareIcon, RouteIcon, ScrollTextIcon } from 'lucide-react'
+import { ImagesIcon, MessageSquareIcon, RouteIcon, ScrollTextIcon, WebhookIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSavedQuery } from '../../data/client'
 import { formatNumber, oneLine, shortId } from '../../data/format'
@@ -16,6 +16,7 @@ import { Spinner } from '../../shell/View'
 import { SearchReturnLink } from '../search/return-link'
 import { SessionQuery } from './data'
 import { pendingTitle } from './pending-title'
+import { SessionHooks } from './hooks/SessionHooks'
 import { SessionMedia } from './reader/media'
 import { Reader } from './reader/Reader'
 import { parseRows } from './reader/transcript-model'
@@ -256,12 +257,20 @@ export function SessionPage() {
             search={nodeSearch(nodeId, defaultNode)}
             activeOptions={EXACT_VIEW}
             viewTransition={viewSwitchTransition()}
-            aria-current={search.view !== SessionView.Trace && search.view !== SessionView.Media ? 'page' : undefined}
+            aria-current={
+              search.view !== SessionView.Trace &&
+              search.view !== SessionView.Hooks &&
+              search.view !== SessionView.Media
+                ? 'page'
+                : undefined
+            }
           >
             <ScrollTextIcon aria-hidden="true" />
             <span className="session-view-name">Transcript</span>
             <span className="session-view-note">Every event and tool call, with the events rail</span>
-            {search.view !== SessionView.Trace && search.view !== SessionView.Media ? (
+            {search.view !== SessionView.Trace &&
+            search.view !== SessionView.Hooks &&
+            search.view !== SessionView.Media ? (
               <span className="session-view-line" aria-hidden="true" />
             ) : null}
           </Link>
@@ -277,6 +286,19 @@ export function SessionPage() {
             <span className="session-view-name">Run trace</span>
             <span className="session-view-note">Runs and steering, and where the time went</span>
             {search.view === SessionView.Trace ? <span className="session-view-line" aria-hidden="true" /> : null}
+          </Link>
+          <Link
+            to="/session/$id"
+            params={{ id }}
+            search={{ ...nodeSearch(nodeId, defaultNode), view: SessionView.Hooks }}
+            activeOptions={EXACT_VIEW}
+            viewTransition={viewSwitchTransition()}
+            aria-current={search.view === SessionView.Hooks ? 'page' : undefined}
+          >
+            <WebhookIcon aria-hidden="true" />
+            <span className="session-view-name">Hooks</span>
+            <span className="session-view-note">What each hook runs, and what the analysis found</span>
+            {search.view === SessionView.Hooks ? <span className="session-view-line" aria-hidden="true" /> : null}
           </Link>
           <Link
             to="/session/$id"
@@ -307,6 +329,8 @@ export function SessionPage() {
             />
           ) : search.view === SessionView.Media ? (
             <SessionMedia routeId={id} nodes={nodes} defaultNode={defaultNode} />
+          ) : search.view === SessionView.Hooks ? (
+            <SessionHooks routeId={id} nodes={nodes} defaultNode={defaultNode} />
           ) : search.view === SessionView.Trace ? (
             <RunTrace
               key={nodeId}

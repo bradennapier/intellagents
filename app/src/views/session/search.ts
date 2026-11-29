@@ -6,6 +6,8 @@ export const SessionView = {
   /** Opens the anatomy panel: context per request, compactions, largest contributors. Outlier flags link here. */
   Anatomy: 'anatomy',
   Trace: 'trace',
+  /** The hooks that ran in the session and its subagents, and the active hooks that apply to it, with their analysis (`hooks/SessionHooks.tsx`). */
+  Hooks: 'hooks',
   /** Every image and file of the session and its subagents, with a viewer (`reader/media/SessionMedia.tsx`). */
   Media: 'media',
 } as const

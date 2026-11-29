@@ -133,15 +133,16 @@ html:has(.reader-bar-wrap) {
 /* ---------- Page head: chips, facts, token tiles and the details disclosure (U9) ---------- */
 
 /*
- * The 3 view tabs (SessionPage.tsx) stay on one row at every width (REQUEST.md follow-up 7: a row of controls never breaks 2 + 1).
- * - The tab row is the `session-tabs` container. The 3 tabs with one-line notes need about 65rem. Below 68rem the tabs share the width equally, and each note wraps under its name.
+ * The 4 view tabs (SessionPage.tsx) stay on one row at every width (REQUEST.md follow-up 7: a row of controls never breaks 2 + 1).
+ * - The tab row is the `session-tabs` container. The 4 tabs with one-line notes need more than the page maximum (88rem), so they always
+ *   share the width equally, and each note wraps under its name.
  * - In a narrow page column the notes go: they explain the tabs, and there they push the transcript down.
  */
 .session-reading-views {
   container: session-tabs / inline-size;
 }
 
-@container session-tabs (width < 68rem) {
+@container session-tabs (width < 90rem) {
   .session-reading-views a {
     flex: 1 1 0;
     min-inline-size: 0;
