@@ -25,16 +25,19 @@
 
 A fresh reviewer gets the step diff and the path of `04-SPEC.md`. It returns CLEAN or a numbered list with `file:line`.
 
-## Status on 2026-11-29
+## Status on 2026-11-29, after the rebase on main `395feef`
 
-| Milestone                     | Commits                         | Review gate (P0 and P1 only)                                                                                                                                    |
-| ----------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| M1                            | `57bcf1f`                       | Minor findings only, fixed                                                                                                                                      |
-| M2                            | `140c731`                       | Minor findings only, fixed                                                                                                                                      |
-| M3                            | `ba318da`, `5d079bb`            | 2 P1 findings, fixed in `5d079bb`                                                                                                                               |
-| M4 and the PR 1 behavior diff | `fe9ffe1`, `a75950a`            | 5 P1 findings, fixed in `a75950a`                                                                                                                               |
-| M5 and M6                     | `1c93c9c`, `1029131`, `2e86e23` | 5 P1 findings, fixed in `1029131`. Re-check of the fixes: 1 P1 (the query read only the first sentence of the start line), fixed in the commit after `2e86e23`. |
-| M7                            | —                               | Dropped (D8)                                                                                                                                                    |
+| Milestone                                  | Commits                                    | Review gate (P0 and P1 only)                                                                                                                   |
+| ------------------------------------------ | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| M1                                         | `87cfcc4`                                  | Minor findings only, fixed                                                                                                                     |
+| M2                                         | `4d44e5f`                                  | Minor findings only, fixed                                                                                                                     |
+| M3                                         | `ef8ab6f`, `339109d`                       | 2 P1 findings, fixed in `339109d`                                                                                                              |
+| M4 and the PR 1 behavior diff              | `cd64bb4`, `a9cf2f5`                       | 5 P1 findings, fixed in `a9cf2f5`                                                                                                              |
+| Registry update for the merged `parts.sql` | `46682c5`                                  | Checks only                                                                                                                                    |
+| M5 and M6                                  | `f1b6a54`, `456df3e`, `920140d`, `30ed98f` | 5 P1 findings, fixed in `456df3e`. Re-check of the fixes: 1 P1 (the query read only the first sentence of the start line), fixed in `30ed98f`. |
+| M7                                         | —                                          | Dropped (D8)                                                                                                                                   |
 
-- PR 1 is `feat/history-coverage` at `a75950a`. PR 2 is `feat/app-shots`, on top of PR 1.
-- Checks on the PR 2 head (`2e86e23`, then again after the last query fix): Python 155 tests OK, app typecheck OK, app tests 103 files and 1,798 tests OK, app build OK, explorer 107 of 109 tests OK. The 2 explorer failures are the known passkey tests of this development computer. The format check of the 24 changed code and doc files is OK.
+- PR 1 is `feat/history-coverage` at `46682c5`, on main `395feef`. PR 2 is `feat/app-shots`, on top of PR 1.
+- Checks on the PR 1 head: Python 194 tests OK, app typecheck OK, app tests 111 files and 1,872 tests OK, app build OK, explorer 108 of 110 tests OK, format check OK.
+- Checks on the PR 2 head: Python 195 tests OK, app typecheck OK, app tests 112 files and 1,892 tests OK, app build OK, explorer 108 of 110 tests OK, format check of the 24 changed code and doc files OK.
+- The 2 explorer failures are the known passkey tests of this development computer.
