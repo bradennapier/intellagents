@@ -1,10 +1,12 @@
 /**
  * @packageDocumentation Records the cause rules of `queries/shell_failures.sql` on the real ClickHouse reader.
  * - The test runs the rule block between `-- cause rules: start` and `-- cause rules: end` on one invented literal row per case. It reads no table.
- * - One case per rule, plus the order cases that went wrong before: a TypeScript "does not exist" error, a Playwright timeout, and output text that names a hook.
+ * - One case per rule, plus order cases: a TypeScript "does not exist" error, a Playwright timeout, output text that names a hook, and a traceback piped into a search (a text rule wins over the chain-end search rule).
+ * - One more test checks that {@link ShellCause} holds each cause literal of the block, in rule order.
  */
 import { readFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { ShellCause } from '../src/gallery/search'
 import { createClickHouseClient } from './clickhouse'
 import { DatabaseUser } from './constants'
 
@@ -26,6 +28,11 @@ function causeRules(): string {
 interface FailedCommand {
   harness: string
   head: string
+  /**
+   * The last program of the chain: `programs[-1]` of `idb.shell_commands`.
+   * - Absent: the program of `head`.
+   */
+  last?: string
   code: string
   out: string
 }
@@ -116,6 +123,17 @@ const cases: [string, FailedCommand, string][] = [
     'Script error',
   ],
   [
+    'a traceback piped into a search',
+    {
+      harness: CLAUDE,
+      head: 'python3',
+      last: 'grep',
+      code: '1',
+      out: 'Traceback (most recent call last):\n  File "report.py", line 8',
+    },
+    'Script error',
+  ],
+  [
     'a timeout message with an exit code',
     { harness: CLAUDE, head: 'npm install', code: '1', out: 'npm error network request timed out' },
     'Timeout',
@@ -139,11 +157,17 @@ describe('shell_failures cause rules on the real reader', () => {
     reader = createClickHouseClient({ url, password, user: DatabaseUser.Reader })
     sql = `SELECT ${causeRules()} FROM (
       SELECT {harness:String} AS harness, {head:String} AS head, splitByChar(' ', {head:String})[1] AS program,
-        if({code:String} = '', NULL, toInt32OrNull({code:String})) AS exit_code, lowerUTF8({out:String}) AS low
+        {last:String} AS last_program, if({code:String} = '', NULL, toInt32OrNull({code:String})) AS exit_code, lowerUTF8({out:String}) AS low
     ) AS c`
   })
   it.each(cases)('%s', async (_name, command, cause) => {
-    const result = await reader.query(sql, { params: { ...command } })
+    const result = await reader.query(sql, {
+      params: { ...command, last: command.last ?? command.head.split(' ')[0] ?? '' },
+    })
     expect(result.rows[0]?.cause).toBe(cause)
+  })
+  it('ShellCause holds each cause of the rules, in rule order', () => {
+    const literals = [...causeRules().matchAll(/'([^']+)'(?:,|\) AS cause)$/gm)].map((match) => match[1])
+    expect([...new Set(literals)]).toEqual(Object.values(ShellCause))
   })
 })
