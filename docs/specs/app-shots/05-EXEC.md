@@ -27,14 +27,14 @@ A fresh reviewer gets the step diff and the path of `04-SPEC.md`. It returns CLE
 
 ## Status on 2026-11-29
 
-| Milestone                     | Commits              | Review gate (P0 and P1 only)      |
-| ----------------------------- | -------------------- | --------------------------------- |
-| M1                            | `57bcf1f`            | Minor findings only, fixed        |
-| M2                            | `140c731`            | Minor findings only, fixed        |
-| M3                            | `ba318da`, `5d079bb` | 2 P1 findings, fixed in `5d079bb` |
-| M4 and the PR 1 behavior diff | `fe9ffe1`, `a75950a` | 5 P1 findings, fixed in `a75950a` |
-| M5 and M6                     | `1c93c9c`            | See the changelog                 |
-| M7                            | —                    | Dropped (D8)                      |
+| Milestone                     | Commits                         | Review gate (P0 and P1 only)                                                                                                                                    |
+| ----------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M1                            | `57bcf1f`                       | Minor findings only, fixed                                                                                                                                      |
+| M2                            | `140c731`                       | Minor findings only, fixed                                                                                                                                      |
+| M3                            | `ba318da`, `5d079bb`            | 2 P1 findings, fixed in `5d079bb`                                                                                                                               |
+| M4 and the PR 1 behavior diff | `fe9ffe1`, `a75950a`            | 5 P1 findings, fixed in `a75950a`                                                                                                                               |
+| M5 and M6                     | `1c93c9c`, `1029131`, `2e86e23` | 5 P1 findings, fixed in `1029131`. Re-check of the fixes: 1 P1 (the query read only the first sentence of the start line), fixed in the commit after `2e86e23`. |
+| M7                            | —                               | Dropped (D8)                                                                                                                                                    |
 
 - PR 1 is `feat/history-coverage` at `a75950a`. PR 2 is `feat/app-shots`, on top of PR 1.
-- Checks on the PR 2 head: Python 154 tests OK, app typecheck OK, app tests 103 files and 1,792 tests OK, app build OK, explorer 107 of 109 tests OK. The 2 explorer failures are the known passkey tests of this development computer. The format check of the 24 changed files is OK.
+- Checks on the PR 2 head (`2e86e23`, then again after the last query fix): Python 155 tests OK, app typecheck OK, app tests 103 files and 1,798 tests OK, app build OK, explorer 107 of 109 tests OK. The 2 explorer failures are the known passkey tests of this development computer. The format check of the 24 changed code and doc files is OK.
