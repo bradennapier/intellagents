@@ -1,0 +1,79 @@
+# Changelog — app-shots
+
+Decision-level history for this spec. Append only.
+
+- 2026-11-28 — Routing: superspec-mini (signal 9: more than 3 files, 2 or more packages).
+- 2026-11-28 — Scope: mid-turn messages (`queued_command`) become prompts, with their images, the T3 Code attachment extraction and an upgrade for old lines (owner addendum).
+- 2026-11-28 — Routing: full tier (signal 1: a materialized view change and a backfill of stored lines). The mini spec was not written.
+- 2026-11-28 — Scope: Codex and the T3 Code store are app shot sources. The Codex app shot feature stays open: no sample exists.
+- 2026-11-28 — Scope: a coverage decision for every line type, a registry and a test. 30 dropped types show.
+- 2026-11-28 — Split: PR 1 `feat/history-coverage`, PR 2 `feat/app-shots`, stacked.
+- 2026-11-28 — Approach: no gist. The spec is committed in the repo, and the work must not act on GitHub.
+- 2026-11-28 — Advisor round 1: REJECT from both advisors (facts and blast radius: 8 major, 6 minor; simplicity and design: 7 major, 9 minor). Incorporated:
+  - Mid-turn markers moved to `tool_input`.
+  - History notes became the part type `note` (no `pr_refs`, no tool chips).
+  - Coverage checks run in `migrate`: one check stops it, one warns.
+  - The backfill works in batches, uses a limited `NOT IN`, survives an error, and `rebuild` writes its marker. The rollback deletes the marker.
+  - The upgrade check uses old lines of all 30 types.
+  - Characterization tests cover each text rule.
+  - Prompt count consumers and reach are corrected, with new rows for Workflow run status, new session rows and idle time.
+  - The collector reads human-origin prompts only.
+  - The registry has a row for cut Claude Code lines.
+  - Round 1 put the data layer in PR 1 and the reader in PR 2 (changed again in round 2).
+  - Kept against an advisor: the T3 Code store capture (owner instruction). It is now the last milestone, so the owner can drop it alone.
+- 2026-11-28 — Advisor round 2: REJECT from both advisors (facts: 3 major, 11 minor; simplicity: 4 major, 11 minor). Neither found a simpler overall design. Incorporated:
+  - Queued array blocks keep their block index, and a blank string prompt makes no part.
+  - The backfill catches `SystemExit`, and a DB test runs the batch SQL twice to prove exactly-once rows.
+  - A Codex `compacted` note takes `payload.message` only.
+  - PR 1 again holds history coverage end to end, with the reader display (M4). PR 2 holds app shots.
+  - The markers are plain `tool_input` tokens, and the note card shows its kind.
+  - Check 1 runs before `MODIFY QUERY`. Check 2 has a 10 s limit.
+  - The TLDR states that the unknown-type test is opt-in, and the owner decides about its run (open question).
+  - An unknown queued origin gets role `agent`.
+  - M7 reads the store only when it queues a T3 Code attachment, and an error there skips only the capture.
+  - The rollback deletes the `t3-capture` rows.
+  - The tree uses one tab stop.
+  - Corrections: field paths, citations, the reach of rows 2 and 5, the title claim, and the "Today" of rows 12 and 13.
+- 2026-11-28 — Advisor round 3: REJECT from both advisors (facts: 2 major, 9 minor; simplicity: 2 major, 9 minor). Both confirmed the round 2 fixes and found no simpler overall design. Incorporated:
+  - New rows for the reader display of mid-turn task notifications (they stay in the agent turn: `sideOf`), coordinator and peer messages, and the turn split of human messages.
+  - The media insert of the backfill also skips existing keys. The `NOT IN` key sets use the batch's sessions and line keys, not `tool_input`.
+  - An empty text part is no longer the prompt of its message in the reader, so its images show.
+  - The check and backfill code moves to a new module `scripts/history.py`, and each test calls the same function as `migrate`.
+  - The unknown-type test runs by default with a local install, as the app tests do.
+  - `unknown_types` filters to `claude-code` and `codex`, and its error path has a test.
+  - The text rules are stated as concatenations.
+  - `useLoadForFind` moves to `widgets.tsx` (no import cycle).
+  - More consumers are listed (session counts, command palette, activity, classic reader).
+  - F9 is updated. Local paths are removed from the public files.
+- 2026-11-28 — Advisor round 4: REJECT from both advisors (facts: 2 major, 8 minor; simplicity: 2 major, 9 minor). Both confirmed the round 3 fixes and the design. Incorporated:
+  - Row 9 "Today" is corrected, with a note about the first `up` together with the hook inventory.
+  - D10: notes and mid-turn task notifications join the turn where they arrive.
+  - Row 22 covers the images of cut mid-turn lines.
+  - The unknown-type test reads all history with no time limit.
+  - The prompt card rule replaces the grouping change, so an image-only mid-turn message shows its image and chip.
+  - Each backfill batch reads the raw lines once into a temporary table.
+  - `rebuild` survives a missing marker table.
+  - Smaller fixes: the `sys.path` import method, the cut line key, a demo peer message, the run trace consumers, the validation env file, F9, and the `MVS` tuple in DO NOT CHANGE.
+- 2026-11-28 — Advisor round 5: REJECT from both advisors (1 shared major: the D10 side rule broke the turn keys of "Load earlier"; facts: 7 minor; simplicity: 8 minor). Incorporated:
+  - D10 now gives notes and mid-turn task notifications a fixed agent side.
+  - `check_parts` warns instead of stopping `up`.
+  - `after_views` holds the `migrate` steps, never raises, and is tested directly.
+  - The batch statements take parameters, and a list runs per batch.
+  - `emptyPromptView` states the 3 empty prompt cases.
+  - The tree limit case is added.
+  - Rows 4, 8, 13, 19 and 21 are completed, and F9 is updated.
+- 2026-11-28 — Advisor round 6: APPROVE from both advisors (no major finding). Minor findings incorporated before Build:
+  - `check_parts` runs in the test only (both advisors' simplification).
+  - `after_views` runs the backfill.
+  - A `rebuild` marker test is added.
+  - The `hook_error` registry row is added.
+  - The skip rule of the install test is stated.
+  - The temporary raw table of the test uses `ReplacingMergeTree`.
+  - The note preview is skipped by find.
+  - The idle time effects are added to row 1. The title consumers are complete. The row 13 markup case is fixed.
+  - A demo app shot is cut, to show the cut path.
+  - The `TurnList` filter skips an empty prompt row.
+  - The backfill filter is a tested constant.
+  - Cut lines use `truncated = 1`.
+  - Smaller fixes: the parameter name `query`, `as const` objects, row 23, the D10 file list and the evidence totals.
+- 2026-11-28 — Approach: no dex task graph. Its `.dex/` folder is not in `.gitignore`. 05-EXEC.md carries the plan.

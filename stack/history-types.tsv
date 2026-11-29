@@ -1,0 +1,164 @@
+# Each Claude Code and Codex line type in history, and how the transcript treats it (docs/specs/app-shots).
+# handling: part = a transcript part shows it (stack/sql/mv/parts.sql); other = another table or query reads it; skip = not history, see the reason.
+# A cut line (longer than the collector limit, truncated = 1) has the line type (cut). scripts/history.py reads this file; tests/test_history_types.py checks it.
+harness	line_type	subtype	handling	reason
+claude-code	(cut)		skip	A line longer than 4 MiB that the collector cut (none in the installs that docs/specs/app-shots measured). It is not valid JSON, so it makes no part. The collector stores its images as cut-line blobs.
+claude-code	agent-name		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	agent-setting		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	ai-title		other	Session titles (stack/sql/094-session-meta.sql).
+claude-code	api-request		skip	A copy of the request. The user and assistant lines hold the same messages.
+claude-code	api-request-blob		skip	A copy of the request body. The user, assistant and attachment lines hold the same messages.
+claude-code	api-request-shape		skip	Request sizes only. Usage tables count tokens.
+claude-code	artifact-autoreact-ledger		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	artifact-comment-monitor		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	assistant		part	Replies, thinking and tool calls (parts.sql user and assistant block).
+claude-code	atis-latch		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	attachment	agent_listing_delta	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	async_hook_response	skip	The late result of an async hook. The line names no command, so the hook of this collector cannot be told apart, and the hook block hides that hook on purpose. The hook inventory work decides.
+claude-code	attachment	auto_mode	skip	The permission mode at the session start (about one per session file).
+claude-code	attachment	auto_mode_exit	part	Auto mode ended.
+claude-code	attachment	bash_output_audience_note	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	batching_reminder_sent	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	budget_usd	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	command_permissions	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	compact_file_reference	part	A file that the agent read before a compaction.
+claude-code	attachment	context_sections	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	credential_org	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	date	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	date_change	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	deferred_tools_delta	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	deferred_tools_record	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	diagnostics	part	IDE diagnostics that the agent got after an edit.
+claude-code	attachment	dynamic_skill	part	Claude Code loaded a skill for the agent.
+claude-code	attachment	edited_text_file	part	The user or a linter changed a file that the agent had read.
+claude-code	attachment	environment	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	file	part	A file that the user named with @. Claude Code gave its content to the agent.
+claude-code	attachment	goal_status	part	The status of a goal condition.
+claude-code	attachment	hook_additional_context	part	Hook records (parts.sql hook block). The hook of this collector makes no part.
+claude-code	attachment	hook_blocking_error	part	Hook records (parts.sql hook block). The hook of this collector makes no part.
+claude-code	attachment	hook_cancelled	part	Hook records (parts.sql hook block). The hook of this collector makes no part.
+claude-code	attachment	hook_error	part	Hook records (parts.sql hook block names it). No such line in the installs that docs/specs/app-shots measured.
+claude-code	attachment	hook_non_blocking_error	part	Hook records (parts.sql hook block). The hook of this collector makes no part.
+claude-code	attachment	hook_success	part	Hook records (parts.sql hook block). The hook of this collector makes no part.
+claude-code	attachment	hook_system_message	part	Hook records (parts.sql hook block). The hook of this collector makes no part.
+claude-code	attachment	instructions	skip	The memory files at the session start. Context, not an event.
+claude-code	attachment	invoked_skills	skip	A copy of skills that the agent invoked earlier, sent again after a compaction.
+claude-code	attachment	mcp_instructions_delta	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	model	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	nested_memory	part	Claude Code loaded a memory file of a folder that the agent opened.
+claude-code	attachment	opened_file_in_ide	part	The user opened a file in the IDE.
+claude-code	attachment	output_style	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	output_style_instructions	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	plan_file_reference	part	The plan file that the agent got.
+claude-code	attachment	plan_mode	part	Plan mode started.
+claude-code	attachment	plan_mode_exit	part	Plan mode ended.
+claude-code	attachment	poll_events	part	Poll events (parts.sql poll block).
+claude-code	attachment	prompt_snapshot	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	queued_command	part	A message that reached the agent during its turn: from the user, a background task, a coordinator or a peer agent.
+claude-code	attachment	read_truncation_notice	skip	A note that a Read result was cut. The tool result shows the cut output.
+claude-code	attachment	remote_session_change	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	repl_mcp_needs_auth	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	repl_mcp_servers	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	session_context	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	silent_turn_reminder	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	skill_listing	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	skill_mention	part	The user named a skill.
+claude-code	attachment	structured_output	skip	A copy of the input of the StructuredOutput tool call. The tool call shows it.
+claude-code	attachment	task_reminder	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	task_status	part	The status of a background task that the agent got.
+claude-code	attachment	team_context	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	thinking_drop	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	total_tokens_reminder	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	attachment	ultra_effort_enter	part	The user raised the reasoning effort.
+claude-code	attachment	ultra_effort_exit	part	The raised reasoning effort ended.
+claude-code	attachment	ultrathink_effort	part	The user asked for more thinking.
+claude-code	attachment	unknown_command_fallback	part	The user typed a slash command that does not exist.
+claude-code	attachment	workflow_keyword_request	skip	A note that the prompt named a workflow keyword. The prompt shows the keyword.
+claude-code	attachment	workflow_size_guideline_change	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
+claude-code	bridge-session		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	continued-in		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	cost-state		skip	Running cost totals. Usage tables and telemetry count cost.
+claude-code	custom-title		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	data-flow-incomplete		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	data-flow-records		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	derived-from		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	dev-mods		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	failed		other	Workflow journal (stack/sql/mv/workflow_events.sql).
+claude-code	file-history-delta		skip	Checkpoint backups for rewind. The Edit and Write tool calls show each change.
+claude-code	file-history-snapshot		skip	Checkpoint backups for rewind. The Edit and Write tool calls show each change.
+claude-code	fork-context-ref		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	frame-link		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	history-suppression		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	last-prompt		skip	A copy of the last prompt text. The user line holds it.
+claude-code	launched		other	Workflow journal (stack/sql/mv/workflow_events.sql).
+claude-code	mode		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	permission-mode		skip	A mode snapshot that Claude Code writes often. The plan_mode attachments show plan mode changes.
+claude-code	pr-link		skip	A pull request link. Parts keep pull request references from the text (pr_refs).
+claude-code	progress		skip	A hook that is running. The hook parts show its result.
+claude-code	queue-operation		skip	Queue bookkeeping (enqueue, dequeue, remove, popAll). A sent message shows through its queued_command attachment or its user line. A removed message was never sent.
+claude-code	relocated		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	repl-mode		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	result		other	Workflow journal (stack/sql/mv/workflow_events.sql).
+claude-code	session-owner		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	started		other	Workflow journal (stack/sql/mv/workflow_events.sql).
+claude-code	system	agents_killed	part	The user stopped the background agents.
+claude-code	system	api_error	part	The API failed and Claude Code retried.
+claude-code	system	away_summary	part	The recap that Claude Code showed when the user came back.
+claude-code	system	compact_boundary	skip	The summary prompt after it shows the compaction (transcript-model.ts isCompaction).
+claude-code	system	informational	part	A notice that Claude Code showed to the user.
+claude-code	system	local_command	part	The user ran a local slash command.
+claude-code	system	model_refusal_fallback	part	The model refused and another model continued.
+claude-code	system	model_refusal_no_fallback	part	The model refused and the turn stopped.
+claude-code	system	scheduled_task_fire	part	A scheduled task started the turn.
+claude-code	system	stop_hook_summary	skip	A list of the Stop hooks that ran. The hook parts show each hook.
+claude-code	system	turn_duration	skip	Turn timing. The part times show it.
+claude-code	tools-used		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+claude-code	user		part	Prompts, tool results and images (parts.sql user and assistant block).
+claude-code	worktree-state		skip	Session metadata or client state. It holds no message, and the agent did not see it.
+codex	(cut)		skip	A line longer than 4 MiB that the collector cut. It is not valid JSON. The collector stores its images as cut-line blobs.
+codex	compacted		part	Codex compacted the context.
+codex	event_msg	agent_message	skip	An event copy of a response_item line, which shows the same content.
+codex	event_msg	agent_reasoning	skip	An event copy of a response_item line, which shows the same content.
+codex	event_msg	collab_agent_spawn_end	skip	An event copy of a response_item line, which shows the same content.
+codex	event_msg	collab_close_end	skip	An event copy of a response_item line, which shows the same content.
+codex	event_msg	collab_waiting_end	skip	An event copy of a response_item line, which shows the same content.
+codex	event_msg	context_compacted	skip	The compacted line of the same compaction shows it.
+codex	event_msg	dynamic_tool_call_request	skip	An event copy of a response_item line, which shows the same content.
+codex	event_msg	dynamic_tool_call_response	skip	An event copy of a response_item line, which shows the same content.
+codex	event_msg	error	part	Codex showed an error.
+codex	event_msg	exec_command_end	skip	An event copy of a response_item line, which shows the same content.
+codex	event_msg	item_completed	skip	An event copy of a response_item line, which shows the same content.
+codex	event_msg	mcp_tool_call_end	skip	An event copy of a response_item line, which shows the same content.
+codex	event_msg	patch_apply_end	skip	An event copy of a response_item line, which shows the same content.
+codex	event_msg	sub_agent_activity	skip	An event copy of a response_item line, which shows the same content.
+codex	event_msg	task_complete	skip	Turn, token or thread bookkeeping.
+codex	event_msg	task_started	skip	Turn, token or thread bookkeeping.
+codex	event_msg	thread_goal_updated	skip	Turn, token or thread bookkeeping.
+codex	event_msg	thread_name_updated	skip	Turn, token or thread bookkeeping.
+codex	event_msg	thread_rolled_back	part	The user rolled the thread back.
+codex	event_msg	thread_settings_applied	skip	Turn, token or thread bookkeeping.
+codex	event_msg	token_count	skip	Turn, token or thread bookkeeping.
+codex	event_msg	turn_aborted	skip	Codex also writes a <turn_aborted> user message, which shows (event-text.ts).
+codex	event_msg	user_message	skip	An event copy of a response_item line, which shows the same content.
+codex	event_msg	web_search_end	skip	An event copy of a response_item line, which shows the same content.
+codex	inter_agent_communication_metadata		skip	Thread metadata, token usage or context state. Other tables read session_meta, turn_context and token_usage_record.
+codex	response_item	additional_tools	part	An "other" part with no text (parts.sql Codex block, last branch). Unchanged here.
+codex	response_item	agent_message	part	Messages between Codex agents. (parts.sql Codex block).
+codex	response_item	compaction	part	An "other" part with no text (parts.sql Codex block, last branch). Unchanged here.
+codex	response_item	configuration_update	part	An "other" part with no text (parts.sql Codex block, last branch). Unchanged here.
+codex	response_item	custom_tool_call	part	Tool calls. (parts.sql Codex block).
+codex	response_item	custom_tool_call_output	part	Tool results. (parts.sql Codex block).
+codex	response_item	function_call	part	Tool calls. (parts.sql Codex block).
+codex	response_item	function_call_output	part	Tool results. (parts.sql Codex block).
+codex	response_item	ghost_snapshot	part	An "other" part with no text (parts.sql Codex block, last branch). Unchanged here.
+codex	response_item	image_generation_call	part	An "other" part with no text (parts.sql Codex block, last branch). Unchanged here.
+codex	response_item	local_shell_call	part	Tool calls. (parts.sql Codex block).
+codex	response_item	message	part	Prompts, replies and images. (parts.sql Codex block).
+codex	response_item	reasoning	part	Thinking. (parts.sql Codex block).
+codex	response_item	tool_search_call	part	An "other" part with no text (parts.sql Codex block, last branch). Unchanged here.
+codex	response_item	tool_search_output	part	Tool results. (parts.sql Codex block).
+codex	response_item	web_search_call	part	Tool calls. (parts.sql Codex block).
+codex	session_meta		skip	Thread metadata, token usage or context state. Other tables read session_meta, turn_context and token_usage_record.
+codex	token_usage_record		skip	Thread metadata, token usage or context state. Other tables read session_meta, turn_context and token_usage_record.
+codex	turn_context		skip	Thread metadata, token usage or context state. Other tables read session_meta, turn_context and token_usage_record.
+codex	world_state		skip	Thread metadata, token usage or context state. Other tables read session_meta, turn_context and token_usage_record.
