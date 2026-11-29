@@ -590,11 +590,13 @@ test('ownerEmails names the owner accounts by the email that their sign-in verif
       await restart(config)
       assert.equal(await ownerOf(sessionCookie(await login(origin, options))), expected)
     }
-    await restart({ ...legacy, ownerEmails: ['person@example.test'] })
-    // A display name is not a verified email, and a login name such as person@github is not an exact address.
+    await restart({ ...legacy, ownerEmails: ['person@example.test', 'kate@example.test'] })
+    // A display name is not a verified email, a login name such as person@github is not an exact address, and a claim
+    // with the Kelvin sign (U+212A) lowercases to kate@example.test but is not an exact address either.
     for (const claims of [
       { sub: 'no-email-person', email: undefined, preferred_username: 'person@example.test' },
       { sub: 'login-name-person', email: 'person@github', preferred_username: 'person@example.test' },
+      { sub: 'kelvin-sign-person', email: '\u212Aate@example.test' },
     ]) {
       assert.equal(await ownerOf(sessionCookie(await login(origin, { claims }))), false)
     }

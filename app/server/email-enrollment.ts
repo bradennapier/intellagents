@@ -66,7 +66,10 @@ export function createEnrollment(
       const address = store.ownerEmail(userId)
       return address === undefined ? undefined : invited.has(address)
     },
-    /** The address that email setup verified for this account, while `allowedEmails` still invites it. Else undefined. */
+    /**
+     * The address that email setup verified for this account, while `allowedEmails` still invites it.
+     * - Undefined otherwise. The owner check (`explorer-identity.ts` `isOwner`) compares it with `ownerEmails`.
+     */
     verifiedEmail(userId: string): string | undefined {
       const address = store.ownerEmail(userId)
       return address !== undefined && invited.has(address) ? address : undefined

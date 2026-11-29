@@ -102,7 +102,7 @@ describe('install owner', () => {
     }
   })
 
-  it('does not exist in the OIDC mode without an owner list, also for a password account from an earlier local install', async () => {
+  it('does not exist in the OIDC mode for a password account from an earlier local install, with or without an owner list', async () => {
     const directory = folder()
     const local = await setUpLocalOwner(directory)
     local.identity.close()
@@ -119,7 +119,7 @@ describe('install owner', () => {
 
   it('in the OIDC mode, is an email setup account whose verified address is on ownerEmails', async () => {
     const directory = folder()
-    const address = 'enrolled.person@gmail.com'
+    const address = 'enrolled.person+fixture@gmail.com'
     const first = await oidcIdentity(directory, { allowedEmails: [address] })
     first.close()
     const db = new DatabaseSync(join(directory, 'intelligents-auth.sqlite'))
@@ -130,8 +130,8 @@ describe('install owner', () => {
     `)
     db.close()
     for (const [config, expected] of [
-      [{ allowedEmails: [address], ownerEmails: [' Enrolled.Person@gmail.com '] }, true],
-      [{ allowedEmails: [address], ownerEmails: ['another.person@gmail.com'] }, false],
+      [{ allowedEmails: [address], ownerEmails: [' Enrolled.Person+Fixture@gmail.com '] }, true],
+      [{ allowedEmails: [address], ownerEmails: ['another.person+fixture@gmail.com'] }, false],
       [{ allowedEmails: ['person@example.test'], ownerEmails: [address] }, false],
     ] as const) {
       const identity = await oidcIdentity(directory, config)

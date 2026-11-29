@@ -11,7 +11,7 @@ test('email setup gives its verified address only while allowedEmails invites it
   const file = join(directory, 'auth.sqlite')
   const db = new DatabaseSync(file)
   const origins = ['https://app.example.test']
-  const address = 'setup.person@gmail.com'
+  const address = 'setup.person+fixture@gmail.com'
   try {
     db.exec(`
       CREATE TABLE user(id TEXT PRIMARY KEY, name TEXT, email TEXT);
@@ -26,7 +26,7 @@ test('email setup gives its verified address only while allowedEmails invites it
     expect(invited.verifiedEmail('setup-user')).toBe(address)
     expect(invited.verifiedEmail('unknown-user')).toBeUndefined()
     invited.close()
-    const removed = createEnrollment(file, origins, new Map(), new Set(['other.person@gmail.com']), false)
+    const removed = createEnrollment(file, origins, new Map(), new Set(['other.person+fixture@gmail.com']), false)
     expect(removed.verifiedEmail('setup-user')).toBeUndefined()
     removed.close()
   } finally {

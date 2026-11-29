@@ -62,13 +62,13 @@ interface IdentityConfig {
   directory: string
 }
 
-/**
- * The sign-in method that admits an account, and the email that this method verified.
- * - `email`: the lowercase email claim of the stored OIDC token ({@link ownerClaimEmail}), or the saved address of email setup
- *   or Google One Tap. Undefined for the local password and for a token with no exact email claim. A display name never goes here.
- */
+/** The sign-in method that admits an account, and the email that this method verified. */
 interface SignIn {
   provider: string
+  /**
+   * The lowercase email claim of the stored OIDC token ({@link ownerClaimEmail}), or the saved address of email setup or Google One Tap.
+   * - Undefined for the local password and for a token with no exact email claim. A display name never goes here.
+   */
   email: string | undefined
 }
 
@@ -321,7 +321,10 @@ export async function createIdentity({
   const storedAccount = db.prepare(
     "SELECT providerId, accountId, idToken FROM account a WHERE userId = ? AND NOT EXISTS (SELECT 1 FROM google_prompt_owner g WHERE g.userId=a.userId AND g.subject=a.accountId AND a.providerId='google')",
   )
-  /** The own sign-in of an account: email setup, the local password or an OIDC provider. Undefined when none admits it. */
+  /**
+   * The own sign-in of an account: email setup, the local password or an OIDC provider.
+   * - Undefined when none admits it, so `permittedSignIn` falls back to Google One Tap.
+   */
   function originalSignIn(userId: string): SignIn | undefined {
     // Account linking is disabled. Refuse ambiguous ownership if an imported database has multiple rows.
     const rows = storedAccount.all(userId)
