@@ -42,8 +42,8 @@ const KEEP_SINGLE = String.raw`(?:[/~.@]|${SCHEME})`
  */
 const COMMAND_SIGN = String.raw`(?:[\s|;&()<>\x60]|\$\{?IFS|\{[^{}\s,]{0,64},)`
 /**
- * A sign of a command in code text or in a value with no closing quote: {@link COMMAND_SIGN} without white space and a bare `(` or `)`.
- * - A code string with spaces (`password_prompt = "Enter your password: "`) is prose, not a command.
+ * A sign of a command in a header or `-u` value with no closing quote: {@link COMMAND_SIGN} without white space and a bare `(` or `)`.
+ * - A credential that a truncated line cuts (`-H 'Authorization: Bearer abc`) holds a space, and is no command.
  */
 const SCRIPT_SIGN = String.raw`(?:[|;&<>\x60]|\$\(|\$\{?IFS|\{[^{}\s,]{0,64},)`
 /**
@@ -90,8 +90,11 @@ const TEXT_RULES: readonly RegExp[] = [
   /** A shell assignment, a keyword argument or `--name=value` with a secret name: the value comes directly after `=`. */
   rule(String.raw`((?<![A-Za-z0-9_\-])${SECRET_NAME}${NOT_VALUE_OPTION}=)${WORD}`),
   rule(String.raw`((?<![\w\-])--?${SECRET_NAME}${NOT_VALUE_OPTION}=)${WORD}`),
-  /** A code assignment with spaces around `=`: only a quoted string, so `token = process.env.X` stays. The `script` group marks code text for {@link hide}. */
-  rule(String.raw`((?<![A-Za-z0-9_\-])${SECRET_NAME}(?:[ \t]+=[ \t]*|=[ \t]+))(?<script>)${QUOTED}`),
+  /**
+   * A code assignment with spaces around `=`: only a quoted string, so `token = process.env.X` stays.
+   * - Its value follows the shell rule: a code string with white space can be a command for `subprocess.run(…, shell=True)`, so it becomes {@link HIDDEN_COMMAND}. A prompt text with spaces then reads as a hidden command too, by design.
+   */
+  rule(String.raw`((?<![A-Za-z0-9_\-])${SECRET_NAME}(?:[ \t]+=[ \t]*|=[ \t]+))(?<shell>)${QUOTED}`),
   rule(String.raw`((?<![\w\-])--?${SECRET_NAME}${NOT_VALUE_OPTION}[ \t]+)${WORD}`),
   /** `-u user:password` (curl, wget): a credential, also with a shell metacharacter inside quotes. A value with no `:` is a flag or a user name. */
   rule(
@@ -150,7 +153,7 @@ const NUMERIC_USER = /^\d+:\d+$/
  * The replacement of a text rule: group 1 and a marker, or the match as it is when the value must stay.
  * - The match stays for code (`code`), a header value with a reference (`data…`), a `-u` value with a reference or a numeric pair (`user…`), and a relative file path (`word`).
  * - A quoted value with no closing quote (`close…` empty) is hidden up to the first sign of a command ({@link NEXT_COMMAND}), so that command stays visible. The hidden part becomes {@link HIDDEN_COMMAND} when it holds a {@link SCRIPT_SIGN}.
- * - A shell value (`shell`) with a {@link COMMAND_SIGN}, or a code string (`script`) with a {@link SCRIPT_SIGN}, becomes {@link HIDDEN_COMMAND}. Each other value becomes {@link HIDDEN}.
+ * - A shell value or a code string (`shell`) with a {@link COMMAND_SIGN} becomes {@link HIDDEN_COMMAND}. Each other value becomes {@link HIDDEN}.
  * - The named groups come last in the replace arguments when the rule has any.
  */
 function hide(match: string, keep: string, ...rest: unknown[]): string {
@@ -171,7 +174,6 @@ function hide(match: string, keep: string, ...rest: unknown[]): string {
     return next > 0 ? keep + marker(value.slice(0, next)) + value.slice(next) : keep + marker(value)
   }
   if (group((name) => name === 'shell') && COMMAND_IN_VALUE.test(value)) return keep + HIDDEN_COMMAND
-  if (group((name) => name === 'script')) return keep + marker(value)
   return keep + HIDDEN
 }
 
