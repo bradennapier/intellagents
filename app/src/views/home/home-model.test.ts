@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { FilterOrigin } from '../../shell/filters'
 import { SessionSort } from '../sessions/sessions-model'
+import { FailureGroup, ShellCause } from '../../gallery/search'
 import {
   hiddenSessions,
+  HomeErrors,
   HomeSessions,
   homeTotals,
   sessionsParams,
   sessionsSummary,
   sessionsTitle,
+  shellErrorRows,
   type TotalCell,
   totalCells,
 } from './home-model'
@@ -182,5 +185,47 @@ describe('the sessions order', () => {
     expect(homeSearchSchema.parse({ sessions: 'largest' })).toEqual({ sessions: HomeSessions.Largest })
     expect(homeSearchSchema.parse({ sessions: 'x' })).toEqual({})
     expect(homeSearchSchema.parse({})).toEqual({})
+  })
+})
+
+describe('shellErrorRows', () => {
+  const row = (grp: string, cause: string, head: string, failures: number, runs: number) => ({
+    grp,
+    cause,
+    head,
+    failures,
+    runs,
+  })
+
+  it('sums the failures of a head over its causes and takes its runs once', () => {
+    const rows = [
+      row(FailureGroup.Claude, ShellCause.TestFailure, 'uv run', 2, 18),
+      row(FailureGroup.Claude, ShellCause.ScriptError, 'uv run', 1, 18),
+      row(FailureGroup.Claude, ShellCause.Other, 'uv run', 1, 18),
+      row(FailureGroup.Codex, ShellCause.TestFailure, 'uv run', 1, 18),
+      row(FailureGroup.Codex, ShellCause.Other, 'uv run', 1, 18),
+      row(FailureGroup.Claude, ShellCause.PathMissing, 'cat', 1, 3),
+    ]
+    expect(shellErrorRows(rows).rows).toEqual([
+      { key: 'uv run', failed: 6, commands: 18, fail_rate: 6 / 18 },
+      { key: 'cat', failed: 1, commands: 3, fail_rate: 1 / 3 },
+    ])
+  })
+
+  it('leaves out the not-real errors and counts them by cause', () => {
+    const view = shellErrorRows([
+      row(FailureGroup.NotErrors, ShellCause.NoMatch, 'rg', 4, 20),
+      row(FailureGroup.NotErrors, ShellCause.NoExitCode, 'git push', 2, 5),
+      row(FailureGroup.NotErrors, ShellCause.NoExitCode, 'rm', 1, 2),
+      row(FailureGroup.Claude, ShellCause.GitRefused, 'git push', 1, 5),
+    ])
+    expect(view.rows).toEqual([{ key: 'git push', failed: 1, commands: 5, fail_rate: 0.2 }])
+    expect(view.noMatch).toBe(4)
+    expect(view.noExitCode).toBe(3)
+  })
+
+  it('reads the view from the URL and drops an unknown value', () => {
+    expect(homeSearchSchema.parse({ errors: 'command' })).toEqual({ errors: HomeErrors.Command })
+    expect(homeSearchSchema.parse({ errors: 'x' })).toEqual({})
   })
 })

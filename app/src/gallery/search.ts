@@ -54,6 +54,33 @@ export const FailureGroup = {
 } as const
 export type FailureGroup = (typeof FailureGroup)[keyof typeof FailureGroup]
 
+/**
+ * The causes that `queries/shell_failures.sql` gives a failed shell command, in rule order. The values must equal the SQL literals.
+ * @see `queries/shell_failures.sql` (`-- cause rules: start`) and `app/server/shell-failure-causes.test.ts`
+ */
+export const ShellCause = {
+  /** Exit code 124, a "command timed out" harness message with no exit code, or a "timed out" line. */
+  Timeout: 'Timeout',
+  /** A Claude Code call with no exit code: a permission rule, a hook, the user or a guard stopped it. Group {@link FailureGroup.NotErrors}. */
+  NoExitCode: 'No exit code: blocked or stopped',
+  /** grep, rg, diff, cmp or test with exit code 1: an expected negative result. Group {@link FailureGroup.NotErrors}. */
+  NoMatch: 'No match or difference',
+  CommandNotFound: 'Command not found',
+  TestFailure: 'Test failure',
+  TypeOrBuild: 'Type or build error',
+  LintOrFormat: 'Lint or format',
+  GitRefused: 'Git refused',
+  PermissionDenied: 'Permission denied',
+  PathMissing: 'Path missing',
+  Network: 'Network or service',
+  ScriptError: 'Script error',
+  Killed: 'Killed or stopped',
+  SyntaxOrUsage: 'Syntax or usage',
+  /** No rule matched. The example lines are the only help. */
+  Other: 'Other',
+} as const
+export type ShellCause = (typeof ShellCause)[keyof typeof ShellCause]
+
 /** Typed search params of the gallery route. Each toggle on the page writes one of these. `origin` is the global filter, not a gallery key. */
 export interface GallerySearch {
   heat: HeatMetric

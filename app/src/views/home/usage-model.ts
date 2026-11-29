@@ -123,6 +123,19 @@ export const shareWithUnit = (metric: HomeMetric, part: Pick<SharePart, 'value' 
     ? `${shareShort(metric, part)} ${METRIC_INFO[HomeMetric.ToolCalls].unit}`
     : withUnit(metric, part.value)
 /**
+ * The accessible name of a "Projects" rank row: the visible text first, then the value with its unit and the share, then the action.
+ * - "storefront 1.2M 34%: 1.2M fresh tokens, 34% of all fresh tokens. Open its sessions."
+ * - The visible text must stay a prefix: Lighthouse `label-content-name-mismatch` (WCAG 2.5.3) compares the name with the text on screen. The row puts a space between its three spans, so the screen text reads with spaces too.
+ */
+export const rankRowLabel = (
+  metric: HomeMetric,
+  part: Pick<SharePart, 'label' | 'value' | 'calls' | 'share'>,
+): string => {
+  const share = formatShare(part.share)
+  const unit = METRIC_INFO[metric].unit
+  return `${part.label} ${shareShort(metric, part)} ${share}: ${shareWithUnit(metric, part)}, ${share} of ${unit ? `all ${unit}` : 'the cost'}. Open its sessions.`
+}
+/**
  * A share value, exact: "1,234,567". Tool errors: "1,234 of 5,678 tool calls".
  * - For the table twin.
  */
