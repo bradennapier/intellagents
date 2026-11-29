@@ -741,6 +741,9 @@ CODEX_SYSTEM_HOOKS = Path('/etc/codex/hooks.json')
 # folders under HOME, or with these names, wherever the path or its symlink target is.
 SECRET_FOLDERS = ('.ssh', '.aws', '.gnupg', '.kube', '.docker', '.azure', '.config/gcloud', '.config/gh', '.config/intellagents',
                   '.config/intelligents-db', '.local/share/keyrings', '.password-store', '.1password')
+# The collector stores script text only for a file that looks like a script: one of these extensions, or a #! first line.
+# This is the main guard: a key or token file has neither, also behind a symlink named like a script.
+SCRIPT_NAME = re.compile(r'(?i).*\.(sh|bash|zsh|fish|ksh|py|js|mjs|cjs|ts|mts|cts|rb|pl|php|ps1|lua)$')
 SECRET_NAME = re.compile(r'(?i)^(\.env(\..*)?|\.netrc|\.pgpass|\.npmrc|\.pypirc|.*credentials.*|.*secret.*|.*\.(pem|key|p12|pfx|kdbx|keychain))$')
 
 
@@ -876,9 +879,11 @@ def expand_hook_text(text, folder='', plugin_root=''):
 
 
 def secret_path(path):
-    """True for a file in a SECRET_FOLDERS folder under HOME or with a SECRET_NAME name, by its path or its symlink target."""
+    """True for a file in a SECRET_FOLDERS folder under HOME or with a SECRET_NAME name, by its path or its symlink target.
+    The folder test ignores case, because the file systems of macOS ignore case by default."""
+    folders = [str((HOME / name).resolve()).casefold() + os.sep for name in SECRET_FOLDERS]
     for candidate in {os.path.abspath(path), os.path.realpath(path)}:
-        if SECRET_NAME.match(os.path.basename(candidate)) or any(under(candidate, (HOME / name).resolve()) for name in SECRET_FOLDERS):
+        if SECRET_NAME.match(os.path.basename(candidate)) or any(candidate.casefold().startswith(folder) for folder in folders):
             return True
     return False
 
@@ -887,6 +892,8 @@ def hook_script(handler, reader, folder='', project_dir='', plugin_root=''):
     """The script that a command handler runs (spec hook-inventory, script rule): a dict with path, status, sha256, bytes and text.
     Only the program, or the next token after an interpreter, can be the script. Never another argument, so a command such as
     `cat ~/.ssh/key` reads no file.
+    - Only a file that looks like a script (SCRIPT_NAME on the symlink target, or a #! first line) keeps its text. Any other
+      file is `protected`: a key or token file has neither, also behind a symlink named like a script.
     - A secret location or name (secret_path) is `protected`, also through a symlink.
     - The program itself must be executable (a hook cannot run it otherwise), or it is `protected`: so a hook whose command is a
       plain file path, for example in a cloned repository, never makes the collector store that file."""
@@ -933,6 +940,8 @@ def hook_script(handler, reader, folder='', project_dir='', plugin_root=''):
         return {**script, 'status': ScriptStatus.UNREADABLE}
     if b'\0' in data:
         return {**script, 'status': ScriptStatus.BINARY, 'bytes': len(data)}
+    if not (SCRIPT_NAME.match(os.path.basename(os.path.realpath(path))) or data.startswith(b'#!')):
+        return {**script, 'status': ScriptStatus.PROTECTED}
     return {**script, 'status': ScriptStatus.STORED, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data),
             'text': data.decode('utf-8', errors='replace')}
 

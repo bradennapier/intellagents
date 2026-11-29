@@ -1805,6 +1805,10 @@ class HookInventory(unittest.TestCase):
         self.write('proj/plain.sh', 'echo plain\n')
         self.write('Documents/s.sh', 'echo doc\n', 0o755)
         (self.home / 'link.sh').symlink_to(self.home / '.ssh/key')
+        self.write('notes/token.txt', 'example-token')
+        (self.home / 'run.sh').symlink_to(self.home / 'notes/token.txt')
+        self.write('bin/shebang', '#!/bin/sh\necho shebang\n', 0o755)
+        self.write('.SSH/id', '#!/bin/sh\n', 0o755)
         def status(command, folder='', project_dir='', plugin_root='', **handler):
             script = idb.hook_script({'type': 'command', 'command': command, **handler}, reader, folder, project_dir, plugin_root)
             return script['status'], script['path'].replace(str(self.home), '~') if script['path'] else ''
@@ -1829,6 +1833,10 @@ class HookInventory(unittest.TestCase):
         self.assertEqual(status('$HOME/link.sh'), (S.PROTECTED, '~/link.sh'))
         self.assertEqual(status('$HOME/proj/plain.sh'), (S.PROTECTED, '~/proj/plain.sh'))
         self.assertEqual(status('bash $HOME/proj/plain.sh'), (S.STORED, '~/proj/plain.sh'))
+        self.assertEqual(status('bash $HOME/run.sh'), (S.PROTECTED, '~/run.sh'))
+        self.assertEqual(status('python3 $HOME/notes/token.txt'), (S.PROTECTED, '~/notes/token.txt'))
+        self.assertEqual(status('$HOME/bin/shebang'), (S.STORED, '~/bin/shebang'))
+        self.assertEqual(status('$HOME/.SSH/id'), (S.PROTECTED, '~/.SSH/id'))
         self.assertEqual(status('$HOME/big.sh'), (S.TOO_LARGE, '~/big.sh'))
         self.assertEqual(status('node', args=['$HOME/s.py']), (S.STORED, '~/s.py'))
         self.assertEqual(status('echo hi'), (S.NONE, ''))
