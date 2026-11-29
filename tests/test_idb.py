@@ -1924,6 +1924,23 @@ class HookInventory(unittest.TestCase):
         sent, _bad, rows = self.ship()
         self.assertEqual((sent, json.loads(rows[0]['line'])['source_kind']), (1, 'plugin'))
 
+    def test_a_project_settings_file_in_a_write_holds_the_changed_plugin_row(self):
+        root = self.home / '.claude/plugins/cache/m/a/1'
+        self.write('.claude/plugins/cache/m/a/1/hooks/hooks.json', self.hooks('Stop', 'echo a'))
+        self.write('.claude/plugins/installed_plugins.json', {'plugins': {'a@m': [{'installPath': str(root)}]}})
+        self.write('.claude/settings.json', {'enabledPlugins': {'a@m': True}})
+        folder = self.session_folder('p')
+        project = self.write('p/.claude/settings.json', {'enabledPlugins': {'a@m': False}})
+
+        def disabled_in(rows):
+            return [json.loads(r['line'])['disabled_in'] for r in rows if json.loads(r['line']).get('source_kind') == 'plugin']
+        self.assertEqual(disabled_in(self.ship()[2]), [[str(folder)]])
+        project.write_text('{"enabledPlugins": ')
+        self.assertEqual(self.ship()[:2], (0, 1))
+        old = time.time() - idb.HOOK_WRITE_GRACE - 1
+        os.utime(project, (old, old))
+        self.assertEqual(disabled_in(self.ship()[2]), [[]])
+
     def test_codex_config(self):
         if tomllib is None:
             self.skipTest('tomllib needs Python 3.11 or later')

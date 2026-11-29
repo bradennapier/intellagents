@@ -1093,13 +1093,17 @@ def ship_hooks(state, host, password, post=None):
     source that this sweep did not find (spec hook-inventory). Returns (rows sent, files that did not parse).
     - Rows are harness meta, profile hook or hook-source, file_key <source path>#hook, with no session_id, so only
       idb.hooks_mv and idb.hook_sources_mv read them.
-    - The digest of a record leaves out changed_at. A digest is saved only after its batch is sent."""
+    - The digest of a record leaves out changed_at. A digest is saved only after its batch is sent.
+    - A source that waits (an input file in a write, see hook_inventory) sends neither its row nor its tombstone: a plugin row built
+      while a settings file does not parse can have a wrong disabled_in or folder."""
     post = post or post_rows
     records, waits, reader = hook_inventory(state)
     now = now_utc().isoformat(timespec='milliseconds')
     known = dict(state.db.execute("SELECT record_key, digest FROM meta WHERE record_key LIKE '[\"hook%'"))
     outgoing = []
     for record_key, (file_key, kind, record) in records.items():
+        if kind == 'hook-source' and waits(record_key):
+            continue
         digest = hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         if known.get(record_key) != digest:
             outgoing.append((record_key, digest, file_key, kind, record))
