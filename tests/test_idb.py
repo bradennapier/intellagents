@@ -1492,9 +1492,11 @@ class MacPrivacy(unittest.TestCase):
         self.assertFalse(idb.mac_protected('/home/alex/Documents/x', home='/home/alex', system='Linux'))
 
     def test_case_of_protected_folders(self):
-        """A path typed in another case: macOS disks ignore case by default. Today the test keeps case (characterization)."""
-        self.assertFalse(idb.mac_protected('/Users/alex/documents/x', home='/Users/alex', system='Darwin'))
-        self.assertFalse(idb.mac_protected('/volumes/disk/z', home='/Users/alex', system='Darwin'))
+        """A path typed in another case: macOS disks ignore case by default, so the test ignores case on macOS only."""
+        self.assertTrue(idb.mac_protected('/Users/alex/documents/x', home='/Users/alex', system='Darwin'))
+        self.assertTrue(idb.mac_protected('/volumes/disk/z', home='/Users/alex', system='Darwin'))
+        self.assertTrue(idb.mac_protected('/users/ALEX/DESKTOP', home='/Users/alex', system='Darwin'))
+        self.assertFalse(idb.mac_protected('/Users/alex/documentsx', home='/Users/alex', system='Darwin'))
         self.assertFalse(idb.mac_protected('/home/alex/documents/x', home='/home/alex', system='Linux'))
 
 
@@ -2020,18 +2022,49 @@ class HookInventory(unittest.TestCase):
         self.assertNotEqual(second['python3 $HOME/s.py']['version_id'], versions['python3 $HOME/s.py']['version_id'])
 
     def test_url_path_segments(self):
-        """An invented webhook URL: the IDs stay. The token-like segment stays today (characterization)."""
-        url = 'https://hooks.example.net/services/T0EXAMPLE/B0EXAMPLE/exampleTok3nValue4Demo99/send'
-        self.assertEqual(idb.clean_handler({'type': 'http', 'url': url})['url'], url)
-        self.assertEqual(idb.clean_handler({'type': 'http', 'url': 'https://hooks.example.net/x/y-z'})['url'],
-                         'https://hooks.example.net/x/y-z')
+        """Invented webhook URLs: the IDs and the words stay. A token-like segment (SEGMENT_TOKEN_PATTERN) is hidden."""
+        def clean(url):
+            return idb.clean_handler({'type': 'http', 'url': url})['url']
+        self.assertEqual(clean('https://hooks.example.net/services/T0EXAMPLE/B0EXAMPLE/exampleTok3nValue4Demo99/send'),
+                         'https://hooks.example.net/services/T0EXAMPLE/B0EXAMPLE/(hidden)/send')
+        self.assertEqual(clean('https://chat.example.org/bot123456:AAHexample-Token_part4value99/sendMessage'),
+                         'https://chat.example.org/(hidden)/sendMessage')
+        for kept in ('https://hooks.example.net/x/y-z', 'https://hooks.example.net/api/v2/format-changed-files-final',
+                     'https://hooks.example.net/runs/123456789012345678901234567890', 'https://hooks.example.net/' + 'a' * 40):
+            self.assertEqual(clean(kept), kept)
 
     def test_settings_size(self):
-        """A settings file of 5 MiB is read whole and parses today (characterization)."""
+        """A settings file larger than HOOK_CONFIG_MAX (4 MiB) counts as a file that does not parse."""
         self.write('.claude/settings.json', '{"hooks": {}, "pad": "' + 'x' * (5 * 1024 * 1024) + '"}')
         reader = idb.HookReader()
-        self.assertEqual(reader.load(self.home / '.claude/settings.json')['hooks'], {})
-        self.assertEqual(reader.bad, 0)
+        self.assertIsNone(reader.load(self.home / '.claude/settings.json'))
+        self.assertEqual(reader.bad, 1)
+        self.write('.claude/settings.json', {'hooks': {}})
+        self.assertEqual(idb.HookReader().load(self.home / '.claude/settings.json'), {'hooks': {}})
+
+    def test_settings_fifo_and_folder(self):
+        """A FIFO at a settings path returns at once and counts as bad. A folder counts as bad, as before."""
+        (self.home / '.claude').mkdir(exist_ok=True)
+        os.mkfifo(self.home / '.claude/settings.json')
+        (self.home / 'folder.json').mkdir()
+        reader = idb.HookReader()
+        started = time.time()
+        self.assertIsNone(reader.load(self.home / '.claude/settings.json'))
+        self.assertIsNone(reader.load(self.home / 'folder.json'))
+        self.assertIsNone(reader.load(self.home / 'absent.json'))
+        self.assertLess(time.time() - started, 5)
+        self.assertEqual(reader.bad, 2)
+
+    def test_read_regular(self):
+        """One open: at most limit + 1 bytes and the fstat size, None for a file that is not regular."""
+        path = self.write('f.bin', b'x' * 1000)
+        self.assertEqual((len(idb.read_regular(path, 100)[0]), idb.read_regular(path, 100)[1]), (101, 1000))
+        self.assertEqual(idb.read_regular(path, 5000), (b'x' * 1000, 1000))
+        os.mkfifo(self.home / 'pipe')
+        self.assertIsNone(idb.read_regular(self.home / 'pipe', 100))
+        self.assertIsNone(idb.read_regular(self.home, 100))
+        with self.assertRaises(FileNotFoundError):
+            idb.read_regular(self.home / 'absent', 100)
 
     def test_ship_hooks_digests_tombstones_and_rows(self):
         self.write('.claude/settings.json', self.hooks('Stop', 'python3 $HOME/s.py'))

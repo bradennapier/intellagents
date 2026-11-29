@@ -48,7 +48,9 @@ On each sweep, the collector reads the hook settings and sends each hook that is
 
 - It leaves out the hooks of this collector and of the private collector, as the transcript does.
 - It reads the script that a command hook runs: the program itself, or the next word after an interpreter such as `bash`, `python3` or `node`. It never reads another argument, so `cat ~/.ssh/key` reads no file. The program must be executable. It keeps text only for a file that looks like a script: a script extension such as `.sh`, `.py` or `.js`, or a `#!` first line. It never reads a file in `~/.ssh`, `~/.aws`, `~/.gnupg` and other key folders, or a file named like `.env`, `*credentials*` or `*.pem`, also through a symlink. It keeps the text of a script up to 128 KiB. A larger file, a binary file and a file in a macOS protected folder keep no text.
-- It replaces the value of each header of an `http` hook with `(hidden)`, removes the user and password part of its URL, and hides each query value.
+- It replaces the value of each header of an `http` hook with `(hidden)`, removes the user and password part of its URL, and hides each query value. It also hides each URL path segment that looks like a token: a run of 24 or more letters, digits, `_` and `-` with at least one letter and one digit.
+- It reads only a regular file of at most 4 MiB as a hook settings file, in one open. A larger file, a FIFO, a device or a folder counts as a file that does not parse.
+- On macOS, the test for a protected folder ignores case, as the macOS disks do by default.
 - A removed hook goes inactive on the next sweep. A settings file that does not parse and changed in the last 5 minutes is in a write: its hooks keep their state. While a file that turns plugins on or off is in a write, every plugin hook keeps its state. `last_sweep.json` counts the files that do not parse in `hooks_bad_files`.
 - In the demo and in tests, `HOME` is not the account home, so the collector reads only files under `HOME`.
 

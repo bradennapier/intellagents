@@ -37,6 +37,7 @@ import shlex
 import shutil
 import socket
 import sqlite3
+from stat import S_ISREG
 import subprocess
 import sys
 import time
@@ -325,10 +326,13 @@ MAC_PROTECTED = ('Documents', 'Desktop', 'Downloads', 'Library', 'Pictures', 'Mo
 
 
 def mac_protected(cwd, home=None, system=None):
+    """True for a folder that macOS protects, or a path inside one. The test ignores case: the disks of macOS ignore case by
+    default, so ~/documents is ~/Documents."""
     if (system or platform.system()) != 'Darwin':
         return False
-    home = str(home or HOME)
-    return cwd.startswith('/Volumes/') or any(cwd == f'{home}/{name}' or cwd.startswith(f'{home}/{name}/') for name in MAC_PROTECTED)
+    cwd, home = cwd.casefold(), str(home or HOME).casefold()
+    return cwd.startswith('/volumes/') or any(cwd == f'{home}/{name.casefold()}' or cwd.startswith(f'{home}/{name.casefold()}/')
+                                              for name in MAC_PROTECTED)
 
 
 def repo_for(cwd):
@@ -771,7 +775,14 @@ def ship_metadata(state, host, password, post=None):
 # ---------- hook inventory (stack/sql/099-hooks.sql, spec hook-inventory) ----------
 
 HOOK_SCRIPT_MAX = 128 * 1024  # bytes. A larger script is recorded by size only, with no hash and no text.
+HOOK_CONFIG_MAX = 4 * 1024 * 1024  # bytes. A larger hook config file counts as a file that does not parse.
 HOOK_WRITE_GRACE = 300  # seconds. A file that does not parse and changed this recently is in a write: its hooks keep their state.
+# The marker of a hidden value. app/shared/redact.ts HIDDEN is the same string (tests/test_idb.py keeps the two equal).
+HIDDEN = '(hidden)'
+# A URL path segment that holds a run of 24 or more letters, digits, _ and - with at least one letter and one digit looks like a
+# token (a webhook secret, a base64url key). app/shared/redact.ts SEGMENT_TOKEN_PATTERN is the same string (tests/test_idb.py).
+SEGMENT_TOKEN_PATTERN = r'(?<![A-Za-z0-9_\-])(?=[A-Za-z_\-]*[0-9])(?=[0-9_\-]*[A-Za-z])[A-Za-z0-9_\-]{24,}(?![A-Za-z0-9_\-])'
+SEGMENT_TOKEN = re.compile(SEGMENT_TOKEN_PATTERN)
 # Interpreters whose next token is the script that a hook runs (the script rule).
 HOOK_INTERPRETERS = re.compile(r'sh|bash|zsh|dash|ksh|fish|python|python3|python3\.\d+|pypy3|node|deno|bun|ruby|perl|php|pwsh|osascript')
 # The hook commands of this collector and of the private collector: the pattern of stack/sql/mv/parts.sql, unescaped
@@ -859,12 +870,16 @@ class HookReader:
         return not self.only_home or under(path, HOME.resolve())
 
     def load(self, path, parse=json.loads):
-        """The parsed file, or None when it is absent, left out or does not parse."""
+        """The parsed file, or None when it is absent, left out or does not parse.
+        A FIFO, a device, a folder or a file larger than HOOK_CONFIG_MAX counts as a file that does not parse (read_regular)."""
         path = Path(path)
         if not self.allowed(path):
             return None
         try:
-            return parse(path.read_bytes())
+            read = read_regular(path, HOOK_CONFIG_MAX)
+            if read is None or len(read[0]) > HOOK_CONFIG_MAX:
+                raise ValueError('not a regular file, or too large')
+            return parse(read[0])
         except FileNotFoundError:
             return None
         except (OSError, ValueError):
@@ -891,19 +906,41 @@ def hook_handlers(data):
                     yield str(event), matcher, handler
 
 
+def read_regular(path, limit):
+    """(bytes, size) of a regular file, read in one open: at most limit + 1 bytes, so more than limit bytes means a larger file.
+    size is the fstat size at the open. None when the path is not a regular file. Raises OSError (FileNotFoundError when absent).
+    - O_NONBLOCK: the open of a FIFO returns at once, so no read waits for a writer. O_NOCTTY: a terminal never becomes ours."""
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOCTTY', 0) | getattr(os, 'O_CLOEXEC', 0))
+    try:
+        info = os.fstat(fd)
+        if not S_ISREG(info.st_mode):
+            return None
+        chunks, left = [], limit + 1
+        while left > 0:
+            chunk = os.read(fd, min(left, 1 << 16))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            left -= len(chunk)
+        return b''.join(chunks), info.st_size
+    finally:
+        os.close(fd)
+
+
 def clean_handler(handler):
-    """The handler with each header value replaced by (hidden), and the url without its user part and with each query value
-    hidden: an http handler can hold a literal token there."""
+    """The handler with each header value replaced by HIDDEN, and the url without its user part, with each query value hidden and
+    each path segment that looks like a token (SEGMENT_TOKEN) hidden: an http handler can hold a literal token there."""
     handler = dict(handler)
     if isinstance(handler.get('headers'), dict):
-        handler['headers'] = {key: '(hidden)' for key in handler['headers']}
+        handler['headers'] = {key: HIDDEN for key in handler['headers']}
     if isinstance(handler.get('url'), str):
         try:
             parts = urllib.parse.urlsplit(handler['url'])
-            query = urllib.parse.urlencode([(key, '(hidden)') for key, _value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)])
-            handler['url'] = urllib.parse.urlunsplit((parts.scheme, parts.netloc.rpartition('@')[2], parts.path, query, ''))
+            query = urllib.parse.urlencode([(key, HIDDEN) for key, _value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)])
+            path = '/'.join(HIDDEN if SEGMENT_TOKEN.search(segment) else segment for segment in parts.path.split('/'))
+            handler['url'] = urllib.parse.urlunsplit((parts.scheme, parts.netloc.rpartition('@')[2], path, query, ''))
         except ValueError:
-            handler['url'] = '(hidden)'
+            handler['url'] = HIDDEN
     return handler
 
 
@@ -979,12 +1016,14 @@ def hook_script(handler, reader, folder='', project_dir='', plugin_root=''):
             return {**script, 'status': ScriptStatus.MISSING}
         if index == 0 and not os.access(path, os.X_OK):
             return {**script, 'status': ScriptStatus.PROTECTED}
-        size = Path(path).stat().st_size
-        if size > HOOK_SCRIPT_MAX:
-            return {**script, 'status': ScriptStatus.TOO_LARGE, 'bytes': size}
-        data = Path(path).read_bytes()
+        read = read_regular(path, HOOK_SCRIPT_MAX)
     except OSError:
         return {**script, 'status': ScriptStatus.UNREADABLE}
+    if read is None:
+        return {**script, 'status': ScriptStatus.MISSING}
+    data, size = read
+    if len(data) > HOOK_SCRIPT_MAX:
+        return {**script, 'status': ScriptStatus.TOO_LARGE, 'bytes': max(size, len(data))}
     if b'\0' in data:
         return {**script, 'status': ScriptStatus.BINARY, 'bytes': len(data)}
     if not (SCRIPT_NAME.match(os.path.basename(os.path.realpath(path))) or data.startswith(b'#!')):
