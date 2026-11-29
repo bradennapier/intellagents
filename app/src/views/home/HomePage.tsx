@@ -43,7 +43,7 @@ import {
   topRows,
   totalsSummary,
 } from './home-model'
-import { HomeSlot, QueryQueue, QueryQueueProvider, useQueuedQuery } from './query-queue'
+import { HOME_QUERY_LIMIT, HOME_SLOTS, HomeSlot, QueryQueue, QueryQueueProvider, useQueuedQuery } from './query-queue'
 import {
   AgentsCard,
   CacheCard,
@@ -320,7 +320,12 @@ function ToolErrorsCard({ view }: { view: HomeErrors }) {
   const byTool = useMemo(
     () =>
       tools.data
-        ? { ...tools.data, rows: tools.data.rows.filter((row) => (toNumber(row.errors) ?? 0) > 0) }
+        ? {
+            ...tools.data,
+            rows: tools.data.rows
+              .filter((row) => (toNumber(row.errors) ?? 0) > 0)
+              .sort((a, b) => (toNumber(b.errors) ?? 0) - (toNumber(a.errors) ?? 0)),
+          }
         : undefined,
     [tools.data],
   )
@@ -533,7 +538,7 @@ function UsageSection({ choice, costAvailable }: { choice: HomeChoice; costAvail
  * </agent>
  */
 export function HomePage() {
-  const [queue] = useState(() => new QueryQueue())
+  const [queue] = useState(() => new QueryQueue(HOME_SLOTS, HOME_QUERY_LIMIT))
   const search = homeRoute.useSearch()
   return (
     <QueryQueueProvider value={queue}>

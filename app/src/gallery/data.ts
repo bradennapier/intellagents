@@ -1,5 +1,4 @@
-import { exportUrl } from './export-files'
-import { loadShellFailures, type ShellFailureData } from './shellFailuresData'
+import { useQueuedQuery } from '../views/home/query-queue'
 
 /**
  * Field kinds that {@link parseRows} checks.
@@ -15,31 +14,58 @@ type RowOf<S extends Shape> = { readonly [K in keyof S]: S[K] extends typeof Fie
 
 function isRow<S extends Shape>(value: unknown, shape: S): value is RowOf<S> {
   if (typeof value !== 'object' || value === null) return false
-  return Object.entries(shape).every(([key, kind]) => typeof Reflect.get(value, key) === kind)
+  return Object.entries(shape).every(([key, kind]) => {
+    const field = Reflect.get(value, key)
+    return kind === Field.number ? typeof field === 'number' && Number.isFinite(field) : typeof field === kind
+  })
 }
 
-/** Checks every row of an exported file against its field list, so a changed export fails loudly here and not inside a chart. */
-function parseRows<S extends Shape>(file: string, value: unknown, shape: S): readonly RowOf<S>[] {
-  if (!Array.isArray(value)) throw new Error(`${file}: the file must hold a JSON array.`)
-  const rows: RowOf<S>[] = []
-  for (const [index, row] of value.entries()) {
-    if (!isRow(row, shape)) throw new Error(`${file}: row ${index} does not match the expected fields.`)
-    rows.push(row)
+/** Checks every row of a query result against its field list, so a changed query fails loudly here and not inside a chart. */
+function parseRows<S extends Shape>(query: string, rows: readonly unknown[], shape: S): readonly RowOf<S>[] {
+  const out: RowOf<S>[] = []
+  for (const [index, row] of rows.entries()) {
+    if (!isRow(row, shape)) throw new Error(`${query}: row ${index} does not match the fields of the chart.`)
+    out.push(row)
   }
-  return rows
+  return out
 }
 
 const { string: S, number: N } = Field
 
 /**
- * Field lists of the exported files.
+ * The saved queries of the Charts page (`queries/*.sql`), in the load order of its gate: the light ones first, then the two that read the whole history.
+ * - Each value is also the gate slot of its query.
  *
  * <agent>
- * - The export scripts are not in this repository. `export.py` writes most files. `export_fixes.py` writes `idle_gap`, `tool_mix`, `model_mix` and `flow`: split input columns, tool errors from tool results, whole weeks, and the model of each tool call.
+ * - `chart_subagent_tree` reads the whole `idb.sessions` view and `shell_failures` every tool result of the history: about 0.5 GiB each on a large install. Keep them last.
  * - Token parts stay separate: uncached input, cache writes, cache reads, output. Never sum cache reads into one token total.
  * </agent>
  */
-const SHAPES = {
+export const ChartQuery = {
+  IdleGap: 'chart_idle_gap',
+  ModelMix: 'chart_model_mix',
+  Heatmap: 'chart_heatmap',
+  ToolMix: 'chart_tool_mix',
+  Flow: 'chart_flow',
+  Trees: 'chart_trees',
+  ContextGrowth: 'chart_context_growth',
+  SubagentTree: 'chart_subagent_tree',
+  /** Home reads it too ("Tool errors", "Shell commands"), so the two pages share one result for the same filters. */
+  ShellFailures: 'shell_failures',
+} as const
+export type ChartQuery = (typeof ChartQuery)[keyof typeof ChartQuery]
+
+/** The gate order of the Charts page. */
+export const CHART_QUERIES: readonly ChartQuery[] = Object.values(ChartQuery)
+
+/**
+ * Chart queries that run at one time on the Charts page.
+ * - The 3 largest chart queries take about 1.3 GiB together on a large install, worst case. The filter bar's `filter_values` can run next to them.
+ */
+export const CHART_QUERY_LIMIT = 3
+
+/** Field lists of the chart queries. */
+export const SHAPES = {
   idleGap: { harness: S, gap_s: N, requests: N, cache_read: N, input_total: N, input_uncached: N, cache_write: N },
   trees: {
     id: S,
@@ -79,84 +105,46 @@ const SHAPES = {
 
 /** One idle-time bin of one harness. `gap_s` is the lower edge of a bin that is 0.1 wide in log10 seconds. */
 export type IdleGapRow = RowOf<typeof SHAPES.idleGap>
-/** One session tree (a root session with its subagents) from the last 90 days with 2 or more requests. */
+/** One session tree (a root session with its subagents) active in the range, with 2 or more requests. Totals cover the whole tree. */
 export type TreeRow = RowOf<typeof SHAPES.trees>
-/** One request of one of the 10 interactive trees with the most cache reads. Long sessions are sampled down to about 1,500 rows. */
+/** One request of one of the 10 top-level sessions with the most cache reads in the range. A session keeps at most 900 rows. */
 export type ContextGrowthRow = RowOf<typeof SHAPES.contextGrowth>
-/** Interactive requests per weekday (1 = Monday) and hour, in the time zone that the export used. */
+/** Requests per weekday (1 = Monday) and hour, in the browser time zone. */
 export type HeatmapRow = RowOf<typeof SHAPES.heatmap>
-/** Interactive tool calls per Monday week and tool group. */
+/** Tool calls per Monday week and tool group. */
 export type ToolMixRow = RowOf<typeof SHAPES.toolMix>
-/** Interactive requests per Monday week and model. */
+/** Requests per Monday week and model. */
 export type ModelMixRow = RowOf<typeof SHAPES.modelMix>
-/** Tool calls per project, model and tool group, all origins. */
+/** Tool calls per project, model and tool group. */
 export type FlowRow = RowOf<typeof SHAPES.flow>
-/** One session in one of the 3 interactive trees with the most cache reads. */
+/** One session in one of the 3 trees with the most cache reads in the range. */
 export type SubagentRow = RowOf<typeof SHAPES.subagentTree>
 
-export interface GalleryData {
-  /**
-   * The export files that are not in `app/src/gallery/data/`, for example `trees.json`.
-   * - Each missing file gives an empty list (or `shellFailures: null`).
-   * - {@link GalleryPage} shows "No chart data yet" when this list is not empty, because the cards expect one complete export.
-   */
-  missing: readonly string[]
-  /** `null` when `shell_failures.json` is missing. */
-  shellFailures: ShellFailureData | null
-  idleGap: readonly IdleGapRow[]
-  trees: readonly TreeRow[]
-  contextGrowth: readonly ContextGrowthRow[]
-  heatmap: readonly HeatmapRow[]
-  toolMix: readonly ToolMixRow[]
-  modelMix: readonly ModelMixRow[]
-  flow: readonly FlowRow[]
-  subagentTree: readonly SubagentRow[]
-}
+/** The query name and the state of a chart query, with no field list: what `components/LiveChart.tsx` reads. */
+export type ChartStatus = Pick<ChartData<Shape>, 'query' | 'state'>
 
-async function fetchJson(url: string): Promise<unknown> {
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
-  return response.json()
+/** One chart query: its name, its field list and its state behind the Charts gate. */
+export interface ChartData<S extends Shape> {
+  query: ChartQuery
+  shape: S
+  state: ReturnType<typeof useQueuedQuery>
 }
-
-/** The export files, in the order of {@link loadGalleryData}. */
-const FILES = [
-  'idle_gap.json',
-  'trees.json',
-  'context_growth.json',
-  'heatmap.json',
-  'tool_mix.json',
-  'model_mix.json',
-  'flow.json',
-  'subagent_tree.json',
-] as const
 
 /**
- * Route loader: fetches every export file once. Vite emits each file as its own asset, so the script bundle stays small.
- * - A missing file gives an empty list and its name in {@link GalleryData.missing}. A fresh clone has no `data/` folder.
+ * Runs one chart query behind the Charts gate with the global filters.
+ * - Call it where it always stays mounted (the page), never inside a chart's error boundary: a slot with no user blocks the slots after it.
+ * - Read the rows with {@link chartRows} inside the boundary.
  */
-export async function loadGalleryData(): Promise<GalleryData> {
-  const [shellFailures, files] = await Promise.all([
-    loadShellFailures(),
-    Promise.all(
-      FILES.map((file) => {
-        const url = exportUrl(file)
-        return url === undefined ? Promise.resolve([]) : fetchJson(url)
-      }),
-    ),
-  ])
-  const [idleGap, trees, contextGrowth, heatmap, toolMix, modelMix, flow, subagentTree] = files
-  const missing = [...FILES, 'shell_failures.json'].filter((file) => exportUrl(file) === undefined)
-  return {
-    missing,
-    shellFailures,
-    idleGap: parseRows('idle_gap.json', idleGap, SHAPES.idleGap),
-    trees: parseRows('trees.json', trees, SHAPES.trees),
-    contextGrowth: parseRows('context_growth.json', contextGrowth, SHAPES.contextGrowth),
-    heatmap: parseRows('heatmap.json', heatmap, SHAPES.heatmap),
-    toolMix: parseRows('tool_mix.json', toolMix, SHAPES.toolMix),
-    modelMix: parseRows('model_mix.json', modelMix, SHAPES.modelMix),
-    flow: parseRows('flow.json', flow, SHAPES.flow),
-    subagentTree: parseRows('subagent_tree.json', subagentTree, SHAPES.subagentTree),
-  }
+export function useChartRows<S extends Shape>(query: ChartQuery, shape: S): ChartData<S> {
+  const state = useQueuedQuery(query, query)
+  return { query, shape, state }
+}
+
+/**
+ * The checked rows of a chart query, or null before the first result.
+ * - A row that does not match the shape throws, so call it inside the chart's error boundary.
+ */
+export function chartRows<S extends Shape>(data: ChartData<S>): readonly RowOf<S>[] | null {
+  const rows = data.state.data?.rows
+  return rows ? parseRows(data.query, rows, data.shape) : null
 }

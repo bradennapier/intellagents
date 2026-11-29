@@ -1,5 +1,7 @@
 import { getRouteApi, Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ViewHeader } from '../shell/View'
+import { QueryQueue, QueryQueueProvider } from '../views/home/query-queue'
 import { ContextGrowthCard } from './charts/ContextGrowthCard'
 import { FlowCard } from './charts/FlowCard'
 import { HeatmapCard } from './charts/HeatmapCard'
@@ -7,16 +9,15 @@ import { IdleGapCard } from './charts/IdleGapCard'
 import { ModelMixCard } from './charts/ModelMixCard'
 import { SessionCostCard } from './charts/SessionCostCard'
 import { SessionSpreadCard } from './charts/SessionSpreadCard'
-import { SubagentCard } from './charts/SubagentCard'
 import { ShellFailuresCard } from './charts/ShellFailuresCard'
+import { SubagentCard } from './charts/SubagentCard'
 import { ToolMixCard } from './charts/ToolMixCard'
-import type { GalleryData } from './data'
+import { CardSpan } from './components/ChartCard'
+import { LiveChart } from './components/LiveChart'
+import { CHART_QUERIES, CHART_QUERY_LIMIT, ChartQuery, chartRows, SHAPES, useChartRows } from './data'
 import { formatCompact, formatCount, formatPercent, sum } from './format'
-import { FilterOrigin } from '../shell/filters'
-import { PAGE_TITLE_ATTR, usePageTitle } from '../shell/focus'
-import { Origin, type GallerySearchPatch } from './search'
-import { ORIGIN_OPTIONS } from './charts/sessions'
-import { Segmented } from './components/Segmented'
+import { type GallerySearchPatch, Origin } from './search'
+import { buildShellFailures } from './shellFailuresData'
 
 const galleryRoute = getRouteApi('/charts')
 const SECTIONS = [
@@ -26,14 +27,14 @@ const SECTIONS = [
 ] as const
 
 /**
- * Writes search params and keeps the scroll position.
+ * Writes chart search params and keeps the scroll position.
  * - Returns the navigation promise, so a card can wait for it inside its own view transition.
  * - `viewTransition: false`: a toggle animates its card only, not the document.
  */
 function useSearchSetter() {
   const navigate = useNavigate({ from: '/charts' })
   return useCallback(
-    (patch: GallerySearchPatch & { origin?: FilterOrigin | undefined }) =>
+    (patch: GallerySearchPatch) =>
       navigate({
         search: (previous) => ({ ...previous, ...patch }),
         hash: true,
@@ -52,50 +53,102 @@ interface Stat {
   tone?: 'cache' | 'error'
 }
 
-/** Headline numbers above the charts. Each one names its own scope, because the exports differ in origin and window. */
-function useSummary(data: GalleryData): Stat[] {
+/**
+ * Every chart query of the page, behind one gate ({@link CHART_QUERY_LIMIT} at one time, in {@link CHART_QUERIES} order).
+ * - Each slot keeps its user here, outside the error boundary of each chart, so a failed chart never blocks the slots after it.
+ */
+function useChartData() {
+  return {
+    idleGap: useChartRows(ChartQuery.IdleGap, SHAPES.idleGap),
+    modelMix: useChartRows(ChartQuery.ModelMix, SHAPES.modelMix),
+    heatmap: useChartRows(ChartQuery.Heatmap, SHAPES.heatmap),
+    toolMix: useChartRows(ChartQuery.ToolMix, SHAPES.toolMix),
+    flow: useChartRows(ChartQuery.Flow, SHAPES.flow),
+    trees: useChartRows(ChartQuery.Trees, SHAPES.trees),
+    contextGrowth: useChartRows(ChartQuery.ContextGrowth, SHAPES.contextGrowth),
+    subagentTree: useChartRows(ChartQuery.SubagentTree, SHAPES.subagentTree),
+    shellFailures: useChartRows(ChartQuery.ShellFailures, {}),
+  }
+}
+type PageData = ReturnType<typeof useChartData>
+
+const LOADING = '…'
+
+/** Headline numbers above the charts, from in-range rows. A tile shows "…" until its query loads. */
+function useSummary(data: PageData): Stat[] {
+  const modelMix = data.modelMix.state.data
+  const idleGap = data.idleGap.state.data
+  const trees = data.trees.state.data
+  const toolMix = data.toolMix.state.data
   return useMemo(() => {
-    const interactive = data.trees.filter((tree) => tree.origin === Origin.interactive)
-    const input = sum(data.idleGap.map((row) => row.input_total))
-    const cached = sum(data.idleGap.map((row) => row.cache_read))
-    const calls = sum(data.toolMix.map((row) => row.calls))
-    const errors = sum(data.toolMix.map((row) => row.errors))
+    const value = (rows: readonly Readonly<Record<string, unknown>>[] | undefined, key: string) =>
+      sum(
+        (rows ?? []).map((row) => {
+          const cell = row[key]
+          return typeof cell === 'number' ? cell : 0
+        }),
+      )
+    const requests = value(modelMix?.rows, 'requests')
+    const input = value(idleGap?.rows, 'input_total')
+    const cached = value(idleGap?.rows, 'cache_read')
+    const calls = value(toolMix?.rows, 'calls')
+    const errors = value(toolMix?.rows, 'errors')
+    const treeCount = trees ? `${formatCount(trees.rows.length)}${trees.truncated ? '+' : ''}` : LOADING
+    const withSubagents = trees
+      ? trees.rows.filter((row) => {
+          const subagents = row.subagents
+          return typeof subagents === 'number' && subagents > 0
+        }).length
+      : 0
     return [
       {
         label: 'Requests',
-        value: formatCompact(sum(data.trees.map((tree) => tree.requests))),
-        detail: `in ${formatCount(data.trees.length)} session trees`,
+        value: modelMix ? formatCompact(requests) : LOADING,
+        detail: 'model requests in the range',
       },
       {
-        label: 'Interactive session trees',
-        value: formatCount(interactive.length),
-        detail: `${formatPercent(interactive.length / Math.max(1, data.trees.length))} of all trees`,
+        label: 'Session trees',
+        value: treeCount,
+        detail: trees
+          ? `${formatPercent(withSubagents / Math.max(1, trees.rows.length))} with subagents`
+          : 'active in the range',
       },
       {
         label: 'Input read from cache',
         tone: 'cache',
-        value: formatPercent(cached / Math.max(1, input)),
-        detail: `${formatCompact(cached)} of ${formatCompact(input)} input tokens`,
+        value: idleGap ? formatPercent(cached / Math.max(1, input)) : LOADING,
+        detail: idleGap ? `${formatCompact(cached)} of ${formatCompact(input)} input tokens` : 'after an idle time',
       },
       {
         label: 'Tool calls that failed',
         ...(errors > 0 ? { tone: 'error' as const } : {}),
-        value: formatPercent(errors / Math.max(1, calls)),
-        detail: `${formatCount(errors)} of ${formatCompact(calls)} interactive calls`,
+        value: toolMix ? formatPercent(errors / Math.max(1, calls)) : LOADING,
+        detail: toolMix ? `${formatCount(errors)} of ${formatCompact(calls)} tool calls` : 'Claude Code marks errors',
       },
     ]
-  }, [data])
+  }, [modelMix, idleGap, trees, toolMix])
 }
 
+/**
+ * The Charts page: 9 charts of live saved queries (`queries/chart_*.sql`, `shell_failures.sql`) with the global filters.
+ * - The filter bar and its Origin control are the page controls. The chart toggles are typed search params (`search.ts`).
+ * - Every query runs behind one {@link QueryQueue}. Each chart has its own loading, error and empty state ({@link LiveChart}).
+ */
 export function GalleryPage() {
-  usePageTitle('Charts')
-  const data = galleryRoute.useLoaderData()
+  const [queue] = useState(() => new QueryQueue(CHART_QUERIES, CHART_QUERY_LIMIT))
+  return (
+    <QueryQueueProvider value={queue}>
+      <GalleryContent />
+    </QueryQueueProvider>
+  )
+}
+
+function GalleryContent() {
   const search = galleryRoute.useSearch()
   /** The global origin filter: absent means interactive. The gallery's `Origin` uses the same strings. */
   const origin: Origin = search.origin ?? Origin.interactive
   const setSearch = useSearchSetter()
-  /** Writes the global filter; the default (interactive) leaves the URL. */
-  const setOrigin = (next: Origin) => setSearch({ origin: next === Origin.interactive ? undefined : next })
+  const data = useChartData()
   const summary = useSummary(data)
   const hash = useRouterState({ select: (state) => state.location.hash })
   const indexRef = useRef<HTMLElement>(null)
@@ -115,41 +168,9 @@ export function GalleryPage() {
   }, [])
   const selectedSection = visibleSection ?? SECTIONS.find(({ id }) => id === hash)?.id ?? SECTIONS[0].id
 
-  if (data.missing.length > 0 || !data.shellFailures)
-    return (
-      <div className="page analytics">
-        <header className="page-header gallery-header">
-          <div>
-            <h1 tabIndex={-1} {...{ [PAGE_TITLE_ATTR]: '' }}>
-              Charts
-            </h1>
-            <p className="view-intro">The charts show exported query results from the last 90 days.</p>
-          </div>
-        </header>
-        <section className="gallery-section" aria-labelledby="charts-empty-title">
-          <h2 id="charts-empty-title">No chart data yet</h2>
-          <p className="chart-empty">
-            Export the query results to <code>app/src/gallery/data/</code>, then build the app again. Missing files:{' '}
-            {data.missing.join(', ')}.
-          </p>
-        </section>
-      </div>
-    )
-  const shellFailures = data.shellFailures
-
   return (
     <div className="page analytics">
-      <header className="page-header gallery-header">
-        <div>
-          <h1 tabIndex={-1} {...{ [PAGE_TITLE_ATTR]: '' }}>
-            Charts
-          </h1>
-          <p className="view-intro">
-            90 days of exported data, in the time zone of the export. Origin applies to session cost and spread.
-          </p>
-        </div>
-        <Segmented legend="Session origin" options={ORIGIN_OPTIONS} value={origin} onChange={setOrigin} />
-      </header>
+      <ViewHeader title="Charts" intro="Usage, sessions and tools in the filter range, in your time zone." />
       <div className="sticky-bar gallery-index-bar" data-level="1">
         <nav ref={indexRef} className="gallery-index sticky-bar-surface" aria-label="Chart sections">
           {SECTIONS.map(({ id, label }) => (
@@ -188,9 +209,27 @@ export function GalleryPage() {
           </h2>
         </div>
         <div className="gallery">
-          <IdleGapCard rows={data.idleGap} />
-          <ModelMixCard rows={data.modelMix} metric={search.models} onMetric={(models) => setSearch({ models })} />
-          <HeatmapCard rows={data.heatmap} metric={search.heat} onMetric={(heat) => setSearch({ heat })} />
+          <LiveChart title="Cache reads by idle time" span={CardSpan.full} data={[data.idleGap]}>
+            {() => <IdleGapCard rows={chartRows(data.idleGap) ?? []} />}
+          </LiveChart>
+          <LiveChart title="Model share per week" span={CardSpan.half} data={[data.modelMix]}>
+            {() => (
+              <ModelMixCard
+                rows={chartRows(data.modelMix) ?? []}
+                metric={search.models}
+                onMetric={(models) => setSearch({ models })}
+              />
+            )}
+          </LiveChart>
+          <LiveChart title="Activity by weekday and hour" span={CardSpan.half} data={[data.heatmap]}>
+            {() => (
+              <HeatmapCard
+                rows={chartRows(data.heatmap) ?? []}
+                metric={search.heat}
+                onMetric={(heat) => setSearch({ heat })}
+              />
+            )}
+          </LiveChart>
         </div>
       </section>
       <section id="charts-sessions" className="gallery-section" aria-labelledby="charts-sessions-title" tabIndex={-1}>
@@ -200,10 +239,32 @@ export function GalleryPage() {
           </h2>
         </div>
         <div className="gallery">
-          <SessionCostCard trees={data.trees} origin={origin} />
-          <SessionSpreadCard trees={data.trees} origin={origin} />
-          <ContextGrowthCard rows={data.contextGrowth} trees={data.trees} />
-          <SubagentCard rows={data.subagentTree} treeId={search.tree} onTree={(tree) => setSearch({ tree })} />
+          <LiveChart title="Requests and average context per session tree" span={CardSpan.half} data={[data.trees]}>
+            {() => <SessionCostCard trees={chartRows(data.trees) ?? []} origin={origin} />}
+          </LiveChart>
+          <LiveChart title="Cache reads per session tree, by project" span={CardSpan.half} data={[data.trees]}>
+            {() => <SessionSpreadCard trees={chartRows(data.trees) ?? []} origin={origin} />}
+          </LiveChart>
+          <LiveChart
+            title="Context growth in the 10 largest sessions"
+            span={CardSpan.full}
+            data={[data.contextGrowth, data.trees]}
+          >
+            {() => <ContextGrowthCard rows={chartRows(data.contextGrowth) ?? []} trees={chartRows(data.trees) ?? []} />}
+          </LiveChart>
+          <LiveChart
+            title="Subagent share of the largest session trees"
+            span={CardSpan.full}
+            data={[data.subagentTree]}
+          >
+            {() => (
+              <SubagentCard
+                rows={chartRows(data.subagentTree) ?? []}
+                treeId={search.tree}
+                onTree={(tree) => setSearch({ tree })}
+              />
+            )}
+          </LiveChart>
         </div>
       </section>
       <section id="charts-tools" className="gallery-section" aria-labelledby="charts-tools-title" tabIndex={-1}>
@@ -213,9 +274,27 @@ export function GalleryPage() {
           </h2>
         </div>
         <div className="gallery">
-          <ToolMixCard rows={data.toolMix} view={search.tools} onView={(tools) => setSearch({ tools })} />
-          <FlowCard rows={data.flow} />
-          <ShellFailuresCard data={shellFailures} search={search} onSearch={setSearch} />
+          <LiveChart title="Tool calls per tool group per week" span={CardSpan.full} data={[data.toolMix]}>
+            {() => (
+              <ToolMixCard
+                rows={chartRows(data.toolMix) ?? []}
+                view={search.tools}
+                onView={(tools) => setSearch({ tools })}
+              />
+            )}
+          </LiveChart>
+          <LiveChart title="Tool calls by project, model and tool group" span={CardSpan.full} data={[data.flow]}>
+            {() => <FlowCard rows={chartRows(data.flow) ?? []} />}
+          </LiveChart>
+          <LiveChart title="Shell command failures by cause" span={CardSpan.full} data={[data.shellFailures]}>
+            {() => (
+              <ShellFailuresCard
+                data={buildShellFailures(data.shellFailures.state.data?.rows ?? [])}
+                search={search}
+                onSearch={setSearch}
+              />
+            )}
+          </LiveChart>
         </div>
       </section>
     </div>

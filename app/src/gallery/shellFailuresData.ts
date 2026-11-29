@@ -1,100 +1,127 @@
-/** @packageDocumentation Checks the shell export before a chart uses its values. */
-import { exportUrl } from './export-files'
+/** @packageDocumentation Builds the shell failures card data from the rows of `queries/shell_failures.sql`, and checks each field before the card uses it. */
+import { FailureGroup, ShellCause } from './search'
 
-function object(value: unknown): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
-    throw new Error('Shell failures: expected an object.')
-  return Object.fromEntries(Object.entries(value))
+/** One cause of one failure group, most failures first. */
+export interface CauseRow {
+  group: FailureGroup
+  cause: string
+  failures: number
 }
-function text(value: unknown): string {
-  if (typeof value !== 'string') throw new Error('Shell failures: expected text.')
+
+/** One command head (program and subcommand) of one group and cause. */
+export interface CommandRow extends CauseRow {
+  head: string
+  /** Every run of the head in the filters, both agents and every result. */
+  runs: number
+  /** `failures` ÷ `runs`. */
+  rate: number
+  /** Up to 3 distinct error lines. */
+  examples: readonly string[]
+}
+
+/** A cause with its failures over both agents and the change to try. */
+export interface FixRow {
+  cause: string
+  failures: number
+  action: string
+}
+
+export interface ShellFailureData {
+  /** Every shell command in the filters, failed or not. */
+  totalRuns: number
+  totalFailed: number
+  causes: readonly CauseRow[]
+  commands: readonly CommandRow[]
+  /** The 5 causes with the most real failures (groups {@link FailureGroup.Claude} and {@link FailureGroup.Codex}), never {@link ShellCause.Other}. */
+  fixes: readonly FixRow[]
+}
+
+/** The change to try for each cause. A cause with no entry gets no action. */
+const ACTIONS: Readonly<Record<string, string>> = {
+  [ShellCause.Timeout]:
+    'Give a long command a timeout that fits, or run it in the background and read its output later.',
+  [ShellCause.NoExitCode]:
+    'Check the permission rules and the hooks that stopped these calls. These calls did not run.',
+  [ShellCause.NoMatch]: 'No change needed: a search with no match is an expected result.',
+  [ShellCause.CommandNotFound]:
+    'Install the program, or call it through the package runner of the project (for example pnpm exec).',
+  [ShellCause.TestFailure]: 'Read the first failed test. Fix the code or the test, then run only that test again.',
+  [ShellCause.TypeOrBuild]: 'Run the type check or the build after each change, and fix the first error first.',
+  [ShellCause.LintOrFormat]: 'Run the formatter and the linter with their fix options before the commit.',
+  [ShellCause.GitRefused]: 'Pull or rebase before a push, and check the branch and the working tree first.',
+  [ShellCause.PermissionDenied]: 'Check the file mode and the user. Do not run the command with more rights.',
+  [ShellCause.PathMissing]: 'Check the path before the command runs, and use paths from the working folder.',
+  [ShellCause.Network]: 'Start the service first, or check the address and the network.',
+  [ShellCause.ScriptError]: 'Read the last lines of the error. Fix the script, or check its input.',
+  [ShellCause.Killed]: 'Check the memory use, or split the command into smaller steps.',
+  [ShellCause.SyntaxOrUsage]: 'Read the usage line of the program. Check the options and the quotes.',
+}
+
+/** The action for a cause, or the advice to read the examples ({@link ShellCause.Other}). */
+export const causeAction = (cause: string): string =>
+  ACTIONS[cause] ?? 'No rule matched these failures. Read the example lines of each command.'
+
+const GROUPS: ReadonlySet<string> = new Set(Object.values(FailureGroup))
+const REAL_GROUPS: ReadonlySet<string> = new Set([FailureGroup.Claude, FailureGroup.Codex])
+
+function text(row: Readonly<Record<string, unknown>>, key: string): string {
+  const value = row[key]
+  if (typeof value !== 'string') throw new Error(`shell_failures: ${key} must be text.`)
   return value
 }
-function number(value: unknown): number {
+function count(row: Readonly<Record<string, unknown>>, key: string): number {
+  const value = row[key]
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0)
-    throw new Error('Shell failures: expected a nonnegative number.')
+    throw new Error(`shell_failures: ${key} must be a number of 0 or more.`)
   return value
 }
-function rows<T>(value: unknown, parse: (value: unknown) => T): T[] {
-  if (!Array.isArray(value)) throw new Error('Shell failures: expected a list.')
-  return value.map(parse)
+function group(row: Readonly<Record<string, unknown>>): FailureGroup {
+  const value = text(row, 'grp')
+  if (!GROUPS.has(value) || value === FailureGroup.All) throw new Error(`shell_failures: unknown group "${value}".`)
+  return value as FailureGroup
 }
-const counts = (value: unknown) =>
-  Object.fromEntries(Object.entries(object(value)).map(([key, value]) => [key, number(value)]))
-function fix(value: unknown) {
-  const r = object(value)
-  return {
-    title: text(r.title),
-    cause: text(r.cause),
-    action: text(r.action),
-    observed: number(r.observed),
-    estimated: number(r.estimated),
-    assumption: text(r.assumption),
-  }
-}
-function parse(value: unknown) {
-  const r = object(value)
-  const iso = object(r.isolation)
-  const result = {
-    generated: text(r.generated),
-    totalRuns: number(r.totalRuns),
-    totalFailed: number(r.totalFailed),
-    method: text(r.method),
-    baseline: counts(r.baseline),
-    attribution: counts(r.attribution),
-    causes: rows(r.causes, (value) => {
-      const c = object(value)
-      return { group: text(c.group), cause: text(c.cause), failures: number(c.failures) }
-    }),
-    commands: rows(r.commands, (value) => {
-      const c = object(value)
-      return {
-        group: text(c.group),
-        cause: text(c.cause),
-        head: text(c.head),
-        failures: number(c.failures),
-        runs: number(c.runs),
-        rate: number(c.rate),
-        examples: rows(c.examples, text),
-      }
-    }),
-    fixes: rows(r.fixes, fix),
-    allFixes: rows(r.allFixes, fix),
-    isolation: {
-      count: number(iso.count),
-      subagent: number(iso.subagent),
-      main: number(iso.main),
-      estimatedTokens: number(iso.estimatedTokens),
-      uniqueMessages: number(iso.uniqueMessages),
-      messageBytes: number(iso.messageBytes),
-      retryPairs: number(iso.retryPairs),
-      sameHeadFollowups: number(iso.sameHeadFollowups ?? 0),
-      paths: counts(iso.paths),
-      operations: counts(iso.operations),
-      reasons: counts(iso.reasons),
-      retryHistogram: counts(iso.retryHistogram),
-      projects: rows(iso.projects, (value) => {
-        const p = object(value)
-        return { project: text(p.project), failures: number(p.failures) }
-      }),
-      sessions: rows(iso.sessions, (value) => {
-        const s = object(value)
-        return { project: text(s.project), session: text(s.session), failures: number(s.failures) }
-      }),
-    },
-  }
-  if (result.causes.reduce((n, c) => n + c.failures, 0) !== result.totalFailed)
-    throw new Error('Shell failures: cause counts do not match the total.')
-  return result
-}
-export type ShellFailureData = ReturnType<typeof parse>
 
-/** Fetches and checks `shell_failures.json`. `null` when the export file is missing. */
-export async function loadShellFailures(): Promise<ShellFailureData | null> {
-  const url = exportUrl('shell_failures.json')
-  if (url === undefined) return null
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`Shell failures: HTTP ${response.status}.`)
-  const value: unknown = await response.json()
-  return parse(value)
+/**
+ * The card data from the `shell_failures` rows (one row per group, cause and head).
+ * - Throws on a field of the wrong kind or an unknown group, so a changed query fails inside the card's error boundary.
+ * - `total_runs` holds the same value on every row: all shell commands in the filters.
+ */
+export function buildShellFailures(rows: readonly Readonly<Record<string, unknown>>[]): ShellFailureData {
+  const commands: CommandRow[] = rows.map((row) => {
+    const failures = count(row, 'failures')
+    const runs = count(row, 'runs')
+    const examples = row.examples
+    if (!Array.isArray(examples) || !examples.every((line) => typeof line === 'string'))
+      throw new Error('shell_failures: examples must be a list of text.')
+    return {
+      group: group(row),
+      cause: text(row, 'cause'),
+      head: text(row, 'head'),
+      failures,
+      runs,
+      rate: runs > 0 ? failures / runs : 0,
+      examples,
+    }
+  })
+  const causeTotals = new Map<string, CauseRow>()
+  const fixTotals = new Map<string, number>()
+  for (const row of commands) {
+    const key = `${row.group}:${row.cause}`
+    const entry = causeTotals.get(key) ?? { group: row.group, cause: row.cause, failures: 0 }
+    entry.failures += row.failures
+    causeTotals.set(key, entry)
+    if (REAL_GROUPS.has(row.group) && row.cause !== ShellCause.Other)
+      fixTotals.set(row.cause, (fixTotals.get(row.cause) ?? 0) + row.failures)
+  }
+  const first = rows[0]
+  return {
+    totalRuns: first ? count(first, 'total_runs') : 0,
+    totalFailed: commands.reduce((total, row) => total + row.failures, 0),
+    causes: [...causeTotals.values()].sort((a, b) => b.failures - a.failures || a.cause.localeCompare(b.cause)),
+    commands: commands.sort((a, b) => b.failures - a.failures || a.head.localeCompare(b.head)),
+    fixes: [...fixTotals.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 5)
+      .map(([cause, failures]) => ({ cause, failures, action: causeAction(cause) })),
+  }
 }
