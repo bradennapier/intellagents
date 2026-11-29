@@ -75,6 +75,7 @@ const hidden: [string, string][] = [
   ["API_TOKEN='a;b' x", 'API_TOKEN=(hidden command) x'],
   ['GOOGLE_APPLICATION_CREDENTIALS=sa.json x', 'GOOGLE_APPLICATION_CREDENTIALS=(hidden) x'],
   ['TOKEN=abc.xyz run', 'TOKEN=(hidden) run'],
+  ["curl -H 'X-Api-Key: abc&def", "curl -H 'X-Api-Key: (hidden)"],
   ['curl -u a:b;{id,x} https://x.example.com', 'curl -u (hidden);{id,x} https://x.example.com'],
   ['curl -H X-Api-Key:abc;id https://x.example.com', 'curl -H X-Api-Key:(hidden);id https://x.example.com'],
   [`TOKEN="${'b'.repeat(2000)}" run`, 'TOKEN=(hidden) run'],
