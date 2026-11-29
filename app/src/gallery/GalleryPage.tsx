@@ -17,7 +17,7 @@ import { LiveChart } from './components/LiveChart'
 import { CHART_QUERIES, CHART_QUERY_LIMIT, ChartQuery, chartRows, SHAPES, useChartRows } from './data'
 import { formatCompact, formatCount, formatPercent, sum } from './format'
 import { type GallerySearchPatch, Origin } from './search'
-import { buildShellFailures } from './shellFailuresData'
+import { shellFailuresOf } from './shellFailuresData'
 
 const galleryRoute = getRouteApi('/charts')
 const SECTIONS = [
@@ -73,6 +73,8 @@ function useChartData() {
 type PageData = ReturnType<typeof useChartData>
 
 const LOADING = '…'
+/** A tile whose query failed. The chart card of that query shows the error. */
+const FAILED = '—'
 
 /** Headline numbers above the charts, from in-range rows. A tile shows "…" until its query loads. */
 function useSummary(data: PageData): Stat[] {
@@ -80,6 +82,13 @@ function useSummary(data: PageData): Stat[] {
   const idleGap = data.idleGap.state.data
   const trees = data.trees.state.data
   const toolMix = data.toolMix.state.data
+  const failed = {
+    modelMix: Boolean(data.modelMix.state.error),
+    idleGap: Boolean(data.idleGap.state.error),
+    trees: Boolean(data.trees.state.error),
+    toolMix: Boolean(data.toolMix.state.error),
+  }
+  const waiting = (key: keyof typeof failed) => (failed[key] ? FAILED : LOADING)
   return useMemo(() => {
     const value = (rows: readonly Readonly<Record<string, unknown>>[] | undefined, key: string) =>
       sum(
@@ -93,7 +102,7 @@ function useSummary(data: PageData): Stat[] {
     const cached = value(idleGap?.rows, 'cache_read')
     const calls = value(toolMix?.rows, 'calls')
     const errors = value(toolMix?.rows, 'errors')
-    const treeCount = trees ? `${formatCount(trees.rows.length)}${trees.truncated ? '+' : ''}` : LOADING
+    const treeCount = trees ? `${formatCount(trees.rows.length)}${trees.truncated ? '+' : ''}` : waiting('trees')
     const withSubagents = trees
       ? trees.rows.filter((row) => {
           const subagents = row.subagents
@@ -103,7 +112,7 @@ function useSummary(data: PageData): Stat[] {
     return [
       {
         label: 'Requests',
-        value: modelMix ? formatCompact(requests) : LOADING,
+        value: modelMix ? formatCompact(requests) : waiting('modelMix'),
         detail: 'model requests in the range',
       },
       {
@@ -116,17 +125,17 @@ function useSummary(data: PageData): Stat[] {
       {
         label: 'Input read from cache',
         tone: 'cache',
-        value: idleGap ? formatPercent(cached / Math.max(1, input)) : LOADING,
+        value: idleGap ? formatPercent(cached / Math.max(1, input)) : waiting('idleGap'),
         detail: idleGap ? `${formatCompact(cached)} of ${formatCompact(input)} input tokens` : 'after an idle time',
       },
       {
         label: 'Tool calls that failed',
         ...(errors > 0 ? { tone: 'error' as const } : {}),
-        value: toolMix ? formatPercent(errors / Math.max(1, calls)) : LOADING,
+        value: toolMix ? formatPercent(errors / Math.max(1, calls)) : waiting('toolMix'),
         detail: toolMix ? `${formatCount(errors)} of ${formatCompact(calls)} tool calls` : 'Claude Code marks errors',
       },
     ]
-  }, [modelMix, idleGap, trees, toolMix])
+  }, [modelMix, idleGap, trees, toolMix, failed.modelMix, failed.idleGap, failed.trees, failed.toolMix])
 }
 
 /**
@@ -289,7 +298,7 @@ function GalleryContent() {
           <LiveChart title="Shell command failures by cause" span={CardSpan.full} data={[data.shellFailures]}>
             {() => (
               <ShellFailuresCard
-                data={buildShellFailures(data.shellFailures.state.data?.rows ?? [])}
+                data={shellFailuresOf(data.shellFailures.state.data?.rows ?? [])}
                 search={search}
                 onSearch={setSearch}
               />

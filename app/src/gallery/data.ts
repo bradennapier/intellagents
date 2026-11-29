@@ -140,11 +140,19 @@ export function useChartRows<S extends Shape>(query: ChartQuery, shape: S): Char
   return { query, shape, state }
 }
 
+/** Checked rows per result rows array, so a page render does not check the same rows again and the cards keep their memos. */
+const checked = new WeakMap<object, readonly unknown[]>()
+
 /**
  * The checked rows of a chart query, or null before the first result.
  * - A row that does not match the shape throws, so call it inside the chart's error boundary.
  */
 export function chartRows<S extends Shape>(data: ChartData<S>): readonly RowOf<S>[] | null {
   const rows = data.state.data?.rows
-  return rows ? parseRows(data.query, rows, data.shape) : null
+  if (!rows) return null
+  const cached = checked.get(rows) as readonly RowOf<S>[] | undefined
+  if (cached) return cached
+  const out = parseRows(data.query, rows, data.shape)
+  checked.set(rows, out)
+  return out
 }
