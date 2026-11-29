@@ -340,6 +340,14 @@ export async function createIdentity({
     requestOrigin,
     isPermittedUser,
     permitsAccount: isPermittedUser,
+    /**
+     * True only for the owner account of this install: the one password account of a local install ({@link localOwner}).
+     * - False for every account in the OIDC mode, before setup, and when the file has more than one password account.
+     * - Sync: `explorer/lib/app.mjs` compares the result with `true`, so a Promise gives false.
+     */
+    isOwner(userId: string): boolean {
+      return typeof userId === 'string' && userId !== '' && localOwner() === userId
+    },
     async account(req: IncomingMessage) {
       const origin = requestOrigin(req)
       if (!origin || !req.headers.cookie) return
