@@ -107,7 +107,7 @@ Install behavior:
   - A Codex session with an `exec` call whose T3 Code calls are `McpToolCall` items, and one direct `delegate_task` call with the real output wrapper and its duplicate `t3-code-direct` item.
   - Update the comments that list what the script writes: the `<agent>` block, the `T3_TABLES` docstring and the `write_t3` docstring.
   - Check: `env -u COMPOSE_PROJECT_NAME ./intellagents demo --remove`, write `.env.demo` again, then `env -u COMPOSE_PROJECT_NAME ./intellagents demo --no-open`. On the test database: one `delegated` link with `origin` `sender` under the launcher session, Codex parts with `mcp__t3-code__` names, and no part from a `t3-code-direct` item. In the test app at 1440 px (chrome-devtools-agent): the launcher's session page shows the launched session in its tree, and the Sessions list grouped by parent shows both in one group.
-- [ ] 4. **Final checks.** Run the Validation block. Keep the test install for the reader spec. Remove it with `env -u COMPOSE_PROJECT_NAME ./intellagents demo --remove` before the final report.
+- [x] 4. **Final checks.** Run the Validation block. Keep the test install for the reader spec. Remove it with `env -u COMPOSE_PROJECT_NAME ./intellagents demo --remove` before the final report.
 
 ## Behavior changes
 
@@ -185,6 +185,7 @@ The second spec must use these facts:
 
 - 2026-11-28 — Advisor round 4: APPROVE, no P0 or P1 defect. Notes applied: no link when a run maps to no native session, ids only from the messages table, the Claude Code join rule for result items, the "Delegated from" label. Note for the PR: AGENTS.md asks for `./intellagents rebuild` after a view change. Without it, the count of a direct-call tool splits between the bare name and the new name.
 - 2026-11-28 — Steps 1 to 3 built. Step 1: 11 `T3Links` tests pass; on the real state file the rule gives 8 launch links, and each parent session holds the `t3_thread_launch` call (8 of 8). Step 2: the view test passes on the test install; on real Codex lines the body gives 762 call parts, 762 result parts, 16 errors and 28 results with PR references. Step 3: the 103 earlier demo files are byte-identical; the test install shows the launched session in the launcher's tree and in its Sessions group. Each step passed a fresh review with no P0 or P1 finding.
+- 2026-11-28 — Step 4: Python suite 138 tests OK (2 skipped: the view tests, which pass on the test install); app type check OK; app tests 1769 of 1769 in 101 files; app build OK; explorer 107 of 108 (the 1 failure is a known passkey browser test of the development computer). The test install was removed to free the loaded computer. The reader spec builds a new one after its rebase.
 - 2026-11-28 — Owner rule: the advisor and review gates block only on P0 or P1 defects. Minor findings get a cheap fix or a note, and no new round.
 
 ## Appendix A — Tool groups and renderings
