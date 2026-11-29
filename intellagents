@@ -355,7 +355,10 @@ def logs(args):
 def update(args):
     if subprocess.run(['git', '-C', str(ROOT), 'pull', '--ff-only']).returncode:
         raise SystemExit('git pull failed. Commit or remove your local changes, then run the command again.')
-    up(args)
+    # This process still holds the modules of the version before the pull (scripts/stack.py, scripts/history.py), so `up` runs from
+    # the pulled files: a new migrate step then runs on this update, not on the next up.
+    flags = [flag for flag, on in (('--no-capture', args.no_capture), ('--no-telemetry', args.no_telemetry), ('--no-open', args.no_open)) if on]
+    os.execv(sys.executable, [sys.executable, str(ROOT / 'intellagents'), 'up', *flags])
 
 
 def uninstall(args):

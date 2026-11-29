@@ -247,3 +247,19 @@ class RebuildMarkerTest(unittest.TestCase):
     def test_a_missing_marker_table_prints_a_note(self):
         _, printed = self.run_rebuild(fail_marker=True)
         self.assertIn('The history backfill marker is not written', printed)
+
+
+class UpdateTest(unittest.TestCase):
+    """update runs `up` from the pulled files, so a new migrate step runs on this update (docs/specs/app-shots row 24)."""
+
+    def test_update_starts_the_pulled_script_with_the_same_flags(self):
+        calls = []
+        saved = (cli.subprocess.run, cli.os.execv)
+        cli.subprocess.run = lambda args, **kwargs: type('Done', (), {'returncode': 0})()
+        cli.os.execv = lambda path, argv: calls.append(argv)
+        try:
+            cli.update(type('Args', (), {'no_capture': False, 'no_telemetry': True, 'no_open': True})())
+        finally:
+            cli.subprocess.run, cli.os.execv = saved
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1:], [str(cli.ROOT / 'intellagents'), 'up', '--no-telemetry', '--no-open'])
