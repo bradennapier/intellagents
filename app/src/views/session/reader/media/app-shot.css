@@ -55,7 +55,8 @@
   position: absolute;
   border: 2px solid var(--accent);
   border-radius: 2px;
-  background: var(--accent-wash);
+  /* Translucent: the box marks the element and must not hide it (`--accent-wash` is opaque). */
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
   pointer-events: none;
 }
 
