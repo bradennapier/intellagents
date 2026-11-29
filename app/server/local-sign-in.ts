@@ -10,7 +10,7 @@ import { linkSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { passkeyPreferenceKey, passkeyRoutes } from '../shared/passkeys'
-import { signInFrame, signInStyles, siteIconLinks } from './sign-in-frame'
+import { signInFrame, signInStyles, signInTransitionScript, siteIconLinks } from './sign-in-frame'
 
 /**
  * The fixed email of the local owner account.
@@ -29,7 +29,10 @@ export const setupTokenName = 'setup-token'
 export function isLoopbackHttpOrigin(origin: string) {
   const url = URL.parse(origin)
   return (
-    !!url && url.protocol === 'http:' && url.origin === origin && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    !!url &&
+    url.protocol === 'http:' &&
+    url.origin === origin &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
   )
 }
 
@@ -147,8 +150,9 @@ export const localFormScriptPath = '/auth/local/form.js'
  *   (`aria-invalid="true"` and `.server-invalid` in the markup) stays until the user edits the field. Then the
  *   normal error text from `data-message` returns.
  * - Sets each password back to hidden before submit, so the browser saves it as a password.
+ * - Starts with {@link signInTransitionScript}: the form leads into the app after a sign-in or a setup.
  */
-export const localFormScript = `const toggles = document.querySelectorAll('[data-reveal]')
+export const localFormScript = `${signInTransitionScript}const toggles = document.querySelectorAll('[data-reveal]')
 for (const toggle of toggles) {
   const input = document.getElementById(toggle.dataset.reveal)
   toggle.closest('.reveal').hidden = false
