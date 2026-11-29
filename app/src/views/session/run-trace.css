@@ -90,6 +90,25 @@
     gap: var(--space-2) var(--space-3);
   }
 }
+
+/* A phone column: 4 names do not fit beside their icons (at 375 px "Transcript" ran into the next icon), so each icon goes above its name. */
+@container session-view (width < 32rem) {
+  .session-reading-views a {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    row-gap: var(--space-1);
+    padding-inline: 0;
+    text-align: center;
+  }
+
+  .session-reading-views a > svg {
+    grid-row: auto;
+  }
+
+  .session-reading-views .session-view-name {
+    font-size: var(--text-md);
+  }
+}
 .run-trace {
   container-type: inline-size;
   color: var(--fg);
