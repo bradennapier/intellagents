@@ -28,7 +28,8 @@ function pageswapListeners({ navigationApi = true, runs = 1 } = {}): Listener[] 
 }
 
 /**
- * A `pageswap` event with a view transition. `skipTransition` rejects `ready` as a browser does, so a missing catch fails the test run as an unhandled rejection.
+ * A `pageswap` event with a view transition. `skipTransition` rejects `ready` as a browser does.
+ * - A test that does not read `ready` itself fails the run with an unhandled rejection when the script has no catch.
  */
 function swapTo(url: string | null) {
   let reject: (reason: Error) => void = () => {}
@@ -57,12 +58,11 @@ describe('signInTransitionScript', () => {
   })
 
   it.each([`${ORIGIN}/`, `${ORIGIN}/settings?x=1`, 'https://example.com/auth/login', null])(
-    'skips the transition to %s and catches the rejected ready promise',
-    async (url) => {
+    'skips the transition to %s',
+    (url) => {
       const { transition, event } = swapTo(url)
       send(pageswapListeners(), event)
       expect(transition.skipped).toBe(1)
-      await expect(transition.ready).rejects.toThrow('Transition was skipped')
     },
   )
 
@@ -76,7 +76,7 @@ describe('signInTransitionScript', () => {
     expect(transition.skipped).toBe(0)
   })
 
-  it('runs twice in one page with no error, as on the password page', () => {
+  it('runs twice in one page with no error and no uncaught rejection, as on the password page', () => {
     const listeners = pageswapListeners({ runs: 2 })
     const { transition, event } = swapTo(`${ORIGIN}/`)
     send(listeners, event)
