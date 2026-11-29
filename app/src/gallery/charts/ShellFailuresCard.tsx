@@ -9,10 +9,10 @@ import { Align, DataTable } from '../components/DataTable'
 import { Legend } from '../components/Legend'
 import { Segmented } from '../components/Segmented'
 import { useCardTransition } from '../components/useCardTransition'
-import type { ShellFailureData } from '../shellFailuresData'
+import { causeAction, type ShellFailureData } from '../shellFailuresData'
 import { formatCount, formatPercent } from '../format'
 import { PROJECT_COLORS } from '../palette'
-import { FailureGroup, type GallerySearch, type GallerySearchPatch } from '../search'
+import { FailureGroup, type GallerySearch, type GallerySearchPatch, ShellCause } from '../search'
 
 const GROUPS = Object.values(FailureGroup)
 
@@ -46,7 +46,9 @@ export function ShellFailuresCard({
   const commands = data.commands.filter((r) => r.cause === cause && inGroup(r))
   const selected = commands.find((r) => `${r.group}:${r.head}` === head) ?? commands[0]
   const notErrors = data.causes.filter((r) => r.group === FailureGroup.NotErrors).reduce((n, r) => n + r.failures, 0)
-  const reduction = data.fixes.reduce((n, r) => n + r.estimated, 0)
+  const covered = data.fixes.reduce((n, r) => n + r.failures, 0)
+  const other = data.causes.filter((r) => r.cause === ShellCause.Other).reduce((n, r) => n + r.failures, 0)
+  const total = Math.max(1, data.totalFailed)
   const definition = useMemo(
     () =>
       defineChart({
@@ -75,16 +77,19 @@ export function ShellFailuresCard({
       }),
     [causes],
   )
-  const iso = data.isolation
   return (
     <ChartCard
       ref={ref}
       span={CardSpan.full}
       question="Shell command failures by cause"
-      takeaway={`${formatCount(data.totalFailed)} of ${formatCount(data.totalRuns)} command rows failed. ${formatPercent(notErrors / data.totalFailed)} were blocks or expected negative results.`}
-      insight={{
-        text: `Worktree isolation caused ${formatCount(iso.count)} blocks (${formatPercent(iso.count / data.totalFailed)}). The five prevention scenarios cover up to ${formatCount(reduction)} rows (${formatPercent(reduction / data.totalFailed)}). The data does not support an 85% reduction claim.`,
-      }}
+      takeaway={`${formatCount(data.totalFailed)} of ${formatCount(data.totalRuns)} shell commands failed. ${formatPercent(notErrors / total)} were blocked calls or searches with no match.`}
+      insight={
+        covered > 0
+          ? {
+              text: `The ${data.fixes.length === 1 ? 'cause' : `${formatCount(data.fixes.length)} causes`} under "Changes to try" hold ${formatCount(covered)} failures (${formatPercent(covered / total)}). ${formatCount(other)} failures (${formatPercent(other / total)}) match no rule: read their example lines.`,
+            }
+          : null
+      }
       legend={
         <Legend
           label="Failure group"
@@ -107,18 +112,9 @@ export function ShellFailuresCard({
           }
         />
       }
-      note={`Interactive session trees, last 90 days. Exported ${data.generated.slice(0, 16).replace('T', ' ')} UTC. Counts refer to parsed command rows. Fix reductions are scenarios, not measured results.`}
+      note="Shell commands in the filters, one row per parsed command. A rule match is evidence for a cause, not proof."
       table={
         <>
-          <DataTable
-            caption="Coarse classification for comparison with the original count"
-            rows={Object.entries(data.baseline)}
-            rowKey={([name]) => name}
-            columns={[
-              { header: 'Class', value: ([name]) => name },
-              { header: 'Rows', align: Align.num, value: ([, n]) => formatCount(n) },
-            ]}
-          />
           <DataTable
             caption="All failure causes"
             rows={data.causes}
@@ -126,7 +122,7 @@ export function ShellFailuresCard({
             columns={[
               { header: 'Group and cause', value: (r) => `${r.group}: ${r.cause}` },
               { header: 'Failures', align: Align.num, value: (r) => formatCount(r.failures) },
-              { header: 'Share', align: Align.num, value: (r) => formatPercent(r.failures / data.totalFailed) },
+              { header: 'Share', align: Align.num, value: (r) => formatPercent(r.failures / total) },
             ]}
           />
           <DataTable
@@ -136,17 +132,12 @@ export function ShellFailuresCard({
             columns={[
               { header: 'Command', value: (r) => `${r.group}: ${r.head}` },
               { header: 'Failures', align: Align.num, value: (r) => formatCount(r.failures) },
-              { header: 'All runs of this head', align: Align.num, value: (r) => formatCount(r.runs) },
-              { header: 'Failure rate', align: Align.num, value: (r) => formatPercent(r.rate) },
-            ]}
-          />
-          <DataTable
-            caption="Sessions with the most isolation blocks"
-            rows={iso.sessions}
-            rowKey={(r) => r.session}
-            columns={[
-              { header: 'Session', value: (r) => `${r.project}: ${r.session}` },
-              { header: 'Blocks', align: Align.num, value: (r) => formatCount(r.failures) },
+              {
+                header: 'All runs of the command in these filters',
+                align: Align.num,
+                value: (r) => formatCount(r.runs),
+              },
+              { header: 'Share of all runs', align: Align.num, value: (r) => formatPercent(r.rate) },
             ]}
           />
         </>
@@ -202,7 +193,7 @@ export function ShellFailuresCard({
           </select>
         </label>
       </div>
-      <p className="note">{data.allFixes.find((fix) => fix.cause === cause)?.action}</p>
+      <p className="note">{causeAction(cause)}</p>
       <section aria-label="Example error lines" aria-live="polite">
         <h3>{selected?.head ?? 'No command'}: first error lines</h3>
         <p className="note">
@@ -217,91 +208,31 @@ export function ShellFailuresCard({
           ))}
         </ul>
       </section>
-      <section aria-label="Top five fixes">
-        <h3>Five changes to try</h3>
+      <section aria-label="Changes to try">
+        <h3>Changes to try</h3>
         <ol>
           {data.fixes.map((fix) => (
             <li key={fix.cause} style={{ marginBlock: '1rem' }}>
               <strong>
-                {fix.title} · up to {formatCount(fix.estimated)} fewer failures
+                {fix.cause}: {formatCount(fix.failures)} failures
               </strong>
               <p>{fix.action}</p>
-              <p className="note">
-                {formatCount(fix.observed)} observed rows. {fix.assumption}
-              </p>
             </li>
           ))}
         </ol>
       </section>
       <details className="disclose">
         <summary>How these counts work</summary>
-        {data.method.split(/(?<=\.)\s+/).map((sentence) => (
-          <p key={sentence}>{sentence}</p>
-        ))}
-      </details>
-      <details className="disclose">
-        <summary>What the worktree blocks show</summary>
         <p>
-          {formatCount(iso.subagent)} blocks came from subagents. {formatCount(iso.main)} came from main sessions.{' '}
-          {formatCount(iso.reasons['Too complex to verify'] ?? 0)} said the command was too complex to check.
+          A shell command fails when its result is an error or its exit code is not 0. One shell call can run several
+          commands. A chain counts under its main program.
         </p>
         <p>
-          {formatCount(iso.estimatedTokens)} estimated tokens in {formatCount(iso.uniqueMessages)} block messages (
-          {formatCount(iso.messageBytes)} bytes). This uses characters divided by four, not measured token billing.
+          Ordered rules on the exit code, the program, the command and the first and last 1,000 characters of the failed
+          output choose one cause. A Claude Code call with no exit code (a permission rule, a hook, the user or a guard
+          stopped it) and a search with no match count as not real errors.
         </p>
-        <p>
-          {formatCount(iso.retryPairs)} identical-command retries followed blocks within ten minutes. Changed commands
-          are not counted as retries.
-        </p>
-        <p>
-          {formatCount(iso.sameHeadFollowups)} later calls used the same command head within ten minutes of a block.
-          These may include revised retries or unrelated work.
-        </p>
-        <DataTable
-          caption="Exact retries after each block"
-          rows={Object.entries(iso.retryHistogram)}
-          rowKey={([name]) => name}
-          columns={[
-            { header: 'Later identical commands', value: ([name]) => name },
-            { header: 'Blocks', align: Align.num, value: ([, n]) => formatCount(n) },
-          ]}
-        />
-        <DataTable
-          caption="Literal path candidates (categories can overlap)"
-          rows={Object.entries(iso.paths)}
-          rowKey={([name]) => name}
-          columns={[
-            { header: 'Path class', value: ([name]) => name },
-            { header: 'Blocks', align: Align.num, value: ([, n]) => formatCount(n) },
-          ]}
-        />
-        <DataTable
-          caption="Likely operation"
-          rows={Object.entries(iso.operations)}
-          rowKey={([name]) => name}
-          columns={[
-            { header: 'Operation', value: ([name]) => name },
-            { header: 'Blocks', align: Align.num, value: ([, n]) => formatCount(n) },
-          ]}
-        />
-        <DataTable
-          caption="Projects with isolation blocks"
-          rows={iso.projects}
-          rowKey={(r) => r.project}
-          columns={[
-            { header: 'Project', value: (r) => r.project },
-            { header: 'Blocks', align: Align.num, value: (r) => formatCount(r.failures) },
-          ]}
-        />
-        <p>
-          {formatCount(data.attribution.uncertain ?? 0)} Codex rows have uncertain exit attribution. Matching sequential
-          results support {formatCount(data.attribution.ordinal ?? 0)} batched assignments.{' '}
-          {formatCount(data.attribution.single ?? 0)} have one parsed command and one result.
-        </p>
-        <p className="note">
-          The Mac workflow note says to enter the worktree before starting agents. Literal path checks cannot prove the
-          actual target when a path uses a variable or a symbolic link.
-        </p>
+        <p>The share of a command divides its failures by all its runs in these filters, for both agents.</p>
       </details>
     </ChartCard>
   )

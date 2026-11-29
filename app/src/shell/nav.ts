@@ -13,7 +13,6 @@ import {
   SquareTerminalIcon,
   TrendingUpIcon,
 } from 'lucide-react'
-import { hasExportFiles } from '../gallery/export-files'
 
 /**
  * The old vanilla explorer, served at `/classic/` since U5.
@@ -56,14 +55,8 @@ export type NavPath = (typeof NAV_ITEMS)[number]['to']
 /** The page links of the phone tab bar (`TabBar.tsx`), in tab order. "Ask" and "More" follow them as buttons. */
 export const TAB_PATHS = ['/', '/sessions', '/search'] as const satisfies readonly NavPath[]
 
-/**
- * The pages that the rail and the phone menus show: {@link NAV_ITEMS} without Charts when the build has no chart export files.
- * - Charts shows only exported query results (`app/src/gallery/data/`). Without them the page can only say "No chart data yet". The `/charts` route stays for old links.
- */
-export const RAIL_ITEMS = NAV_ITEMS.filter((item) => item.to !== '/charts' || hasExportFiles)
-
 /** The pages of the phone "More" sheet: every rail page that has no tab, in rail order. The Classic link ({@link CLASSIC_HREF}) follows them. */
-export const MORE_ITEMS = RAIL_ITEMS.filter((item) => !(TAB_PATHS as readonly string[]).includes(item.to))
+export const MORE_ITEMS = NAV_ITEMS.filter((item) => !(TAB_PATHS as readonly string[]).includes(item.to))
 
 /**
  * The rail page that a path belongs to, for the current-page mark of the tab bar. `/session/$id` belongs to Sessions, `/query/$name` to Queries.
@@ -97,11 +90,10 @@ export function routeTitle(pathname: string): string {
   return item?.label ?? 'Page not found'
 }
 
-/** Paths whose data ignores the global filters. The top bar hides the filter bar there, as the old explorer did on Session and SQL (`explorer/public/app.js:105`). Charts shows its own Origin control. Saved items have fixed queries. A dashboard has its own variable bar. Projects shows settings and all-time counts. */
+/** Paths whose data ignores the global filters. The top bar hides the filter bar there, as the old explorer did on Session and SQL (`explorer/public/app.js:105`). Saved items have fixed queries. A dashboard has its own variable bar. Projects shows settings and all-time counts. */
 export const ignoresFilters = (pathname: string): boolean =>
   pathname.startsWith('/session/') ||
   pathname === '/sql' ||
-  pathname === '/charts' ||
   pathname === '/dashboards' ||
   pathname.startsWith('/dashboards/') ||
   pathname === '/saved' ||
@@ -110,10 +102,10 @@ export const ignoresFilters = (pathname: string): boolean =>
 
 /**
  * The top bar note in place of the filter bar on a path that {@link ignoresFilters}, or null for no note.
- * - Charts gets no note: its own Origin control sets the global origin, and the page explains it.
+ * - Settings gets no note: it has no data to filter.
  */
 export const filtersOffNote = (pathname: string): string | null =>
-  ['/charts', '/settings'].includes(pathname) ? null : 'The global filters do not apply to this page.'
+  pathname === '/settings' ? null : 'The global filters do not apply to this page.'
 
 const appBase = import.meta.env.BASE_URL.replace(/\/$/, '')
 

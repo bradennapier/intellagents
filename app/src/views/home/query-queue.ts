@@ -24,7 +24,8 @@ export const HomeSlot = {
 } as const
 export type HomeSlot = (typeof HomeSlot)[keyof typeof HomeSlot]
 
-const ORDER: readonly HomeSlot[] = Object.values(HomeSlot)
+/** The gate order of Home: {@link HomeSlot} in declaration order. */
+export const HOME_SLOTS: readonly HomeSlot[] = Object.values(HomeSlot)
 
 /**
  * Queries of Home that run at one time. The filter bar's `filter_values` can run next to them, so the page never has more than 6 (U20 HOME.md "Load cost").
@@ -33,14 +34,24 @@ const ORDER: readonly HomeSlot[] = Object.values(HomeSlot)
 export const HOME_QUERY_LIMIT = 5
 
 /**
- * The gate behind {@link useQueuedQuery}: a slot may run when fewer than {@link HOME_QUERY_LIMIT} slots before it still wait or run.
+ * The gate behind {@link useQueuedQuery}: a slot may run when fewer than `limit` slots before it in `order` still wait or run.
+ * - Home ({@link HOME_SLOTS}, {@link HOME_QUERY_LIMIT}) and Charts (`gallery/data.ts` `ChartQuery`, `CHART_QUERY_LIMIT`) each make one.
  * - A slot that has not reported yet counts as waiting, so the first render never starts every query at once.
- * - So every slot must have a mounted user on Home, also when its query is off. An off query reports "not pending".
+ * - So every slot must have a mounted user on its page, also when its query is off. An off query reports "not pending".
  */
-export class QueryQueue {
-  private readonly pending = new Map<HomeSlot, boolean>()
+export class QueryQueue<Slot extends string = string> {
+  private readonly pending = new Map<Slot, boolean>()
   private readonly listeners = new Set<() => void>()
   private version = 0
+
+  /**
+   * @param order The slots in load order. A page passes its own list ({@link HOME_SLOTS} on Home).
+   * @param limit The slots that may wait or run before a slot starts ({@link HOME_QUERY_LIMIT} on Home).
+   */
+  constructor(
+    private readonly order: readonly Slot[],
+    private readonly limit: number,
+  ) {}
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -49,20 +60,20 @@ export class QueryQueue {
 
   snapshot = () => this.version
 
-  report(slot: HomeSlot, pending: boolean) {
+  report(slot: Slot, pending: boolean) {
     if (this.pending.get(slot) === pending) return
     this.pending.set(slot, pending)
     this.version += 1
     for (const listener of this.listeners) listener()
   }
 
-  allowed(slot: HomeSlot): boolean {
+  allowed(slot: Slot): boolean {
     let ahead = 0
-    for (const before of ORDER) {
+    for (const before of this.order) {
       if (before === slot) break
       if (this.pending.get(before) ?? true) ahead += 1
     }
-    return ahead < HOME_QUERY_LIMIT
+    return ahead < this.limit
   }
 }
 
@@ -70,10 +81,10 @@ const QueueContext = createContext<QueryQueue | null>(null)
 export const QueryQueueProvider = QueueContext.Provider
 
 /**
- * {@link useSavedQuery} behind the Home gate ({@link QueryQueue}). Outside a provider it runs at once.
+ * {@link useSavedQuery} behind the gate of its page ({@link QueryQueue}). Outside a provider it runs at once.
  * - `enabled: false` takes the slot out of the queue: a card that does not need its query now.
  */
-export function useQueuedQuery(slot: HomeSlot, name: string, options: SavedQueryOptions = {}) {
+export function useQueuedQuery(slot: string, name: string, options: SavedQueryOptions = {}) {
   const queue = useContext(QueueContext)
   useSyncExternalStore(queue?.subscribe ?? noSubscribe, queue?.snapshot ?? zero)
   const wanted = options.enabled ?? true

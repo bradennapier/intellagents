@@ -2,12 +2,6 @@ import type { TreeRow } from '../data'
 import { projectLabel, sum } from '../format'
 import { Origin } from '../search'
 
-export const ORIGIN_OPTIONS = [
-  { value: Origin.interactive, label: 'Interactive' },
-  { value: Origin.automated, label: 'Automated' },
-  { value: Origin.all, label: 'All' },
-] as const
-
 /** Adjective for a takeaway sentence: "interactive session trees". Empty for both origins. */
 export function originNoun(origin: Origin): string {
   if (origin === Origin.interactive) return 'interactive'

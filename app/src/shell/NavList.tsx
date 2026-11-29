@@ -4,7 +4,7 @@ import { MessageSquareTextIcon, PinIcon } from 'lucide-react'
 import { setDockOpen, useDockOpen } from './agent-context'
 import { DOCK_ID } from './dock/Dock'
 import { MAX_RAIL_PINS, usePinnedDashboards } from '../views/dashboards/pins'
-import { NavGroup, navOwner, RAIL_ITEMS } from './nav'
+import { NAV_ITEMS, NavGroup, navOwner } from './nav'
 
 /**
  * The rail "Ask" entry: opens and closes the docked chat panel next to the page, the same panel and the same toggle as the top bar "Ask" button (`TopBar.tsx`).
@@ -50,7 +50,7 @@ export function NavList({ onNavigate }: { onNavigate?: () => void }) {
             {group}
           </p>
           <ul className="nav-list" aria-labelledby={`${labelId}-${group}`}>
-            {RAIL_ITEMS.filter((item) => item.group === group).map((item) => (
+            {NAV_ITEMS.filter((item) => item.group === group).map((item) => (
               <li key={item.to}>
                 <Link
                   to={item.to}

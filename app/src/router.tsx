@@ -8,7 +8,6 @@ import {
   stripSearchParams,
 } from '@tanstack/react-router'
 import { validateAskSearch } from './ask/search'
-import { loadGalleryData } from './gallery/data'
 import { GalleryPage } from './gallery/GalleryPage'
 import { GALLERY_SEARCH_DEFAULTS, validateGallerySearch } from './gallery/search'
 import { validateSavedSearch } from './saved/search'
@@ -129,16 +128,13 @@ export const sqlRoute = createRoute({
   component: SqlPage,
 })
 
-/** The chart gallery. Every chart toggle is a typed search param; its `origin` is the global filter. */
+/** The chart gallery: live saved queries with the global filters. Every chart toggle is a typed search param. */
 export const chartsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/charts',
   validateSearch: validateGallerySearch,
   search: { middlewares: [stripSearchParams(GALLERY_SEARCH_DEFAULTS)] },
-  loader: loadGalleryData,
-  staleTime: Number.POSITIVE_INFINITY,
   component: GalleryPage,
-  pendingComponent: () => <LoadingView label="Loading the data files" />,
   errorComponent: RouteErrorView,
 })
 
