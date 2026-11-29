@@ -149,3 +149,17 @@ class CollectorPaths(unittest.TestCase):
         idb = importlib.util.module_from_spec(importlib.util.spec_from_loader('idb_paths', loader))
         loader.exec_module(idb)
         self.assertEqual(cli.INSTALLED_COLLECTOR.relative_to(Path.home()), idb.installed_script().relative_to(idb.HOME))
+
+
+class MigrateOrderTest(unittest.TestCase):
+    """migrate applies some schema files before the MV loop (an MV needs its target table) and leaves them out of the glob loop."""
+
+    def test_the_mv_list_and_the_files_before_the_mvs(self):
+        import inspect
+        self.assertEqual(stack.MVS, ('parts', 'usage', 'agents', 'links', 'workflow_events', 'media'))
+        source = inspect.getsource(stack.migrate)
+        before_mvs = source.split('for name in MVS:')[0]
+        first = re.findall(r"stack/sql/([0-9]{3}-[a-z-]+\.sql)", before_mvs)
+        self.assertEqual(first, ['001-schema.sql', '095-worktree-name.sql', '099-media.sql'])
+        skipped = re.findall(r"'([^']+\.sql)'", re.search(r'if path\.name not in \(([^)]*)\)', source).group(1))
+        self.assertEqual(skipped, first)
