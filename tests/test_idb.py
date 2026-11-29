@@ -1642,6 +1642,113 @@ class T3Links(Base):
         sqlite3.connect(path).close()
         self.assertEqual(list(idb.t3_links(path)), [])
 
+    def launch_fixture(self):
+        """The base fixture plus a sender thread S and threads that its messages start (t3_thread_launch).
+        - S has 3 native sessions whose run ranges overlap (runs 17-491 and 24-360). Run 30 is in both. at_run picks codex-s2,
+          the runs table names claude-s3: the runs table is exact.
+        - mcp:launch:k is launched by S. W (web) and N (no sender) get no launch link. D has a subagents row, so the subagents rule covers it."""
+        path, db = self.fixture()
+        db.executescript('''
+          CREATE TABLE orchestration_v2_projection_messages(message_id, thread_id, run_id, role, created_at, payload_json);
+          CREATE TABLE orchestration_v2_projection_runs(run_id, thread_id, provider_thread_id);''')
+
+        def native(thread, driver, first, last, native_id, created):
+            db.execute('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                       (f'pt-{native_id}', thread, driver, driver, first, last, json.dumps({'nativeThreadRef': {'driver': driver, 'nativeId': native_id}, 'createdAt': created}), created))
+
+        def thread(thread_id, source):
+            db.execute('INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?)',
+                       (thread_id, 'p', f'Title {thread_id}', json.dumps({'creationSource': source, 'lineage': {'parentThreadId': None, 'relationshipToParent': None}}), '2026'))
+
+        def message(message_id, thread_id, created, run=None, sender=None):
+            body = {'id': message_id, 'threadId': thread_id, 'text': 'invented text', 'createdAt': created}
+            if sender:
+                body['senderThreadId'] = sender
+            db.execute('INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, ?, ?, ?)',
+                       (message_id, thread_id, run, 'user' if sender else 'assistant', created, json.dumps(body)))
+
+        native('S', 'claudeAgent', 1, 16, 'claude-s1', '2026-11-17T01:00:00.000Z')
+        native('S', 'codex', 17, 491, 'codex-s2', '2026-11-17T02:00:00.000Z')
+        native('S', 'claudeAgent', 24, 360, 'claude-s3', '2026-11-17T03:00:00.000Z')
+        native('mcp:launch:k', 'claudeAgent', 1, 2, 'claude-kid', '2026-11-17T04:00:05.000Z')
+        native('W', 'claudeAgent', 1, 1, 'claude-web', '2026-11-17T04:10:00.000Z')
+        native('N', 'claudeAgent', 1, 1, 'claude-none', '2026-11-17T04:20:00.000Z')
+        native('D', 'codex', 1, 1, 'codex-d', '2026-11-17T04:30:00.000Z')
+        thread('S', 'web')
+        for thread_id in ('mcp:launch:k', 'N', 'D'):
+            thread(thread_id, 'mcp')
+        thread('W', 'web')
+        message('s-30', 'S', '2026-11-17T04:00:00.000Z', run='run:thread:S:ordinal:30')
+        message('s-40', 'S', '2026-11-17T05:00:00.000Z', run='run:thread:S:ordinal:40')
+        message('mcp:launch:k', 'mcp:launch:k', '2026-11-17T04:00:01.000Z', sender='S')
+        message('k-2', 'mcp:launch:k', '2026-11-17T04:00:09.000Z', run='run:thread:mcp:launch:k:ordinal:1')
+        message('w-1', 'W', '2026-11-17T04:10:00.000Z', sender='S')
+        message('n-1', 'N', '2026-11-17T04:20:00.000Z')
+        message('d-1', 'D', '2026-11-17T04:30:00.000Z', sender='S')
+        db.execute('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?)', ('run:thread:S:ordinal:30', 'S', 'pt-claude-s3'))
+        db.execute('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?)', ('run:thread:S:ordinal:40', 'S', 'pt-codex-s2'))
+        db.execute('INSERT INTO orchestration_v2_projection_subagents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                   ('node:d', 'S', 'run:thread:S:ordinal:30', 'D', 'app_owned', 'completed', 'codex', '2026-11-17T04:30:00.000Z', '', '{}'))
+        db.commit()
+        return path, db
+
+    def launch_links(self, db_change=None):
+        path, db = self.launch_fixture()
+        try:
+            if db_change:
+                db.executescript(db_change)
+                db.commit()
+            return list(idb.t3_links(path))
+        finally:
+            db.close()
+
+    def test_launched_thread_links_to_the_session_that_the_runs_table_names(self):
+        links = self.launch_links()
+        launched = [r for r in links if r['detail'].get('origin') == 'sender']
+        self.assertEqual(len(launched), 1)
+        link = launched[0]
+        self.assertEqual((link['kind'], link['child_id'], link['parent_id'], link['spawn_ref'], link['ts'], link['source']),
+                         (idb.LinkKind.DELEGATED, 'claude-kid', 'claude-s3', 'mcp:launch:k', '2026-11-17T04:00:01.000Z', 't3-code'))
+        self.assertEqual({k: link['detail'][k] for k in ('parent_thread', 'child_thread', 'title', 'driver', 'provider')},
+                         {'parent_thread': 'S', 'child_thread': 'mcp:launch:k', 'title': 'Title mcp:launch:k', 'driver': 'claudeAgent', 'provider': 'claude'})
+        self.assertNotIn('invented text', json.dumps(links))
+
+    def test_launch_parent_falls_back_to_the_run_ranges_without_the_runs_table(self):
+        link = next(r for r in self.launch_links('DROP TABLE orchestration_v2_projection_runs') if r['detail'].get('origin') == 'sender')
+        self.assertEqual(link['parent_id'], 'codex-s2')
+
+    def test_launch_run_whose_session_has_no_native_id_gives_no_link_yet(self):
+        links = self.launch_links("UPDATE orchestration_v2_projection_runs SET provider_thread_id = 'pt-unknown' WHERE run_id = 'run:thread:S:ordinal:30'")
+        self.assertEqual([r for r in links if r['detail'].get('origin') == 'sender'], [])
+
+    def test_only_agent_threads_with_a_sender_and_no_other_link_get_a_launch_link(self):
+        links = self.launch_links()
+        children = {r['child_id'] for r in links}
+        self.assertNotIn('claude-web', children)
+        self.assertNotIn('claude-none', children)
+        self.assertEqual([(r['kind'], r['detail'].get('origin')) for r in links if r['child_id'] == 'codex-d'], [(idb.LinkKind.DELEGATED, 'app_owned')])
+
+    def test_state_file_without_the_messages_table_gives_no_launch_links(self):
+        path, db = self.fixture()
+        try:
+            links = list(idb.t3_links(path))
+        finally:
+            db.close()
+        self.assertEqual(len(links), 6)
+        self.assertFalse([r for r in links if r['detail'].get('origin') == 'sender'])
+
+    def test_launch_link_ships_once(self):
+        path, db = self.launch_fixture()
+        post = FakePost()
+        try:
+            with patch.object(idb, 'HOME', self.tmp), patch.object(idb.platform, 'system', return_value='Linux'):
+                idb.ship_metadata(self.state, 'test', 'pw', post)
+                self.assertEqual(idb.ship_metadata(self.state, 'test', 'pw', post), 0)
+        finally:
+            db.close()
+        rows = [r for r in post.rows if r['harness'] == 'link' and r['session_id'] == 'claude-kid']
+        self.assertEqual([(r['parent_session_id'], json.loads(r['line'])['detail']['origin']) for r in rows], [('claude-s3', 'sender')])
+
     def test_links_ship_as_link_rows_once(self):
         from unittest.mock import patch
         path, db = self.fixture()

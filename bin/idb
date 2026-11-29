@@ -548,7 +548,7 @@ class LinkKind:
     SUBAGENT = 'subagent'  # a native subagent (Claude Agent or Task call, Codex spawned thread), or T3 Code's copy of one
     WORKFLOW = 'workflow'  # a Workflow run under the session whose Workflow call launched it
     WORKFLOW_AGENT = 'workflow_agent'  # an agent under its Workflow run
-    DELEGATED = 'delegated'  # a T3 Code task (delegate_task) that started a new native session
+    DELEGATED = 'delegated'  # a new T3 Code thread that another thread started: a delegate_task task, a lineage child or a t3_thread_launch thread
     CONTINUATION = 'continuation'  # a later native session of the same T3 Code thread (provider switch, new session)
 
 
@@ -568,7 +568,12 @@ def t3_links(path):
     - The parent of both: the native session of the parent thread whose run ordinals hold the row's run, else its first one.
     - A thread with more than one native session: kind continuation, from its first native session to each later one.
     - A thread lineage parent that no subagents row covers: kind delegated, between the first native sessions.
-    A table or column that an older T3 Code lacks gives no links."""
+    - A thread that an agent made through MCP (creationSource mcp, as t3_thread_launch does) with no lineage parent and no subagents row,
+      whose first message names a sender thread (senderThreadId): kind delegated, origin sender, child = its first native session.
+      The parent is the sender session that ran the sender's latest message at or before that first message: the runs table names the
+      run's provider session; at_run is the fallback when the table or the row is missing. A run whose session has no native id yet gives no
+      link, because a shipped link with a wrong parent stays (parent_id is in the key).
+    A table or column that an older T3 Code lacks gives no links. Only ids are read from the messages table, never message text."""
     if not path.is_file():
         return
     with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
@@ -595,13 +600,15 @@ def t3_links(path):
                 return default
 
         threads = {}  # thread id -> native sessions [(first run, last run, native id, driver, created)], in run order
+        by_provider = {}  # provider thread id -> its native session tuple
         for row in rows('orchestration_v2_projection_provider_threads'):
             data = payload(row)
             ref = data.get('nativeThreadRef') if isinstance(data.get('nativeThreadRef'), dict) else {}
             if ref.get('nativeId'):
                 driver = row.get('driver') or data.get('driver') or ref.get('driver') or ''
-                threads.setdefault(row['thread_id'], []).append((ordinal(row.get('first_run_ordinal'), 1 << 60), ordinal(row.get('last_run_ordinal'), 1 << 60),
-                                                                 ref['nativeId'], driver, data.get('createdAt') or ''))
+                session = (ordinal(row.get('first_run_ordinal'), 1 << 60), ordinal(row.get('last_run_ordinal'), 1 << 60), ref['nativeId'], driver, data.get('createdAt') or '')
+                threads.setdefault(row['thread_id'], []).append(session)
+                by_provider[row.get('provider_thread_id')] = session
         for sessions in threads.values():
             sessions.sort(key=lambda s: (s[0], s[4]))
 
@@ -614,6 +621,17 @@ def t3_links(path):
                 if match and session[0] <= int(match[1]) <= session[1]:
                     return session
             return first(thread)
+
+        def one(query, *args):
+            try:
+                return db.execute(query, args).fetchone()
+            except sqlite3.Error:
+                return None
+
+        def run_session(thread, run_id):
+            """The native session that ran a run, or None while its provider session has no native id. Ranges can overlap, so at_run is only the fallback."""
+            row = one('SELECT provider_thread_id FROM orchestration_v2_projection_runs WHERE run_id = ?', run_id)
+            return at_run(thread, run_id) if row is None else by_provider.get(row[0])
 
         def link(child, parent, kind, spawn_ref, ts, **detail):
             if child and parent and child != parent:
@@ -665,6 +683,23 @@ def t3_links(path):
                                   parent_thread=parent_thread, child_thread=row['thread_id'], origin='lineage', relationship=lineage.get('relationshipToParent') or '',
                                   title=row.get('title') or '',
                                   driver=child[3] if child else '', provider=T3_PROVIDERS.get(child[3], child[3]) if child else ''))
+        covered = {child_thread for _, child_thread in pairs}
+        for row in thread_rows:
+            data = payload(row)
+            lineage = data.get('lineage') if isinstance(data.get('lineage'), dict) else {}
+            if data.get('creationSource') != 'mcp' or lineage.get('parentThreadId') or row['thread_id'] in covered:
+                continue
+            opening = one("SELECT json_extract(payload_json, '$.senderThreadId'), created_at FROM orchestration_v2_projection_messages "
+                          'WHERE thread_id = ? ORDER BY created_at, message_id LIMIT 1', row['thread_id'])
+            sender = opening[0] if opening else None
+            if not isinstance(sender, str) or not sender or sender == row['thread_id']:
+                continue
+            latest = one('SELECT run_id FROM orchestration_v2_projection_messages WHERE thread_id = ? AND created_at <= ? AND run_id IS NOT NULL '
+                         'ORDER BY created_at DESC, message_id DESC LIMIT 1', sender, opening[1])
+            parent, child = run_session(sender, latest[0]) if latest else first(sender), first(row['thread_id'])
+            found.append(link(child[2] if child else '', parent[2] if parent else '', LinkKind.DELEGATED, row['thread_id'], opening[1],
+                              parent_thread=sender, child_thread=row['thread_id'], origin='sender', title=row.get('title') or '',
+                              driver=child[3] if child else '', provider=T3_PROVIDERS.get(child[3], child[3]) if child else ''))
     yield from (record for record in found if record)
 
 
