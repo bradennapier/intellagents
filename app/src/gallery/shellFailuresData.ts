@@ -42,6 +42,8 @@ const ACTIONS: Readonly<Record<string, string>> = {
     'Give a long command a timeout that fits, or run it in the background and read its output later.',
   [ShellCause.NoExitCode]:
     'Check the permission rules and the hooks that stopped these calls. These calls did not run.',
+  [ShellCause.ShellQuoting]:
+    'Put quotes around each word that starts with = and around each glob pattern. In zsh, these words stop or skip the command.',
   [ShellCause.NoMatch]: 'No change needed: a search with no match is an expected result.',
   [ShellCause.CommandNotFound]:
     'Install the program, or call it through the package runner of the project (for example pnpm exec).',
@@ -49,12 +51,17 @@ const ACTIONS: Readonly<Record<string, string>> = {
   [ShellCause.TypeOrBuild]: 'Run the type check or the build after each change, and fix the first error first.',
   [ShellCause.LintOrFormat]: 'Run the formatter and the linter with their fix options before the commit.',
   [ShellCause.GitRefused]: 'Pull or rebase before a push, and check the branch and the working tree first.',
-  [ShellCause.PermissionDenied]: 'Check the file mode and the user. Do not run the command with more rights.',
+  [ShellCause.ResourceLimit]:
+    'Stop old processes and watchers, or free disk space and memory. Then run the command again.',
+  [ShellCause.PermissionDenied]:
+    'Check the file mode, the user and the sandbox rules. Do not run the command with more rights.',
   [ShellCause.PathMissing]: 'Check the path before the command runs, and use paths from the working folder.',
   [ShellCause.Network]: 'Start the service first, or check the address and the network.',
   [ShellCause.ScriptError]: 'Read the last lines of the error. Fix the script, or check its input.',
   [ShellCause.Killed]: 'Check the memory use, or split the command into smaller steps.',
   [ShellCause.SyntaxOrUsage]: 'Read the usage line of the program. Check the options and the quotes.',
+  [ShellCause.NoErrorText]:
+    'The command printed no error text. Run each step of the chain alone to find the step that fails.',
 }
 
 /** The action for a cause, or the advice to read the examples ({@link ShellCause.Other}). */
