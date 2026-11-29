@@ -131,6 +131,19 @@ import {
   USAGE_ERROR_KEYS,
   usageLabel,
 } from './task-notice'
+import {
+  childThreadOf,
+  linkTitle,
+  parseSender,
+  T3Group,
+  type T3Tool,
+  t3Failed,
+  t3Json,
+  t3Status,
+  t3Summary,
+  t3Tool,
+  targetThreadOf,
+} from './t3-tools'
 import { commandForTool, fencedSource, shellResult, terminalText } from './tool-content'
 import { parseUnifiedDiff } from './unified-diff'
 import {
@@ -1023,7 +1036,14 @@ function inputPreview(input: Record<string, unknown>): string {
   return Object.values(input).find((value): value is string => typeof value === 'string' && value !== '') ?? ''
 }
 
-function GenericCard({ row, input, result, error, chips }: CardProps) {
+/** The head of a {@link GenericCard} that another card sets: its name, its one-line preview and its own badges, in place of the tool name and the MCP source chip. */
+interface GenericHead {
+  name: ReactNode
+  preview: string
+  badges: ReactNode
+}
+
+function GenericCard({ row, input, result, error, chips, head }: CardProps & { head?: GenericHead }) {
   const mcp = row.tool_name.startsWith(MCP_PREFIX)
   const look = mcp
     ? ToolLook.Mcp
@@ -1038,13 +1058,13 @@ function GenericCard({ row, input, result, error, chips }: CardProps) {
     <ToolShell
       row={row}
       look={look}
-      name={<UseTool name={row.tool_name} />}
-      preview={oneLine(input ? inputPreview(input) : row.tool_input, 120)}
+      name={head ? head.name : <UseTool name={row.tool_name} />}
+      preview={oneLine(head ? head.preview : input ? inputPreview(input) : row.tool_input, 120)}
       error={error}
       open={error && (result?.lines ?? 0) <= 40}
       badges={
         <>
-          <SourceChip name={row.tool_name} />
+          {head ? head.badges : <SourceChip name={row.tool_name} />}
           {chips}
           {error ? (
             <span className="badge" data-tone="error">
@@ -1451,6 +1471,278 @@ function WorkflowCard({ row, result, error, run }: CardProps & { run: TreeNode }
   )
 }
 
+/* ---------- T3 Code tools (docs/specs/t3-tools-reader) ---------- */
+
+/** The props of a T3 Code card: the call's tool and group, and the JSON of its result (null for a cut or plain result). */
+type T3CardProps = CardProps & { call: T3Tool; json: Record<string, unknown> | null }
+
+/** The "T3 Code" chip of a T3 Code card head. It replaces the MCP source chip, which names the server with a native tooltip. */
+function T3Chip() {
+  return <Chip mono>T3 Code</Chip>
+}
+
+/** A link to another node of this tree, with its harness mark and the tree drawer's preview card. */
+function NodeLink({ node, children }: { node: TreeNode; children: ReactNode }) {
+  const context = useReader()
+  return (
+    <TreeNodePreview node={node}>
+      <Link
+        to="/session/$id"
+        params={{ id: context.routeId }}
+        search={nodeSearch(node.session_id, context.defaultNode)}
+      >
+        <HarnessMark harness={node.harness} title /> {children}
+      </Link>
+    </TreeNodePreview>
+  )
+}
+
+/** "Thread <id> is not in this session tree.": a thread that a call names but the tree does not hold. */
+function OtherThread({ thread }: { thread: string }) {
+  return (
+    <p className="t-muted">
+      Thread <code>{thread}</code> is not in this session tree.
+    </p>
+  )
+}
+
+/** The recorded result of a T3 Code call in a closed fold. */
+function T3ResultFold({ result }: { result: ToolResult | null }) {
+  return (
+    <details className="disclose t-fold">
+      <summary>Result{result ? `, ${countOf(result.lines, 'line', 'lines')}` : ''}</summary>
+      <ToolOutput result={result} label="Result" />
+    </details>
+  )
+}
+
+/**
+ * `delegate_task`, `t3_thread_launch`, `create_threads`: the agent card of the session that the call started.
+ * - The result names the new thread (`childThreadId` or `threadId`). With its node in the tree, the card opens and shows the node's mark, model, preview and "read here" panel, as {@link AgentCard} does.
+ * - Inside a subagent read in place, or without a node, it shows the title, the task and the thread id.
+ */
+function T3ChildCard({ row, input, result, error, chips, call, json }: T3CardProps) {
+  const context = useReader()
+  const thread = childThreadOf(json)
+  const child = thread ? context.threads.get(thread) : undefined
+  const rich = Boolean(child) && !context.nested
+  const summary = t3Summary(call, input, json)
+  const title = str(input?.title) || linkTitle(json) || (child ? nodeName(child) : '')
+  const task = str(input?.task) || str(input?.message)
+  const status = t3Status(json)
+  return (
+    <ToolShell
+      row={row}
+      look={ToolLook.Agent}
+      name={summary.action}
+      mark={child ? <HarnessMark harness={child.harness} title /> : undefined}
+      preview={title}
+      error={error}
+      open={error || rich}
+      className="agent-card"
+      badges={
+        <>
+          <T3Chip />
+          {status ? <Chip>{status}</Chip> : null}
+          {child?.model ? <Chip mono>{child.model}</Chip> : null}
+          {chips}
+        </>
+      }
+    >
+      {title ? <p className="tcard-desc">{title}</p> : null}
+      {child && rich ? <SubagentPreview child={child} /> : null}
+      {task ? (
+        <details className="disclose t-fold">
+          <summary>
+            {input?.task ? 'Task' : 'First message'}, {countOf(lineCount(task), 'line', 'lines')}
+          </summary>
+          <p className="plain">{task}</p>
+        </details>
+      ) : null}
+      {child && rich ? <SubagentInline child={child} /> : thread && !child ? <OtherThread thread={thread} /> : null}
+      <T3ResultFold result={result} />
+    </ToolShell>
+  )
+}
+
+/** `t3_thread_send`: the message, its mode and delivery, and a link to the receiving session when the tree holds its thread. */
+function T3MessageCard({ row, input, result, error, chips, call, json }: T3CardProps) {
+  const context = useReader()
+  const thread = targetThreadOf(input, json)
+  const target = thread ? context.threads.get(thread) : undefined
+  const title = (target ? nodeName(target) : '') || linkTitle(json) || thread
+  const message = str(input?.message)
+  const mode = str(input?.mode)
+  const delivery = str(json?.delivery)
+  return (
+    <ToolShell
+      row={row}
+      look={ToolLook.Agent}
+      name={t3Summary(call, input, json).action}
+      preview={title}
+      error={error}
+      open={error}
+      badges={
+        <>
+          <T3Chip />
+          {mode ? <Chip>{mode}</Chip> : null}
+          {delivery ? <Chip>{delivery}</Chip> : null}
+          {chips}
+        </>
+      }
+    >
+      {message ? <ClampedMarkdown text={message} lines={TEXT_CLAMP_LINES} breaks subject="of the message" /> : null}
+      {target && !context.nested ? (
+        <div className="agent-actions">
+          <NodeLink node={target}>Open the receiving session</NodeLink>
+        </div>
+      ) : thread && !target ? (
+        <OtherThread thread={thread} />
+      ) : null}
+      <T3ResultFold result={result} />
+    </ToolShell>
+  )
+}
+
+/** `request_secret`: the label, the reason, the delivery and the status. It never shows the recorded input or result, which can hold the secret. */
+function T3SecretCard({ row, input, error, chips, call, json }: T3CardProps) {
+  const summary = t3Summary(call, input, json)
+  const reason = str(input?.reason)
+  const delivery = str(input?.delivery)
+  const status = t3Status(json)
+  return (
+    <ToolShell
+      row={row}
+      look={ToolLook.Mcp}
+      name={summary.action}
+      preview={summary.subject}
+      error={error}
+      open={false}
+      badges={
+        <>
+          <T3Chip />
+          {delivery ? <Chip>{delivery}</Chip> : null}
+          {status ? <Chip>{status}</Chip> : null}
+          {chips}
+        </>
+      }
+    >
+      {reason ? <p className="tcard-desc">{reason}</p> : null}
+      <p className="t-muted">This card does not show the secret, the recorded input or the result.</p>
+    </ToolShell>
+  )
+}
+
+/** `send_to_user`: the message as the user saw it, as Markdown with the reader's plugins, which show raw HTML as text. Open by default. */
+function T3UserMessageCard({ row, input, result, error, chips, call, json }: T3CardProps) {
+  const message = str(input?.message)
+  return (
+    <ToolShell
+      row={row}
+      look={ToolLook.Mcp}
+      name={t3Summary(call, input, json).action}
+      preview={oneLine(message, 120)}
+      error={error}
+      open
+      badges={
+        <>
+          <T3Chip />
+          {chips}
+        </>
+      }
+    >
+      {message ? <ClampedMarkdown text={message} lines={TEXT_CLAMP_LINES} subject="of the message" /> : null}
+      <T3ResultFold result={result} />
+    </ToolShell>
+  )
+}
+
+/** `html_preview`, `html_render`: the title or path, the size, the HTML source as folded code (never rendered), the result and its images. */
+function T3PageCard({ row, input, result, error, chips, call, json }: T3CardProps) {
+  const summary = t3Summary(call, input, json)
+  const html = str(input?.html)
+  const path = str(input?.path)
+  const width = typeof input?.width === 'number' ? input.width : null
+  const height = typeof input?.height === 'number' ? input.height : null
+  return (
+    <ToolShell
+      row={row}
+      look={ToolLook.Mcp}
+      name={summary.action}
+      preview={summary.subject || oneLine(html, 120)}
+      error={error}
+      open={error}
+      badges={
+        <>
+          <T3Chip />
+          {width !== null && height !== null ? <Chip>{`${formatNumber(width)} × ${formatNumber(height)}`}</Chip> : null}
+          {chips}
+        </>
+      }
+    >
+      {html ? (
+        <Section
+          label={`HTML source, ${countOf(lineCount(html), 'line', 'lines')}`}
+          copy={{ text: html, label: 'Copy the HTML source' }}
+        >
+          <FoldedCode text={html} keep={24} className="code" colors={{ lang: CodeLang.Html }} />
+        </Section>
+      ) : path ? (
+        <p>
+          File <code>{path}</code>
+        </p>
+      ) : null}
+      <InputCut row={row} />
+      <ToolOutput result={result} />
+      <ToolResultMedia row={row} />
+    </ToolShell>
+  )
+}
+
+/** Every other T3 Code call: the action and subject in the head, a status chip, and the input and result of {@link GenericCard}. */
+function T3ToolCard({ call, json, ...props }: T3CardProps) {
+  const summary = t3Summary(call, props.input, json)
+  const status = t3Status(json)
+  return (
+    <GenericCard
+      {...props}
+      head={{
+        name: summary.action,
+        preview: summary.subject,
+        badges: (
+          <>
+            <T3Chip />
+            {status ? <Chip>{status}</Chip> : null}
+          </>
+        ),
+      }}
+    />
+  )
+}
+
+/**
+ * A T3 Code tool call (`mcp__t3-code__<tool>`), in a Claude Code or a Codex transcript: the card of its group ({@link T3Group}).
+ * - A result with `_tag` marks the card as failed: a Codex direct call has no error flag of its own.
+ */
+function T3Card(props: CardProps & { call: T3Tool }) {
+  const json = useMemo(() => (props.result ? t3Json(props.result.text) : null), [props.result])
+  const shared: T3CardProps = { ...props, json, error: props.error || t3Failed(json) }
+  switch (props.call.group) {
+    case T3Group.ChildAgents:
+      return <T3ChildCard {...shared} />
+    case T3Group.ThreadMessages:
+      return <T3MessageCard {...shared} />
+    case T3Group.Secrets:
+      return <T3SecretCard {...shared} />
+    case T3Group.MessageToUser:
+      return <T3UserMessageCard {...shared} />
+    case T3Group.RenderedPages:
+      return <T3PageCard {...shared} />
+    default:
+      return <T3ToolCard {...shared} />
+  }
+}
+
 interface CardProps {
   row: TranscriptRow
   input: Record<string, unknown> | null
@@ -1486,6 +1778,8 @@ function ToolCard({ row }: { row: TranscriptRow }) {
   if (name === ToolName.Write) return <WriteCard {...props} />
   if ((name === ToolName.Read || name === ToolName.ReadFile) && input) return <ReadCard {...props} />
   if ((name === ToolName.Grep || name === ToolName.Glob) && input) return <SearchCard {...props} />
+  const t3 = t3Tool(name)
+  if (t3) return <T3Card {...props} call={t3} />
   const child = context.children.get(row.tool_call_id)
   if (child && isWorkflow(child)) return <WorkflowCard {...props} run={child} />
   if (name === ToolName.Agent || name === ToolName.Task || child) return <AgentCard {...props} />
@@ -2243,16 +2537,31 @@ function TextPart({ row }: { row: TranscriptRow }) {
   if (text && (prompt || reply)) {
     const cardLook = prompt ? EventLook.Prompt : EventLook.Reply
     const question = prompt ? pairs.questionOf.get(row.n) : undefined
+    /** A message from another T3 Code thread (`t3_thread_send`, a launch): the head names the sender, and Formatted drops the prefix. Raw keeps it. */
+    const sender = prompt ? parseSender(text) : null
+    const senderNode = sender ? context.threads.get(sender.thread) : undefined
+    const body = sender ? sender.body : text
     /** The Formatted view hides the T3 Code attachment markup. The attachments show in the gallery under the text, and Raw keeps the markup. */
-    const formattedText = userMedia ? promptBodyOf(text) : text
+    const formattedText = userMedia ? promptBodyOf(body) : body
     return (
       <div className={`tbox ${prompt ? 'prompt' : 'reply'}`} data-kind={cardLook.kind}>
         <CardHead
           row={row}
-          label={question !== undefined ? 'Answer' : label}
+          label={
+            question !== undefined
+              ? 'Answer'
+              : sender
+                ? `Message from ${senderNode ? nodeName(senderNode) : 'a T3 Code thread'}`
+                : label
+          }
           look={cardLook}
           extra={
             <>
+              {sender && senderNode && !context.nested ? (
+                <NodeLink node={senderNode}>Open the sending session</NodeLink>
+              ) : sender && !senderNode ? (
+                <Chip mono>{sender.thread}</Chip>
+              ) : null}
               {question !== undefined ? (
                 <button type="button" className="link-button" onClick={() => context.goToN(question)}>
                   Go to the question
