@@ -140,8 +140,12 @@ export const queryClient = new QueryClient({
 /** Query keys. Each key holds the projected params, so a filter change that a query ignores never refetches it. */
 export const dataKeys = {
   catalog: ['catalog'] as const,
+  /**
+   * The key prefix of every run of one saved query, for all params and pages. Pass it to `cancelQueries`.
+   */
+  savedQuery: (name: string) => ['query', name] as const,
   query: (name: string, params: Readonly<Record<string, ParamValue>>, page: number) =>
-    ['query', name, params, page] as const,
+    [...dataKeys.savedQuery(name), params, page] as const,
 }
 
 /** Every saved query by name. The list changes only when `queries/*.sql` changes, so it never goes stale in a tab. */

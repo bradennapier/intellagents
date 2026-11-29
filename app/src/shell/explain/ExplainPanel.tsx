@@ -1,8 +1,9 @@
 import './explain.css'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { XIcon } from 'lucide-react'
 import { type MouseEvent, type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { useGlobalFilters, useSavedQuery } from '../../data/client'
+import { dataKeys, useGlobalFilters, useSavedQuery } from '../../data/client'
 import { SessionLink } from '../../data/session-links'
 import { formatCompact, formatNumber, toNumber } from '../../data/format'
 import { GROUP_LABELS } from '../../data/labels'
@@ -142,7 +143,7 @@ function ExplainSheet({ slice, shown, pending, onClose }: ExplainFormProps) {
       >
         {shown?.when ? <p className="explain-when">{shown.when}</p> : null}
         {shown ? <FilterAction slice={shown} pending={pending} /> : null}
-        {shown ? <ExplainBody key={sliceKey(shown)} slice={shown} /> : null}
+        {shown ? <ExplainBody key={sliceKey(shown)} slice={shown} open={slice !== null} /> : null}
       </div>
     </Sheet>
   )
@@ -185,14 +186,25 @@ function ExplainDialog({ slice, shown, pending, onClose }: ExplainFormProps) {
       </header>
       {shown?.when ? <p className="explain-when">{shown.when}</p> : null}
       {shown ? <FilterAction slice={shown} pending={pending} /> : null}
-      {shown ? <ExplainBody key={sliceKey(shown)} slice={shown} /> : null}
+      {shown ? <ExplainBody key={sliceKey(shown)} slice={shown} open={slice !== null} /> : null}
     </dialog>
   )
 }
 
-function ExplainBody({ slice }: { slice: ExplainSlice }) {
+/**
+ * The result of `explain_slice` for one slice.
+ * - It stays mounted while the panel closes, so the exit motion keeps the last result ({@link ExplainPanel}).
+ * - A mounted body keeps its query alive, and TanStack Query stops a fetch only when its last observer unmounts. So a close turns the query off and cancels a running `explain_slice` fetch.
+ *   - The cancel aborts the browser request. The explorer then stops the ClickHouse query (`explorer/lib/app.mjs`, `cancel_http_readonly_queries_on_client_close`).
+ * @param open false while the panel closes and after it closed.
+ */
+function ExplainBody({ slice, open }: { slice: ExplainSlice; open: boolean }) {
   const params = useMemo(() => ({ group: slice.dim, value: slice.value, ...slice.extra }), [slice])
-  const result = useSavedQuery(EXPLAIN_QUERY, { params })
+  const result = useSavedQuery(EXPLAIN_QUERY, { params, enabled: open })
+  const client = useQueryClient()
+  useEffect(() => {
+    if (!open) void client.cancelQueries({ queryKey: dataKeys.savedQuery(EXPLAIN_QUERY) })
+  }, [open, client])
   const error = result.error ?? result.catalogError
   if (error) {
     return (
