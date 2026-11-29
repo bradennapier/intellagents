@@ -127,7 +127,7 @@ Test setup:
 
 ## Validation
 
-The commands come from the `app/package.json` scripts `test`, `typecheck` and `build`, the `explorer/package.json` script `test` (`node --test .`), the root script `fmt:check` (`vp fmt --check`) and the CONTRIBUTING.md table. The command for `verified-identity.test.mjs` is in neither: `docs/passkeys.md:34` uses it, and `node --test .` does not run that file (`explorer/test.mjs` lists the files that it runs).
+The commands come from the `app/package.json` scripts `test`, `typecheck` and `build`, the `explorer/package.json` script `test` (`node --test .`), the root script `fmt:check` (`vp fmt --check`) and the CONTRIBUTING.md table. The command for `verified-identity.test.mjs` is in neither: `docs/passkeys.md:34` uses it. `node --test .` in `explorer/` also runs it: the run in step 1 counted 112 tests, with the OIDC identity tests, and these tests need the build first.
 
 ```text
 # Each command runs with TMPDIR=<scratch folder>. The worktree has no .env, so every app test command needs the

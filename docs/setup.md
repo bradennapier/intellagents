@@ -75,7 +75,7 @@ Ask is an agent that answers questions about your sessions with SQL, and builds 
 
 The command asks for the base address and the API key (hidden), checks that `/v1/models` answers, and restarts the app.
 
-Ask also analyzes hooks. When you open the **Hooks** tab of a session, the app sends each hook version with no analysis to the first model of the provider, once. **Settings → Hook analysis** controls whether the script text goes too (off by default).
+Ask also analyzes hooks. When you open the **Hooks** tab of a session, the app sends each hook version with no analysis to the first model of the provider, once. **Settings → Hook analysis** controls whether the script text goes too (off by default). Only the owner account, the one account of a local install, can change it.
 
 | Provider                                                                     | Base address                | Note                                                                                       |
 | ---------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------ |
