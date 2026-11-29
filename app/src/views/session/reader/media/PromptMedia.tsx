@@ -4,7 +4,9 @@ import { z } from 'zod'
 import { dataKeys, fetchJson, runSavedQuery } from '../../../../data/client'
 import { useReader } from '../context'
 import { PartRole, PartType, type TranscriptRow } from '../transcript-model'
+import { AppShotCard } from './AppShotCard'
 import {
+  AttachmentSource,
   EMPTY_GROUPING,
   EMPTY_INDEX,
   fileNameOf,
@@ -28,6 +30,8 @@ import {
   ReadKind,
   readImageItem,
   readMediaOf,
+  shotsByImage,
+  storedAttachment,
 } from './media-model'
 import { MediaGallery, T3ContextNotes } from './MediaViewer'
 
@@ -115,26 +119,51 @@ export function promptBodyOf(text: string): string {
 }
 
 /**
- * The attachments of one prompt, under its text: the message's image parts (with their `[Image: source: …]` file names), T3 Code
- * attachments that have no inline image (an HTML file, a PDF, or every file when the harness kept no image), and the T3 Code context
- * notes (a quoted earlier reply, a review comment).
+ * The attachments of one prompt, under its text: the T3 Code context notes (a quoted earlier reply, a review comment), one card for
+ * each app shot (docs/specs/app-shots), and the gallery of the other images and files: the message's image parts (with their
+ * `[Image: source: …]` file names) and T3 Code attachments that have no inline image.
+ * - The image of an app shot: the stored T3 Code original, else the image part at its position (`shotsByImage`), else the T3 Code route.
+ * - `loadRest` loads the full prompt text, for an app shot block that the transcript cut.
  * - Renders nothing for a prompt with no attachment.
  */
-export function PromptAttachments({ row, text }: { row: TranscriptRow; text: string }) {
+export function PromptAttachments({
+  row,
+  text,
+  loadRest,
+}: {
+  row: TranscriptRow
+  text: string
+  loadRest?: (() => Promise<unknown>) | undefined
+}) {
   const { nodeId } = useReader()
   const grouping = useMediaGrouping()
   const media = useMemo(() => parsePromptMedia(text), [text])
   const group = grouping.byAnchor.get(row.n)
-  const items = useMemo(() => {
-    const inline = group ? itemsOfGroup(nodeId, group, media.contexts) : []
-    return [...inline, ...itemsOfAttachments(media, inline.length || inlineImagesOf(grouping, row))]
-  }, [group, grouping, media, nodeId, row])
+  const index = useMediaIndex(useMemo(() => (media.shots.length ? [nodeId] : []), [media.shots.length, nodeId]))
+  const { items, cards } = useMemo(() => {
+    const byImage = shotsByImage(media)
+    const inline = group ? itemsOfGroup(nodeId, group, media.contexts, byImage) : []
+    const attachments = itemsOfAttachments(media, inline.length || inlineImagesOf(grouping, row))
+    const shown = new Set<string>()
+    const cards = media.shots.map((shot) => {
+      const id = shot.attachmentId
+      const original = id ? storedAttachment(index, AttachmentSource.T3, id) : undefined
+      const copy = inline[byImage.indexOf(shot)]
+      const routed = id ? attachments.find((item) => item.key === `t3:${id}`) : undefined
+      for (const item of [copy, routed]) if (item) shown.add(item.key)
+      return { shot, image: original ?? copy ?? routed ?? null }
+    })
+    return { items: [...inline, ...attachments].filter((item) => !shown.has(item.key)), cards }
+  }, [group, grouping, index, media, nodeId, row])
   const notes = noteContexts(media)
-  if (!items.length && !notes.length) return null
+  if (!items.length && !notes.length && !cards.length) return null
   return (
     <>
       <T3ContextNotes contexts={notes} />
-      <MediaGallery items={items} label="Attachments of the prompt" />
+      {cards.map(({ shot, image }, position) => (
+        <AppShotCard key={`${shot.attachmentId ?? 'shot'}-${position}`} shot={shot} image={image} loadRest={loadRest} />
+      ))}
+      {items.length ? <MediaGallery items={items} label="Attachments of the prompt" /> : null}
     </>
   )
 }

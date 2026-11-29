@@ -76,11 +76,7 @@
 - **D7. The collector reads human-origin mid-turn prompts only, in `prompt_texts`.**
   - Text from another agent must not name a local file that the collector sends (`bin/idb:808-817`).
   - For old lines, `idb media-backfill` queues the T3 Code files. A queued line holds the original image inline (F7), so the reader needs no attachment row to show it.
-- **D8. App shot data: the T3 Code store record when the install holds it, else the prompt text.**
-  - This follows the owner's instruction that the parent relayed.
-  - The advisors found that the store adds only the icon, the app ID and the capture time, for 3 messages on computer A. So this is the last milestone (M7), and the owner can drop it alone.
-  - The collector reads the store only when a sweep queues a T3 Code attachment. It reads it read-only, and a failure only skips the capture. It ships these named fields: `kind`, `appName`, `appIdentifier`, `windowTitle`, `capturedAt`, `appIconDataUrl`, `accessibility`.
-  - `accessibleText` stays out, because it can hold all the text of the window.
+- **D8. App shot data: the prompt text only.** The T3 Code store capture (M7) is dropped under the owner's rule against over-engineering (2026-11-29). The prompt text holds the whole capture. The store adds only the icon, the app ID and the capture time, for 3 messages on computer A. The owner can ask for it later: it is one more adapter in `app-shot.ts`.
 - **D9. Reader turns.** A note and a mid-turn task notification always sit on the agent side (`sideOf`). A human mid-turn message sits on the user side and starts a turn, because the user spoke.
   - Reason: a fixed side for each item keeps the turn keys of `keepTurnKeys` stable when the reader loads earlier parts (`transcript-model.ts:259-276`). A side that depends on the item before it can join 2 turns or give 2 turns the same key.
   - Cost: a note of a user action (for example `local_command`) shows under an agent turn head. A note before the first prompt makes a short agent turn. A note between 2 user parts splits the user turn.
@@ -264,10 +260,9 @@
 **Scope**
 
 - New file `app/src/views/session/reader/media/app-shot.ts`, with no DOM:
-  - `AppShotSource` (an `as const` object): `T3Text`, `T3Store`. Each source has one adapter function that returns `AppShot` values. The Codex source is an open item.
+  - `AppShotSource` (an `as const` object): `T3Text`. Each source has one adapter function that returns `AppShot` values (`APP_SHOT_ADAPTERS`). The Codex source is an open item.
   - `parseT3AppShots(text)`: each captured-window block (F7), its JSON, and the `[Attached image …]` line before it (the attachment ID).
   - A cut block (cut at 4,000 characters): `appName` and `windowTitle` come from a JSON string scan of the head, and `complete` is `false`.
-  - `appShotOfStore(json)`: the store record (D8).
   - Tree rules:
     - Each string is plain text.
     - Bounds count only when they are 4 finite numbers inside the image size.
@@ -309,10 +304,10 @@
   - The gallery leaves out the images that the cards show.
 - `groupMessageMedia`: it anchors the images of a message to its prompt when the prompt holds an app shot, also when the image part comes first.
 - Labels: the image of an app shot gets the name from `appShotLabel`, in the prompt gallery and in the Media view.
-- `scripts/demo/make-demo-home.py`: a new function `add_app_shots(world)`. It runs after `add_mid_turn_history`, draws nothing from `world.rng`, and adds 2 invented app shots with a small invented PNG:
-  - a new prompt line with an element tree, appended to a session that T3 Code drives;
-  - a block added to the text of the mid-turn message of M3.
-  - The prompt block is longer than 4,000 characters, so the demo shows the cut path (the load button and find in the loaded tree).
+- `scripts/demo/make-demo-home.py`: a new function `add_app_shots(world)`. It runs after `add_mid_turn_history` and draws nothing from `world.rng`. It turns the terminal screenshots of 2 prompts of the collector hook session into invented app shots:
+  - the first prompt, with a short element tree;
+  - the mid-turn message of M3, with a tree longer than 4,000 characters, so the demo shows the cut path (the load button).
+  - The attached lines name a file of the invented home, which the collector does not read. So the demo shows the transcript copy, and a unit test covers the stored original (`storedAttachment`).
 
 **Success criteria**
 
@@ -328,7 +323,9 @@
 
 **Validation:** `pnpm -C app typecheck`, `pnpm -C app test`, the explorer tests, and the browser check.
 
-### M7: The T3 Code store capture (PR 2, depends on M6)
+### M7: The T3 Code store capture (dropped on 2026-11-29, see D8)
+
+Not built. The text below records the plan for a later change.
 
 **Scope**
 
@@ -434,5 +431,4 @@ No. The change adds rows and display. No AI prompt and no model output is the pr
 
 1. Revert the pull requests, then run `./intellagents up`.
 2. Delete the marker: `./intellagents sql "DELETE FROM idb.backfills WHERE name = 'history-parts-1'"`. Without this step, a later return of the change skips the backfill.
-3. For PR 2: `./intellagents sql "DELETE FROM idb.attachments WHERE source = 't3-capture'"`.
-4. Run `./intellagents rebuild`. It removes the parts and media rows of the new blocks.
+3. Run `./intellagents rebuild`. It removes the parts and media rows of the new blocks.
