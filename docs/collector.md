@@ -1,6 +1,6 @@
 # The collector
 
-The collector is one Python file, `bin/idb`. It reads the history files that Claude Code and Codex write on your computer and sends each line to the local database. `./intellagents up` installs it and turns it on.
+The collector is one Python file, `bin/idb`. It reads the history files that Claude Code and Codex write on your computer and sends each line to the local database. It also reads their hook settings (see [Hooks](#hooks)). `./intellagents up` installs it and turns it on.
 
 - It uses the Python standard library only. Python 3.9 or later works. Python 3.14 or later also reads compressed (`.jsonl.zst`) Codex files.
 - It never changes a history file. It only reads them.
@@ -8,13 +8,14 @@ The collector is one Python file, `bin/idb`. It reads the history files that Cla
 
 ## What it reads
 
-| Source               | Files                                                                                                                 |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Claude Code          | `~/.claude*/projects/**/*.jsonl`, with subagent and Workflow agent files below `subagents/`                           |
-| Codex                | `~/.codex/sessions/**` and `~/.codex/archived_sessions/`                                                              |
-| T3 Code              | Session titles, worktrees and agent links from its SQLite database, read-only                                         |
-| Claude Desktop (Mac) | Code-tab titles, and Cowork transcripts below `~/Library/Application Support/Claude/local-agent-mode-sessions/`       |
-| Telemetry (optional) | Cost, tool time, permission decisions, API errors and lines changed, sent by Claude Code and Codex over OpenTelemetry |
+| Source               | Files                                                                                                                       |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code          | `~/.claude*/projects/**/*.jsonl`, with subagent and Workflow agent files below `subagents/`                                 |
+| Codex                | `~/.codex/sessions/**` and `~/.codex/archived_sessions/`                                                                    |
+| T3 Code              | Session titles, worktrees and agent links from its SQLite database, read-only                                               |
+| Claude Desktop (Mac) | Code-tab titles, and Cowork transcripts below `~/Library/Application Support/Claude/local-agent-mode-sessions/`             |
+| Telemetry (optional) | Cost, tool time, permission decisions, API errors and lines changed, sent by Claude Code and Codex over OpenTelemetry       |
+| Hook settings        | The hook entries of the Claude Code and Codex settings files, and the script file that each hook runs (see [Hooks](#hooks)) |
 
 <details>
 <summary><b>📦 What the database keeps from each source</b></summary>
@@ -33,6 +34,36 @@ The collector is one Python file, `bin/idb`. It reads the history files that Cla
 | Machine                                       | The Tailscale name of the computer when Tailscale runs, else its short host name                                                                                   |
 
 The main tables are `idb.parts` (one row per content part), `idb.usage_unique` (one row per model request) and `idb.sessions` (one row per session or subagent). `idb.raw_lines` keeps every original line, so `./intellagents rebuild` can always rebuild the other tables.
+
+</details>
+
+## Hooks
+
+On each sweep, the collector reads the hook settings and sends each hook that is new or changed. The **Hooks** tab of a session shows them.
+
+| Agent       | Files                                                                                                                                                                                                                                  |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | `~/.claude*/settings.json`, the managed settings file, `.claude/settings.json` and `.claude/settings.local.json` in each session folder, and `hooks/hooks.json` of each enabled plugin (`installed_plugins.json`)                      |
+| Codex       | `~/.codex/hooks.json`, `/etc/codex/hooks.json`, the `[hooks]` tables of `~/.codex/config.toml`, and `.codex/hooks.json` in each session folder and in each folder that `[hooks.state]` names. `config.toml` needs Python 3.11 or later |
+
+- It leaves out the hooks of this collector and of the private collector, as the transcript does.
+- It reads the script that a command hook runs: the program itself, or the next word after an interpreter such as `bash`, `python3` or `node`. It never reads another argument, so `cat ~/.ssh/key` reads no file. It keeps the text of a script up to 128 KiB. A larger file, a binary file and a file in a macOS protected folder keep no text.
+- It replaces the value of each header of an `http` hook with `(hidden)`.
+- A removed hook goes inactive on the next sweep. A settings file that does not parse and changed in the last 5 minutes is in a write: its hooks keep their state. `last_sweep.json` counts the files that do not parse in `hooks_bad_files`.
+- In the demo and in tests, `HOME` is not the account home, so the collector reads only files under `HOME`.
+
+<details>
+<summary><b>Limits</b></summary>
+
+- Claude Code records a hook run only when the hook writes output or fails. Codex records no hook runs. The run counts are lower bounds.
+- The collector does not read hooks from skill or subagent files, Codex plugins, Codex managed hooks (`requirements.toml`), the `[hooks]` table of a project `config.toml`, or the `hooks` key of a Claude Code plugin manifest.
+- Each Claude config folder (`~/.claude*`) applies its user hooks to every Claude Code session.
+- The tab matches project hooks by the last folder of a session. Codex also loads project hooks from the folders above the session folder.
+- Hooks that do not run because of trust (Codex), `disableAllHooks` or `allowManagedHooksOnly` still show as active.
+- Python 3.9 and 3.10 show no Codex hooks from `config.toml`. Python 3.11 to 3.14 show none from a `config.toml` in TOML 1.1.
+- The sweep checks every known session folder. A folder on a network mount that does not answer can stop the sweep, and so all capture, until the mount answers. On macOS, `/Volumes` is never read.
+- After `idb resend --all`, a hook that was removed before the resend stays active.
+- Hook records that a collector sends before the database has the hook tables stay out of the tables until the settings change or `./intellagents rebuild` runs.
 
 </details>
 

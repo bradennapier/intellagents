@@ -721,6 +721,384 @@ def ship_metadata(state, host, password, post=None):
     return sent
 
 
+# ---------- hook inventory (stack/sql/099-hooks.sql, spec hook-inventory) ----------
+
+HOOK_SCRIPT_MAX = 128 * 1024  # bytes. A larger script is recorded by size only, with no hash and no text.
+HOOK_WRITE_GRACE = 300  # seconds. A file that does not parse and changed this recently is in a write: its hooks keep their state.
+# Interpreters whose next token is the script that a hook runs (the script rule).
+HOOK_INTERPRETERS = re.compile(r'sh|bash|zsh|dash|ksh|fish|python|python3|python3\.\d+|pypy3|node|deno|bun|ruby|perl|php|pwsh|osascript')
+# The hook commands of this collector and of the private collector: the pattern of stack/sql/mv/parts.sql, unescaped
+# (tests/test_idb.py keeps the two equal). The inventory leaves these hooks out, as the transcript view does.
+COLLECTOR_HOOK_PATTERN = ("^('/[^']*/python3(\\.[0-9]+)?'|/([-A-Za-z0-9_@%+=:,./]*/)?python3(\\.[0-9]+)?) +"
+                          "('[^']*/\\.local/share/(intelligents-db/idb|intellagents/collector)'|"
+                          "[-A-Za-z0-9_@%+=:,./]*/\\.local/share/(intelligents-db/idb|intellagents/collector)) +kick *$")
+COLLECTOR_HOOK = re.compile(COLLECTOR_HOOK_PATTERN)
+HOOK_PLACEHOLDERS = ('HOME', 'CLAUDE_PROJECT_DIR', 'CLAUDE_PLUGIN_ROOT', 'PLUGIN_ROOT')
+CLAUDE_MANAGED_SETTINGS = Path('/Library/Application Support/ClaudeCode/managed-settings.json' if platform.system() == 'Darwin'
+                               else '/etc/claude-code/managed-settings.json')
+CODEX_SYSTEM_HOOKS = Path('/etc/codex/hooks.json')
+
+
+class HookAgent:
+    """The `agent` of a hook: the program whose config holds it."""
+    CLAUDE = 'claude-code'
+    CODEX = 'codex'
+
+
+class HookSourceKind:
+    """The `source_kind` column of idb.hook_sources: which config file holds the hook."""
+    MANAGED = 'managed'  # Claude Code managed policy settings
+    USER = 'user'  # ~/.claude*/settings.json, ~/.codex/hooks.json and the [hooks] tables of ~/.codex/config.toml
+    PROJECT = 'project'  # <folder>/.claude/settings.json or <folder>/.codex/hooks.json
+    LOCAL = 'local'  # <folder>/.claude/settings.local.json
+    PLUGIN = 'plugin'  # <installPath>/hooks/hooks.json of an enabled Claude Code plugin
+    SYSTEM = 'system'  # /etc/codex/hooks.json
+
+
+class ScriptStatus:
+    """The `script_status` column of idb.hooks: what the collector found at the script path of a command hook."""
+    NONE = ''  # no script: an inline command, or a handler that is not a command
+    UNRESOLVED = 'unresolved'  # a placeholder stays, a relative path has no folder, or an option follows the interpreter
+    PROTECTED = 'protected'  # a macOS protected folder, or outside HOME in the demo and in tests
+    MISSING = 'missing'  # not a regular file
+    TOO_LARGE = 'too_large'  # larger than HOOK_SCRIPT_MAX: size only
+    BINARY = 'binary'  # holds a NUL byte: size only
+    UNREADABLE = 'unreadable'  # the read failed
+    STORED = 'stored'  # sha256, size and text are stored
+
+
+def canonical_hash(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+
+
+def account_home():
+    """The home folder of the account, resolved, or None when the account has no passwd entry."""
+    try:
+        import pwd
+        return Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+    except (ImportError, KeyError, OSError):
+        return None
+
+
+def under(path, folder):
+    """True when path, resolved, is inside folder (a resolved path)."""
+    try:
+        Path(path).resolve().relative_to(folder)
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+class HookReader:
+    """Reads the hook config files of one sweep and keeps what the tombstone rule needs.
+    - only_home: HOME is not the account home (the demo, tests), so only files under HOME are read.
+    - unread: files that did not parse and changed in the last HOOK_WRITE_GRACE seconds. Their hooks keep their state this sweep.
+    - bad: the number of files that did not parse, of any age (last_sweep.json hooks_bad_files)."""
+
+    def __init__(self):
+        real = account_home()
+        self.only_home = real is None or HOME.resolve() != real
+        self.unread, self.bad = set(), 0
+
+    def allowed(self, path):
+        return not self.only_home or under(path, HOME.resolve())
+
+    def load(self, path, parse=json.loads):
+        """The parsed file, or None when it is absent, left out or does not parse."""
+        path = Path(path)
+        if not self.allowed(path):
+            return None
+        try:
+            return parse(path.read_bytes())
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            self.bad += 1
+            try:
+                age = time.time() - path.stat().st_mtime
+            except OSError:
+                return None
+            if 0 <= age < HOOK_WRITE_GRACE:
+                self.unread.add(str(path))
+            return None
+
+
+def hook_handlers(data):
+    """(event, matcher, handler) of a {"hooks": {event: [{"matcher"?: str, "hooks": [handler, ...]}]}} object. Wrong types are skipped."""
+    hooks = data.get('hooks') if isinstance(data, dict) else None
+    for event, groups in (hooks.items() if isinstance(hooks, dict) else ()):
+        for group in groups if isinstance(groups, list) else ():
+            if not isinstance(group, dict):
+                continue
+            matcher = group.get('matcher') if isinstance(group.get('matcher'), str) else ''
+            for handler in group.get('hooks') if isinstance(group.get('hooks'), list) else ():
+                if isinstance(handler, dict) and isinstance(handler.get('type', 'command'), str):
+                    yield str(event), matcher, handler
+
+
+def clean_handler(handler):
+    """The handler with each header value replaced by (hidden): an http handler can hold a literal token there."""
+    handler = dict(handler)
+    if isinstance(handler.get('headers'), dict):
+        handler['headers'] = {key: '(hidden)' for key in handler['headers']}
+    return handler
+
+
+def handler_command(handler):
+    """What a handler runs: its command, else its url, else its prompt, else "<server> <tool>"."""
+    for key in ('command', 'url', 'prompt'):
+        if isinstance(handler.get(key), str) and handler[key]:
+            return handler[key]
+    return ' '.join(handler[key] for key in ('server', 'tool') if isinstance(handler.get(key), str))
+
+
+def expand_hook_text(text, folder='', plugin_root=''):
+    """The text with $HOME, $CLAUDE_PROJECT_DIR (a project or local folder) and $CLAUDE_PLUGIN_ROOT or $PLUGIN_ROOT (a plugin
+    installPath) replaced, in the $NAME and ${NAME} forms. A placeholder with no value stays."""
+    values = {'HOME': str(HOME), 'CLAUDE_PROJECT_DIR': folder, 'CLAUDE_PLUGIN_ROOT': plugin_root, 'PLUGIN_ROOT': plugin_root}
+    for name in HOOK_PLACEHOLDERS:
+        if values[name]:
+            text = re.sub(r'\$\{' + name + r'\}|\$' + name + r'(?![A-Za-z0-9_])', lambda _m, v=values[name]: v, text)
+    return text
+
+
+def hook_script(handler, reader, folder='', project_dir='', plugin_root=''):
+    """The script that a command handler runs (spec hook-inventory, script rule): a dict with path, status, sha256, bytes and text.
+    Only the program, or the next token after an interpreter, can be the script. Never another argument, so a command such as
+    `cat ~/.ssh/key` reads no file."""
+    script = {'path': '', 'status': ScriptStatus.NONE, 'sha256': '', 'bytes': 0, 'text': ''}
+    if handler.get('type', 'command') != 'command' or not isinstance(handler.get('command'), str):
+        return script
+    try:
+        tokens = shlex.split(handler['command'])
+    except ValueError:
+        return script
+    if isinstance(handler.get('args'), list):
+        tokens += [arg for arg in handler['args'] if isinstance(arg, str)]
+    while tokens and (os.path.basename(tokens[0]) == 'env' or re.match(r'[A-Za-z_][A-Za-z0-9_]*=', tokens[0])):
+        tokens.pop(0)
+    if not tokens:
+        return script
+    candidates = [tokens[0]]
+    if HOOK_INTERPRETERS.fullmatch(os.path.basename(tokens[0])) and len(tokens) > 1:
+        if tokens[1].startswith('-'):
+            return {**script, 'status': ScriptStatus.UNRESOLVED}
+        candidates.append(tokens[1])
+    expanded = [expand_hook_text(token, project_dir, plugin_root) for token in candidates]
+    expanded = [str(HOME) + token[1:] if token == '~' or token.startswith('~/') else token for token in expanded]
+    paths = [token for token in expanded if '/' in token]
+    if not paths:
+        return script
+    path = paths[-1]
+    if '$' in path or (not os.path.isabs(path) and not folder):
+        return {**script, 'path': path, 'status': ScriptStatus.UNRESOLVED}
+    path = os.path.normpath(os.path.join(folder, path))
+    script['path'] = path
+    if mac_protected(path) or not reader.allowed(path):
+        return {**script, 'status': ScriptStatus.PROTECTED}
+    try:
+        if not Path(path).is_file():
+            return {**script, 'status': ScriptStatus.MISSING}
+        size = Path(path).stat().st_size
+        if size > HOOK_SCRIPT_MAX:
+            return {**script, 'status': ScriptStatus.TOO_LARGE, 'bytes': size}
+        data = Path(path).read_bytes()
+    except OSError:
+        return {**script, 'status': ScriptStatus.UNREADABLE}
+    if b'\0' in data:
+        return {**script, 'status': ScriptStatus.BINARY, 'bytes': len(data)}
+    return {**script, 'status': ScriptStatus.STORED, 'sha256': hashlib.sha256(data).hexdigest(), 'bytes': len(data),
+            'text': data.decode('utf-8', errors='replace')}
+
+
+def state_folders(state):
+    """(claude, codex): the sorted session folders of the state files table. A file key under HOME/.codex/ is a Codex file."""
+    claude, codex = set(), set()
+    codex_prefix = str(HOME / '.codex') + '/'
+    for file_key, ctx in state.db.execute('SELECT file_key, ctx FROM files'):
+        try:
+            cwd = json.loads(ctx or '{}').get('cwd')
+        except ValueError:
+            continue
+        if isinstance(cwd, str) and os.path.isabs(cwd):
+            (codex if file_key.startswith(codex_prefix) else claude).add(cwd)
+    return sorted(claude), sorted(codex)
+
+
+def plugin_install(entries, folder=''):
+    """The installPath of a plugin for a folder ('' for the global set): the entries of that projectPath, else the entries with no
+    projectPath. The latest lastUpdated wins."""
+    entries = [entry for entry in entries if isinstance(entry, dict) and isinstance(entry.get('installPath'), str)]
+    chosen = [entry for entry in entries if folder and entry.get('projectPath') == folder] or \
+        [entry for entry in entries if not entry.get('projectPath')]
+    return max(chosen, key=lambda entry: str(entry.get('lastUpdated') or ''))['installPath'] if chosen else ''
+
+
+def enabled_plugins(data):
+    plugins = data.get('enabledPlugins') if isinstance(data, dict) else None
+    return {key: value for key, value in (plugins or {}).items() if isinstance(value, bool)} if isinstance(plugins, dict) else {}
+
+
+def hook_inventory(state):
+    """Read every hook config source once (spec hook-inventory). Returns (records, waits, reader).
+    - records: {record_key: (file_key, kind, record)}. kind is the profile of the raw_lines row: hook or hook-source.
+    - waits(key): True when a hook-source key that this sweep did not produce must keep its state (a file in a write)."""
+    reader = HookReader()
+    records, sources = {}, []
+    claude_folders, codex_folders = state_folders(state)
+    def folder_ok(folder):
+        return not mac_protected(folder) and reader.allowed(folder) and Path(folder).is_dir()
+    claude_folders = [folder for folder in claude_folders if folder_ok(folder)]
+    codex_folders = [folder for folder in codex_folders if folder_ok(folder)]
+
+    managed_path = CLAUDE_MANAGED_SETTINGS
+    managed = reader.load(managed_path)
+    sources.append((HookAgent.CLAUDE, HookSourceKind.MANAGED, managed_path, '', '', '', [], managed))
+    bases = []
+    for _profile, root in claude_roots():
+        if root.parent.resolve() not in [base.resolve() for base in bases]:
+            bases.append(root.parent)
+    user_paths = {str(managed_path)}
+    user = {}
+    for base in bases:
+        user[base] = reader.load(base / 'settings.json')
+        user_paths.add(str((base / 'settings.json').resolve()))
+        sources.append((HookAgent.CLAUDE, HookSourceKind.USER, base / 'settings.json', base.name, '', '', [], user[base]))
+    folder_files = {}
+    for folder in claude_folders:
+        for kind, name in ((HookSourceKind.PROJECT, 'settings.json'), (HookSourceKind.LOCAL, 'settings.local.json')):
+            path = Path(folder) / '.claude' / name
+            if str(path.resolve()) in user_paths:
+                continue
+            data = reader.load(path)
+            folder_files.setdefault(folder, []).append(data)
+            sources.append((HookAgent.CLAUDE, kind, path, folder, folder, '', [], data))
+    plugin_paths = [managed_path] + [base / 'settings.json' for base in bases] + \
+        [Path(folder) / '.claude' / name for folder in claude_folders for name in ('settings.json', 'settings.local.json')]
+    for base in bases:
+        installed_path = base / 'plugins/installed_plugins.json'
+        plugin_paths.append(installed_path)
+        installed = reader.load(installed_path)
+        installed = installed.get('plugins') if isinstance(installed, dict) and isinstance(installed.get('plugins'), dict) else {}
+        on_global = {**enabled_plugins(user[base]), **enabled_plugins(managed)}
+        per_folder = {}
+        for folder in claude_folders:
+            merged = dict(enabled_plugins(user[base]))
+            for data in folder_files.get(folder, []):
+                merged.update(enabled_plugins(data))
+            merged.update(enabled_plugins(managed))
+            per_folder[folder] = merged
+        for key in sorted(key for key, value in on_global.items() if value):
+            install = plugin_install(installed.get(key) or [])
+            if install:
+                disabled = sorted(folder for folder, merged in per_folder.items() if merged.get(key) is False)
+                path = Path(install) / 'hooks/hooks.json'
+                sources.append((HookAgent.CLAUDE, HookSourceKind.PLUGIN, path, key, '', install, disabled, reader.load(path)))
+        for folder, merged in per_folder.items():
+            for key in sorted(key for key, value in merged.items() if value and not on_global.get(key)):
+                install = plugin_install(installed.get(key) or [], folder)
+                if install:
+                    path = Path(install) / 'hooks/hooks.json'
+                    sources.append((HookAgent.CLAUDE, HookSourceKind.PLUGIN, path, key, folder, install, [], reader.load(path)))
+    plugin_wait = any(str(path) in reader.unread for path in plugin_paths)
+
+    codex_user = HOME / '.codex/hooks.json'
+    codex_paths = {str(codex_user.resolve()), str(CODEX_SYSTEM_HOOKS)}
+    sources.append((HookAgent.CODEX, HookSourceKind.SYSTEM, CODEX_SYSTEM_HOOKS, '', '', '', [], reader.load(CODEX_SYSTEM_HOOKS)))
+    sources.append((HookAgent.CODEX, HookSourceKind.USER, codex_user, '', '', '', [], reader.load(codex_user)))
+    project_files = {str(Path(folder) / '.codex/hooks.json'): folder for folder in codex_folders}
+    config_unread = False
+    if tomllib is not None:
+        config = reader.load(CODEX_CONFIG, lambda data: tomllib.loads(data.decode()))
+        config_unread = str(CODEX_CONFIG) in reader.unread
+        hooks = config.get('hooks') if isinstance(config, dict) else None
+        if isinstance(hooks, dict):
+            inline = {key: value for key, value in hooks.items() if key != 'state'}
+            sources.append((HookAgent.CODEX, HookSourceKind.USER, CODEX_CONFIG, '', '', '', [], {'hooks': inline}))
+            for key in hooks.get('state') if isinstance(hooks.get('state'), dict) else ():
+                path = str(key).rsplit(':', 3)[0]
+                if os.path.isabs(path) and path.endswith('/.codex/hooks.json') and path not in project_files:
+                    folder = str(Path(path).parent.parent)
+                    if folder_ok(folder):
+                        project_files[path] = folder
+    for path, folder in sorted(project_files.items()):
+        if str(Path(path).resolve()) not in codex_paths:
+            sources.append((HookAgent.CODEX, HookSourceKind.PROJECT, Path(path), folder, folder, '', [], reader.load(path)))
+
+    for agent, kind, path, label, folder, plugin_root, disabled_in, data in sources:
+        project_dir = folder if kind in (HookSourceKind.PROJECT, HookSourceKind.LOCAL) else ''
+        for event, matcher, handler in hook_handlers(data):
+            handler = clean_handler(handler)
+            command = handler_command(handler)
+            if COLLECTOR_HOOK.fullmatch(command):
+                continue
+            hook_id = canonical_hash([agent, event, matcher, handler])
+            script = hook_script(handler, reader, folder, project_dir, plugin_root)
+            version_id = canonical_hash([hook_id, script['sha256'], script['status']])
+            key = json.dumps(['hook', version_id])
+            if key not in records:
+                records[key] = (str(path) + '#hook', 'hook', dict(
+                    version_id=version_id, hook_id=hook_id, agent=agent, event=event, matcher=matcher,
+                    handler_type=handler.get('type', 'command'), command=command, handler=handler, script_sha256=script['sha256'],
+                    script_bytes=script['bytes'], script_status=script['status'], script_text=script['text']))
+            records[json.dumps(['hook-source', agent, kind, folder, str(path), hook_id])] = (str(path) + '#hook', 'hook-source', dict(
+                agent=agent, source_kind=kind, source_path=str(path), source_label=label, folder=folder, disabled_in=disabled_in,
+                hook_id=hook_id, version_id=version_id, event=event, matcher=matcher, command=command,
+                expanded_command=expand_hook_text(command, project_dir, plugin_root), script_path=script['path'], active=1))
+
+    def waits(key):
+        _kind, agent, source_kind, folder, path, _hook_id = json.loads(key)
+        return (path in reader.unread or (source_kind == HookSourceKind.PLUGIN and plugin_wait)
+                or (agent == HookAgent.CODEX and source_kind == HookSourceKind.PROJECT and config_unread and folder not in codex_folders))
+    return records, waits, reader
+
+
+def ship_hooks(state, host, password, post=None):
+    """Ship each hook version and hook source that is new or changed since it last shipped, and one tombstone (active = 0) for each
+    source that this sweep did not find (spec hook-inventory). Returns (rows sent, files that did not parse).
+    - Rows are harness meta, profile hook or hook-source, file_key <source path>#hook, with no session_id, so only
+      idb.hooks_mv and idb.hook_sources_mv read them.
+    - The digest of a record leaves out changed_at. A digest is saved only after its batch is sent."""
+    post = post or post_rows
+    records, waits, reader = hook_inventory(state)
+    now = now_utc().isoformat(timespec='milliseconds')
+    known = dict(state.db.execute("SELECT record_key, digest FROM meta WHERE record_key LIKE '[\"hook%'"))
+    outgoing = []
+    for record_key, (file_key, kind, record) in records.items():
+        digest = hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        if known.get(record_key) != digest:
+            outgoing.append((record_key, digest, file_key, kind, record))
+    for record_key, digest in known.items():
+        if (record_key.startswith('["hook-source"') and record_key not in records and digest != 'removed'
+                and not waits(record_key)):
+            _kind, agent, source_kind, folder, path, hook_id = json.loads(record_key)
+            outgoing.append((record_key, 'removed', path + '#hook', 'hook-source', dict(
+                agent=agent, source_kind=source_kind, source_path=path, folder=folder, hook_id=hook_id, active=0)))
+    sent, batch, batch_bytes = 0, [], 0
+
+    def flush():
+        nonlocal batch, batch_bytes, sent
+        if batch:
+            post(b''.join(encoded for encoded, _key, _digest in batch), password)
+            for _encoded, record_key, digest in batch:
+                state.db.execute('INSERT OR REPLACE INTO meta VALUES (?, ?)', (record_key, digest))
+            state.db.commit()
+            sent += len(batch)
+            batch, batch_bytes = [], 0
+
+    for record_key, digest, file_key, kind, record in outgoing:
+        row = dict(host=host, harness='meta', profile=kind, file_key=file_key,
+                   offset=int.from_bytes(hashlib.sha256(record_key.encode()).digest()[:8], 'big'), ts=to_ch_time(now),
+                   line=json.dumps({**record, 'changed_at': now}, ensure_ascii=False))
+        encoded = (json.dumps(row, ensure_ascii=False) + '\n').encode()
+        if batch and batch_bytes + len(encoded) > MAX_REQUEST:
+            flush()
+        batch.append((encoded, record_key, digest))
+        batch_bytes += len(encoded)
+    flush()
+    return sent, reader.bad
+
+
 # ---------- media: attachments and the images of cut lines (stack/sql/099-media.sql) ----------
 
 class MediaSource:
@@ -1297,6 +1675,12 @@ def sweep(max_age_days=SWEEP_DAYS, wait=False, prepare=None):
             metadata = ship_metadata(state, client['host'], password)
         except Exception as failure:
             file_errors.append(f'metadata: {type(failure).__name__}')
+    hooks, hooks_error, hooks_bad = 0, None, 0
+    if not network_error:
+        try:
+            hooks, hooks_bad = ship_hooks(state, client['host'], password)
+        except Exception as failure:  # noqa: BLE001 — the hook inventory never stops transcript capture
+            hooks_error = f'hooks: {type(failure).__name__}'
     media, media_error = 0, None
     if not network_error:
         try:
@@ -1309,7 +1693,8 @@ def sweep(max_age_days=SWEEP_DAYS, wait=False, prepare=None):
     compressed = skipped_compressed(float(client.get('codex_since') or 0))
     if compressed:
         skipped_marker.touch()
-    write_result({'metadata': metadata, 'media': media, 'media_error': media_error, 'files': files, 'lines': lines, 'bytes': size, 'seconds': round(time.time() - started, 1), 'error': network_error,
+    write_result({'metadata': metadata, 'hooks': hooks, 'hooks_error': hooks_error, 'hooks_bad_files': hooks_bad,
+                  'media': media, 'media_error': media_error, 'files': files, 'lines': lines, 'bytes': size, 'seconds': round(time.time() - started, 1), 'error': network_error,
                   'file_errors': len(file_errors), 'first_file_error': file_errors[0] if file_errors else None,
                   'full_history': max_age_days == 0, 'compressed_skipped': compressed})
     return 0  # an unreachable hub is not a failure; the next run resumes
@@ -1415,7 +1800,8 @@ def fetch_progress(host, password, url=None):
 
 def reconcile_check(host, password, codex_since, fetch=None):
     """{class: [(file_key, detail)]} for every local transcript file (iter_files with no age limit, Codex from codex_since).
-    Reads files only: it never writes a transcript, and like the sweep it never touches a session's working folder."""
+    Reads files only: it never writes a transcript, and it never touches a session's working folder (the sweep reads the hook
+    config files there, ship_hooks)."""
     state = State(STATE / 'offsets.sqlite3')
     offsets = state.offsets()  # first: a line that the store calls shipped was on the server before the query below
     server = (fetch or fetch_progress)(host, password)
@@ -1453,9 +1839,12 @@ def stored_check(host, password, fetch=None):
     """{kind: [stored, [missing keys]]} for every file that the hub stores for this host: does it still exist on this machine?
     - claude: the transcript path. codex: the key (~/.codex/sessions/...), its .zst, or the same name in ~/.codex/archived_sessions.
     - metadata: a metadata or link record (#meta, #link) by the file it was read from (T3 Code database, Claude Desktop JSON).
+    - A hook config record (#hook, ship_hooks) is not listed.
     Run it before a clear of the store: the rows of a missing file cannot be sent again."""
     result = {}
     for key in (fetch or fetch_progress)(host, password):
+        if key.endswith('#hook'):
+            continue  # hook config records: their files come and go with worktrees and plugins, and they hold no transcript
         if key.endswith(('#meta', '#link')):
             kind, candidates = 'metadata', [Path(key.rsplit('#', 1)[0])]
         elif key.startswith(str(HOME / '.codex') + '/'):
@@ -1520,7 +1909,7 @@ def reconcile(args):
 
 def resend(args):
     """Reset stored offsets, so the next sweep sends those files again from offset 0. Sends nothing itself.
-    - --path-contains TEXT: each local file whose key or path contains TEXT. --all: every file, plus the metadata and link
+    - --path-contains TEXT: each local file whose key or path contains TEXT. --all: every file, plus the metadata, link and hook
       digests, so those records ship again too (for a re-sync into cleared tables).
     - Removes history_done, so the next sweep covers all history, not only the last SWEEP_DAYS days.
     - Holds the sweep lock, so a running sweep cannot write an old offset back over a reset.
@@ -1540,7 +1929,7 @@ def resend(args):
             state.db.execute('DELETE FROM files')
             state.db.execute('DELETE FROM meta')
             state.db.commit()
-            detail = f'{files} files and {records} metadata and link records'
+            detail = f'{files} files and {records} metadata, link and hook records'
         else:
             client = load_json(CONFIG / 'client.json', {})
             keys = sorted({file_key for _h, _p, path, file_key in iter_files(0, float(client.get('codex_since') or 0))
@@ -2381,7 +2770,7 @@ def main():
     which = rs.add_mutually_exclusive_group(required=True)
     which.add_argument('--path-contains', metavar='TEXT', help='only files whose path contains TEXT, for example one session id. When the new client '
                        'reads those files with other context columns, run ./intellagents rebuild after the sweep: parts and usage keep the old rows')
-    which.add_argument('--all', action='store_true', help='every file, and the metadata and link records (re-sync into cleared tables)')
+    which.add_argument('--all', action='store_true', help='every file, and the metadata, link and hook records (re-sync into cleared tables)')
     rs.set_defaults(func=resend)
     en = sub.add_parser('enroll', help='Tailscale installs only: install on another computer over SSH and turn capture on there')
     en.add_argument('host', metavar='ssh-host')
