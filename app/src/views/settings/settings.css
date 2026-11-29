@@ -22,7 +22,8 @@
       'account account'
       'keys tokens'
       'keys tokens'
-      'services services';
+      'services services'
+      'hooks hooks';
   }
 
   .settings-identity {
@@ -36,6 +37,9 @@
   }
   .settings-services {
     grid-area: services;
+  }
+  .settings-hooks {
+    grid-area: hooks;
   }
 
   /* A size container or a layout or paint containment makes an independent formatting context, which cannot be a subgrid: these 2 cards drop the containment of `.card`. */
@@ -205,4 +209,35 @@
 
 .connection-state[data-state='setup-required']::before {
   background: var(--warn);
+}
+
+/* The hook analysis card (HookAnalysisSettings.tsx): one labeled switch, then the help text. */
+.hook-settings {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.hook-settings-switch {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-block-size: 24px;
+  font-weight: var(--weight-medium);
+}
+
+@media (pointer: coarse) {
+  .hook-settings-switch {
+    min-block-size: 44px;
+  }
+}
+
+.hook-settings-help {
+  display: grid;
+  gap: var(--space-2);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.hook-settings-help p {
+  margin: 0;
 }

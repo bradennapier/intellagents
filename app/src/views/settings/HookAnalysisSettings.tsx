@@ -1,0 +1,79 @@
+/**
+ * The install-wide hook analysis setting (spec hook-inventory): whether the analysis call gets the stored script text.
+ * @packageDocumentation
+ */
+import { useId, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { HOOK_SETTINGS_PATH, hookSettingsSchema } from '../../../shared/hook-analysis'
+import { accountHeaders, requestJson } from '../../data/account'
+
+const settingsKey = ['hook-settings'] as const
+
+export function HookAnalysisSettings({ accountId }: { accountId: string }) {
+  const id = useId()
+  const queryClient = useQueryClient()
+  const settings = useQuery({
+    queryKey: settingsKey,
+    queryFn: ({ signal }) => requestJson(HOOK_SETTINGS_PATH, hookSettingsSchema, { signal }),
+  })
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  async function save(sendScriptText: boolean) {
+    setSaving(true)
+    setError('')
+    try {
+      const saved = await requestJson(HOOK_SETTINGS_PATH, hookSettingsSchema, {
+        method: 'PUT',
+        headers: accountHeaders(accountId),
+        body: JSON.stringify({ sendScriptText }),
+      })
+      queryClient.setQueryData(settingsKey, saved)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'The setting could not be saved.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (settings.isError)
+    return (
+      <p role="alert">
+        The hook analysis settings could not load.{' '}
+        <button type="button" className="text-button" onClick={() => void settings.refetch()}>
+          Try again
+        </button>
+      </p>
+    )
+  return (
+    <div className="hook-settings">
+      <label className="hook-settings-switch" htmlFor={`${id}-script`}>
+        <input
+          id={`${id}-script`}
+          type="checkbox"
+          role="switch"
+          checked={settings.data?.sendScriptText ?? false}
+          disabled={!settings.isSuccess || saving}
+          aria-describedby={`${id}-help`}
+          onChange={(event) => void save(event.target.checked)}
+        />
+        Send hook script text to the model
+      </label>
+      <div id={`${id}-help`} className="hook-settings-help">
+        <p>
+          This setting applies to the whole install. Off: the hook analysis gets the command line, the handler settings,
+          the sources and their paths, the event, the matcher, the script path and the recorded runs.
+        </p>
+        <p>
+          This switch does not control Ask chat or agent tokens. Browser agents and agent tokens can read stored script
+          text through the saved queries, and Ask chat can read it too. They can send it to their model providers.
+        </p>
+        <p>
+          A change applies to new analyses only: use Analyze again on a hook card. The analysis uses the first model of
+          the Ask provider.
+        </p>
+      </div>
+      {error ? <p role="alert">{error}</p> : null}
+    </div>
+  )
+}

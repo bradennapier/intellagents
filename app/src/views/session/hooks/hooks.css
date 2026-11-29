@@ -1,0 +1,237 @@
+/*
+ * The session Hooks tab (SessionHooks.tsx, spec hook-inventory). App tokens only (app/src/ui.css, app/shared/appearance.css).
+ * - Each card is a named size container: its fact grid gets more columns by the card width, not by the viewport.
+ * - Commands and scripts wrap inside the card, so a long command never makes the page scroll sideways.
+ */
+
+.session-hooks {
+  display: grid;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.hook-muted {
+  margin: 0;
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+}
+
+.hook-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hook-tiles li {
+  padding: var(--space-3);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.hook-tiles li[data-tone='error'] {
+  border-color: color-mix(in oklab, var(--error) 40%, var(--glass-edge));
+}
+
+.hook-tile-value {
+  display: block;
+  color: var(--fg);
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.hook-notes {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: var(--space-5);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.hook-section {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.hook-section > h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.hook-card {
+  container: hook-card / inline-size;
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.hook-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.hook-card-title,
+.hook-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.session-hooks .badge[data-tone='warn'] {
+  border-color: color-mix(in oklab, var(--warn) 40%, transparent);
+  background: color-mix(in oklab, var(--warn) 12%, transparent);
+  color: var(--fg);
+}
+
+.hook-command,
+.hook-script-text {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border-radius: var(--radius-md);
+  background: var(--inset);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.hook-script-text {
+  max-block-size: 24rem;
+  overflow: auto;
+}
+
+.hook-facts,
+.hook-analysis-facts {
+  display: grid;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.hook-facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+
+.hook-facts dt,
+.hook-analysis-facts dt {
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+}
+
+.hook-facts dd,
+.hook-analysis-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.hook-analysis-facts > div[data-tone='error'] dt {
+  color: var(--error);
+  font-weight: var(--weight-bold);
+}
+
+.hook-analysis-facts > div[data-tone='warn'] dt {
+  color: var(--fg);
+  font-weight: var(--weight-bold);
+}
+
+@container hook-card (inline-size >= 40rem) {
+  .hook-analysis-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.hook-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.hook-link {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  min-block-size: 24px;
+}
+
+@media (pointer: coarse) {
+  .hook-link,
+  .hook-card .text-button {
+    min-block-size: 44px;
+  }
+}
+
+.hook-sources {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.hook-sources li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  min-inline-size: 0;
+}
+
+.hook-sources code,
+.hook-script summary code {
+  overflow-wrap: anywhere;
+  color: var(--fg-muted);
+  font-size: var(--text-xs);
+}
+
+.hook-version {
+  display: grid;
+  gap: var(--space-2);
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--border);
+}
+
+.hook-purpose {
+  margin: 0;
+  font-weight: var(--weight-medium);
+}
+
+.hook-analysis {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.hook-analysis-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.hook-script summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-block-size: 24px;
+  cursor: pointer;
+}
