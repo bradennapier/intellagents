@@ -156,10 +156,52 @@ class MigrateOrderTest(unittest.TestCase):
 
     def test_the_mv_list_and_the_files_before_the_mvs(self):
         import inspect
-        self.assertEqual(stack.MVS, ('parts', 'usage', 'agents', 'links', 'workflow_events', 'media'))
+        self.assertEqual(stack.MVS, ('parts', 'usage', 'agents', 'links', 'workflow_events', 'media', 'hooks', 'hook_sources', 'hook_runs'))
         source = inspect.getsource(stack.migrate)
         before_mvs = source.split('for name in MVS:')[0]
         first = re.findall(r"stack/sql/([0-9]{3}-[a-z-]+\.sql)", before_mvs)
-        self.assertEqual(first, ['001-schema.sql', '095-worktree-name.sql', '099-media.sql'])
+        self.assertEqual(first, ['001-schema.sql', '095-worktree-name.sql', '099-media.sql', '099-hooks.sql'])
         skipped = re.findall(r"'([^']+\.sql)'", re.search(r'if path\.name not in \(([^)]*)\)', source).group(1))
         self.assertEqual(skipped, first)
+
+    def test_migrate_fills_the_missing_hook_runs_after_the_mvs(self):
+        import inspect
+        source = inspect.getsource(stack.migrate)
+        self.assertLess(source.index('for name in MVS:'), source.index('fill_hook_runs()'))
+        fill = inspect.getsource(stack.fill_hook_runs)
+        self.assertIn("NOT IN (SELECT host, file_key, offset FROM idb.hook_runs)", fill)
+        self.assertIn("(host, file_key, offset) IN", fill)
+
+
+class HookSqlTest(unittest.TestCase):
+    """The hook inventory schema (spec hook-inventory): its own objects only, the order of migrate, and one collector pattern."""
+
+    def statements(self, name):
+        code = re.sub(r'--[^\n]*', '', (ROOT / 'stack/sql' / name).read_text())
+        return [part.strip() for part in code.split(';') if part.strip()], code
+
+    def test_the_hook_files_create_only_their_own_tables(self):
+        for name, pattern in (('099-hooks.sql', r'^CREATE TABLE IF NOT EXISTS idb\.(hooks|hook_sources|hook_runs) '),
+                              ('098-hook-analyses.sql', r'^CREATE TABLE IF NOT EXISTS ai\.(hook_analyses|hook_settings) ')):
+            statements, code = self.statements(name)
+            self.assertTrue(statements, name)
+            for statement in statements:
+                self.assertRegex(statement, pattern, name)
+            self.assertNotRegex(code, r'\b(DROP|ALTER|TRUNCATE|RENAME|INSERT)\b', name)
+
+    def test_the_analysis_tables_come_after_the_ai_database(self):
+        names = sorted(path.name for path in (ROOT / 'stack/sql').glob('0[1-9][0-9]-*.sql'))
+        self.assertLess(names.index('093-ai.sql'), names.index('098-hook-analyses.sql'))
+
+    def test_hook_runs_and_parts_use_the_same_collector_pattern(self):
+        literal = re.compile(r"match\(hook_command, ('(?:[^'\\]|\\.)*')\) AS collector_hook")
+        parts = literal.search((ROOT / 'stack/sql/mv/parts.sql').read_text())
+        runs = literal.search((ROOT / 'stack/sql/mv/hook_runs.sql').read_text())
+        self.assertIsNotNone(parts)
+        self.assertIsNotNone(runs)
+        self.assertEqual(runs.group(1), parts.group(1))
+
+    def test_each_hook_mv_body_reads_its_own_source_rows(self):
+        self.assertIn("harness = 'meta' AND profile = 'hook'", stack.mv_body('hooks'))
+        self.assertIn("harness = 'meta' AND profile = 'hook-source'", stack.mv_body('hook_sources'))
+        self.assertIn("harness = 'claude-code' AND position(line, '\"hook_') > 0", stack.mv_body('hook_runs'))

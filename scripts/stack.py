@@ -14,7 +14,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV_FILE = Path(os.environ.get('INTELLIGENTS_ENV_FILE') or ROOT / '.env')
-MVS = ('parts', 'usage', 'agents', 'links', 'workflow_events', 'media')
+MVS = ('parts', 'usage', 'agents', 'links', 'workflow_events', 'media', 'hooks', 'hook_sources', 'hook_runs')
 PROJECT_OF_CASES = [
     ('owner/storefront', '/anything', 'storefront'),
     ('', '/home/alex/.t3/worktrees/storefront/t3-4d9a61c2-0b7e3f5a8c19d264', 'storefront'),
@@ -298,15 +298,18 @@ def migrate(_args):
     sql((ROOT / 'stack/sql/095-worktree-name.sql').read_text())
     # idb.media_mv writes to idb.media and calls the idb_b64_bytes and idb_data_url_* functions of this file.
     sql((ROOT / 'stack/sql/099-media.sql').read_text())
+    # idb.hooks_mv, idb.hook_sources_mv and idb.hook_runs_mv write to the tables of this file.
+    sql((ROOT / 'stack/sql/099-hooks.sql').read_text())
     for name in MVS:
         body = mv_body(name)
         sql(f'CREATE MATERIALIZED VIEW IF NOT EXISTS idb.{name}_mv TO idb.{name} DEFINER = default SQL SECURITY DEFINER AS {body}')
         # CREATE ... IF NOT EXISTS keeps an old body. MODIFY QUERY applies the current one and keeps the definer (advisor round 3).
         sql(f'ALTER TABLE idb.{name}_mv MODIFY QUERY {body}')
+    fill_hook_runs()
     # The sessions view (090) needs the metadata table and preference view.
     sql((ROOT / 'stack/sql/094-session-meta.sql').read_text())
     for path in sorted((ROOT / 'stack/sql').glob('0[1-9][0-9]-*.sql')):
-        if path.name not in ('001-schema.sql', '095-worktree-name.sql', '099-media.sql'):
+        if path.name not in ('001-schema.sql', '095-worktree-name.sql', '099-media.sql', '099-hooks.sql'):
             sql(path.read_text())
     checks = ' UNION ALL '.join(
         f"SELECT {i} AS n, idb_project_of('{r}', '{c}') AS got, '{want}' AS want" for i, (r, c, want) in enumerate(PROJECT_OF_CASES))
@@ -400,6 +403,23 @@ def migrate(_args):
             raise SystemExit(f'Link model assertion failed ({name}): got {got!r}, want {want!r}')
     print(f'Link model: {len(link_model_checks())} checks passed (links key, roots, journal key, tree walk, named spawns).')
     print(f'Schema applied: 001-schema.sql, MVs {", ".join(MVS)} (MODIFY QUERY), views. idb_project_of passed {len(PROJECT_OF_CASES)} cases. idb_worktree_name passed {len(WORKTREE_NAME_CASES)} cases.')
+
+
+def fill_hook_runs():
+    """Insert each recorded hook run that idb.hook_runs lacks: the hook rows of idb.parts whose raw_lines key has no run row.
+    - Runs on every migrate, so an upgraded install gets the runs of its stored transcripts, and a fill that stops early ends on the next run.
+    - The tuple IN reads raw_lines by its primary key. On a filled install the key set is empty, or holds only old collector parts
+      that the hook_runs body leaves out.
+    - A run that the MV writes at the same time can also come from the fill. idb.hook_runs merges the two, and its readers use FINAL."""
+    columns = ', '.join(line.split('\t')[0] for line in sql(f"DESCRIBE TABLE ({mv_body('hook_runs')})", 'TSV').splitlines() if line)
+    missing = ("(SELECT host, file_key, offset FROM idb.parts WHERE part_type = 'hook' "
+               "AND (host, file_key, offset) NOT IN (SELECT host, file_key, offset FROM idb.hook_runs))")
+    before = int(sql('SELECT count() FROM idb.hook_runs', 'TSV').strip() or 0)
+    sql(f"INSERT INTO idb.hook_runs ({columns}) {mv_body('hook_runs', f'(SELECT * FROM idb.raw_lines FINAL WHERE (host, file_key, offset) IN {missing})')}"
+        ' SETTINGS max_threads = 2')
+    added = int(sql('SELECT count() FROM idb.hook_runs', 'TSV').strip() or 0) - before
+    if added:
+        print(f'Hook runs: added {added} runs from stored transcripts.')
 
 
 def rebuild(_args):
@@ -520,7 +540,7 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('check-access', help='prove the agent and reader grants from inside the app container').set_defaults(func=check_access)
     sub.add_parser('migrate', help='apply stack/sql (idempotent) and the MV bodies').set_defaults(func=migrate)
-    sub.add_parser('rebuild', help='refill the tables of the MVs (parts, usage, agents, links, workflow_events) from raw_lines in batches').set_defaults(func=rebuild)
+    sub.add_parser('rebuild', help='refill the tables of the MVs (parts, usage, agents, links, workflow_events, media and the hook tables) from raw_lines in batches').set_defaults(func=rebuild)
     sub.add_parser('backfill-media', help='index the images and documents of stored transcripts in idb.media (safe to repeat)').set_defaults(func=backfill_media)
     sub.add_parser('backfill-hooks', help='show hook records from stored transcripts without rebuilding the transcript tables').set_defaults(func=backfill_hooks)
     sub.add_parser('status', help='the state and health of each container').set_defaults(func=lambda a: sys.exit(0 if status(a) else 1))
