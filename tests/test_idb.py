@@ -814,7 +814,7 @@ class Sandbox(unittest.TestCase):
         stored = {str(settings) + '#hook': (0, 1), str(codex) + '#hook': (0, 1)}
         result = idb.stored_check('box', 'pw', fetch=lambda host, password: stored)
         self.assertEqual({kind: (count, [Path(k).name for k in missing]) for kind, (count, missing) in result.items()},
-                         {'claude': (1, ['settings.json#hook']), 'codex': (1, ['hooks.json#hook'])})
+                         {})
 
     def test_symlinked_settings_stay_a_link(self):
         real = self.home / 'dotfiles-settings.json'
@@ -1658,6 +1658,299 @@ class T3Links(Base):
         self.assertEqual((row['parent_session_id'], row['file_key'], row['profile'], row['ts']), ('codex-cont', str(path) + '#link', 't3-code', '2026-11-16 02:10:00.000'))
         self.assertEqual(json.loads(row['line'])['kind'], idb.LinkKind.DELEGATED)
         self.assertEqual(len({r['offset'] for r in links}), 6)
+
+
+class HookInventory(unittest.TestCase):
+    """The hook inventory of the collector (spec hook-inventory): sources, the script rule, records, tombstones and waits.
+    A temporary HOME is not the account home, so the collector reads only files under it (the home rule)."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp()).resolve()
+        self.saved = {k: getattr(idb, k) for k in ('HOME', 'CONFIG', 'STATE', 'CODEX_CONFIG', 'CLAUDE_MANAGED_SETTINGS',
+                                                   'CODEX_SYSTEM_HOOKS', 'MAX_REQUEST', 'tomllib')}
+        self.saved_config_dir = os.environ.pop('CLAUDE_CONFIG_DIR', None)
+        idb.HOME, idb.CONFIG, idb.STATE = self.home, self.home / '.config/intellagents', self.home / '.local/state/intellagents'
+        idb.CODEX_CONFIG = self.home / '.codex/config.toml'
+        idb.CLAUDE_MANAGED_SETTINGS = self.home / 'etc/claude-code/managed-settings.json'
+        idb.CODEX_SYSTEM_HOOKS = Path('/etc/codex/hooks.json')
+        (self.home / '.claude/projects').mkdir(parents=True)
+        (self.home / '.codex').mkdir()
+        self.state = idb.State(self.home / 'state.sqlite3')
+        self.posted = []
+
+    def tearDown(self):
+        for key, value in self.saved.items():
+            setattr(idb, key, value)
+        if self.saved_config_dir is not None:
+            os.environ['CLAUDE_CONFIG_DIR'] = self.saved_config_dir
+        shutil.rmtree(self.home, ignore_errors=True)
+
+    def write(self, path, value, mode=None):
+        path = self.home / path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(value if isinstance(value, bytes) else (value if isinstance(value, str) else json.dumps(value)).encode())
+        if mode:
+            path.chmod(mode)
+        return path
+
+    def session_folder(self, name, codex=False):
+        folder = self.home / name
+        folder.mkdir(parents=True, exist_ok=True)
+        key = str(self.home / ('.codex/sessions/2026/11/28/rollout-x.jsonl' if codex else f'.claude/projects/p/{name.replace("/", "-")}.jsonl'))
+        self.state.put(key, 0, {'cwd': str(folder)}, None, None)
+        return folder
+
+    @staticmethod
+    def hooks(event, command, matcher=None, **handler):
+        group = {'hooks': [{'type': 'command', 'command': command, **handler}]}
+        if matcher is not None:
+            group['matcher'] = matcher
+        return {'hooks': {event: [group]}}
+
+    def inventory(self):
+        records, waits, reader = idb.hook_inventory(self.state)
+        sources = sorted((r['agent'], r['source_kind'], r['folder'], r['source_label'], r['event'], r['command'])
+                         for _fk, kind, r in records.values() if kind == 'hook-source')
+        return records, sources, waits, reader
+
+    def ship(self):
+        self.posted = []
+        sent, bad = idb.ship_hooks(self.state, 'box', 'pw', post=lambda payload, password: self.posted.append(payload))
+        rows = [json.loads(raw) for payload in self.posted for raw in payload.decode().splitlines()]
+        return sent, bad, rows
+
+    def test_collector_pattern_equals_the_transcript_view(self):
+        literal = re.search(r"match\(hook_command, '((?:[^'\\]|\\.)*)'\) AS collector_hook", (ROOT / 'stack/sql/mv/parts.sql').read_text())
+        self.assertEqual(re.sub(r'\\(.)', r'\1', literal.group(1)), idb.COLLECTOR_HOOK_PATTERN)
+        self.assertTrue(idb.COLLECTOR_HOOK.fullmatch(idb.hook_command(Path('/home/u/.local/share/intellagents/collector'))))
+        self.assertTrue(idb.COLLECTOR_HOOK.fullmatch(PRIVATE_HOOK_COMMAND))
+        self.assertIsNone(idb.COLLECTOR_HOOK.fullmatch(PRIVATE_HOOK_COMMAND + '\n'))
+
+    def test_each_source_kind_and_the_skips(self):
+        collector = idb.hook_command(self.home / '.local/share/intellagents/collector')
+        settings = self.hooks('Stop', '$HOME/.claude/hooks/notify.sh')
+        settings['hooks']['SessionEnd'] = [{'hooks': [{'type': 'command', 'command': collector}]}]
+        self.write('.claude/settings.json', settings)
+        project = self.session_folder('work/app')
+        self.write('work/app/.claude/settings.json', self.hooks('PostToolUse', '"$CLAUDE_PROJECT_DIR"/fmt.sh', 'Write|Edit'))
+        self.write('work/app/.claude/settings.local.json', self.hooks('UserPromptSubmit', 'echo local'))
+        self.state.put(str(self.home / '.claude/projects/p/home.jsonl'), 0, {'cwd': str(self.home)}, None, None)
+        self.write('etc/claude-code/managed-settings.json', self.hooks('SessionStart', 'echo managed'))
+        self.write('.codex/hooks.json', self.hooks('SessionStart', '$HOME/.codex/banner.sh'))
+        codex_project = self.session_folder('work/cx', codex=True)
+        self.write('work/cx/.codex/hooks.json', self.hooks('Stop', 'echo codex project'))
+        protected = self.session_folder('Documents/p')
+        self.write('Documents/p/.claude/settings.json', self.hooks('Stop', 'echo protected'))
+        with patch.object(idb.platform, 'system', lambda: 'Darwin'):
+            _records, sources, _waits, reader = self.inventory()
+        self.assertEqual(sources, sorted([
+            ('claude-code', 'managed', '', '', 'SessionStart', 'echo managed'),
+            ('claude-code', 'user', '', '.claude', 'Stop', '$HOME/.claude/hooks/notify.sh'),
+            ('claude-code', 'project', str(project), str(project), 'PostToolUse', '"$CLAUDE_PROJECT_DIR"/fmt.sh'),
+            ('claude-code', 'local', str(project), str(project), 'UserPromptSubmit', 'echo local'),
+            ('codex', 'user', '', '', 'SessionStart', '$HOME/.codex/banner.sh'),
+            ('codex', 'project', str(codex_project), str(codex_project), 'Stop', 'echo codex project')]))
+        self.assertTrue(reader.only_home)
+        self.assertNotIn(str(protected), [s[2] for s in sources])
+
+    def test_home_rule(self):
+        outside = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, outside, ignore_errors=True)
+        (outside / '.claude').mkdir()
+        (outside / '.claude/settings.json').write_text(json.dumps(self.hooks('Stop', 'echo outside')))
+        self.state.put(str(self.home / '.claude/projects/p/o.jsonl'), 0, {'cwd': str(outside)}, None, None)
+        self.assertEqual(self.inventory()[1], [])
+        with patch.object(idb, 'account_home', lambda: self.home):
+            self.assertEqual([s[5] for s in self.inventory()[1]], ['echo outside'])
+        with patch.object(idb, 'account_home', lambda: None):
+            self.assertEqual(self.inventory()[1], [])
+
+    def test_plugin_rule(self):
+        def plugin(name, version, event):
+            root = self.home / f'.claude/plugins/cache/m/{name}/{version}'
+            (root / 'hooks').mkdir(parents=True)
+            (root / 'hooks/hooks.json').write_text(json.dumps(self.hooks(event, f'"${{CLAUDE_PLUGIN_ROOT}}"/{name}.sh')))
+            return str(root)
+        a_old, a_new = plugin('a', '1.0.0', 'Stop'), plugin('a', '2.0.0', 'PostToolUse')
+        b = plugin('b', '1.0.0', 'Stop')
+        c = plugin('c', '1.0.0', 'Stop')
+        self.write('.claude/plugins/installed_plugins.json', {'version': 2, 'plugins': {
+            'a@m': [{'scope': 'user', 'installPath': a_old, 'lastUpdated': '2026-01-01'},
+                    {'scope': 'user', 'installPath': a_new, 'lastUpdated': '2026-06-01'}],
+            'b@m': [{'scope': 'user', 'installPath': b, 'lastUpdated': '2026-06-01'}],
+            'c@m': [{'scope': 'user', 'installPath': c, 'lastUpdated': '2026-06-01'}]}})
+        self.write('.claude/settings.json', {'enabledPlugins': {'a@m': True, 'b@m': False, 'c@m': True}})
+        off = self.session_folder('off')
+        self.write('off/.claude/settings.json', {'enabledPlugins': {'a@m': False}})
+        on = self.session_folder('on')
+        self.write('on/.claude/settings.local.json', {'enabledPlugins': {'b@m': True}})
+        self.write('etc/claude-code/managed-settings.json', {'enabledPlugins': {'c@m': False}})
+        with patch.object(idb, 'account_home', lambda: self.home):
+            records, _sources, _waits, _reader = self.inventory()
+        plugins = sorted((r['source_label'], r['folder'], r['event'], r['disabled_in'], r['expanded_command'])
+                         for _fk, kind, r in records.values() if kind == 'hook-source' and r['source_kind'] == 'plugin')
+        self.assertEqual(plugins, [('a@m', '', 'PostToolUse', [str(off)], f'"{a_new}"/a.sh'),
+                                   ('b@m', str(on), 'Stop', [], f'"{b}"/b.sh')])
+
+    def test_script_rule(self):
+        reader = idb.HookReader()
+        self.write('s.py', 'print(1)\n')
+        self.write('s.sh', 'echo 1\n')
+        self.write('bin/tool', b'\x7fELF\x00binary')
+        self.write('big.sh', 'x' * (idb.HOOK_SCRIPT_MAX + 1))
+        self.write('.ssh/key', 'secret')
+        self.write('proj/scripts/x.sh', 'echo x\n')
+        self.write('Documents/s.sh', 'echo doc\n')
+        def status(command, folder='', project_dir='', plugin_root='', **handler):
+            script = idb.hook_script({'type': 'command', 'command': command, **handler}, reader, folder, project_dir, plugin_root)
+            return script['status'], script['path'].replace(str(self.home), '~') if script['path'] else ''
+        S = idb.ScriptStatus
+        self.assertEqual(status('python3 "$HOME/s.py"'), (S.STORED, '~/s.py'))
+        self.assertEqual(status('/usr/bin/python3 ~/s.py'), (S.STORED, '~/s.py'))
+        self.assertEqual(status('env FOO=1 bash $HOME/s.sh'), (S.STORED, '~/s.sh'))
+        self.assertEqual(status('/usr/bin/env python3 ${HOME}/s.py'), (S.STORED, '~/s.py'))
+        self.assertEqual(status('node --env-file .env $HOME/s.py'), (S.UNRESOLVED, ''))
+        self.assertEqual(status('$HOME/bin/tool --fast'), (S.BINARY, '~/bin/tool'))
+        self.assertEqual(status('cat ~/.ssh/key'), (S.NONE, ''))
+        self.assertEqual(status('bash -c "cat ~/.ssh/key"'), (S.UNRESOLVED, ''))
+        self.assertEqual(status('scripts/x.sh'), (S.UNRESOLVED, 'scripts/x.sh'))
+        self.assertEqual(status('scripts/x.sh', folder=str(self.home / 'proj')), (S.STORED, '~/proj/scripts/x.sh'))
+        self.assertEqual(status('"$CLAUDE_PROJECT_DIR"/scripts/x.sh'), (S.UNRESOLVED, '$CLAUDE_PROJECT_DIR/scripts/x.sh'))
+        self.assertEqual(status('"$CLAUDE_PROJECT_DIR"/scripts/x.sh', str(self.home / 'proj'), str(self.home / 'proj')),
+                         (S.STORED, '~/proj/scripts/x.sh'))
+        self.assertEqual(status('$HOME/none.sh'), (S.MISSING, '~/none.sh'))
+        self.assertEqual(status('$HOME/big.sh'), (S.TOO_LARGE, '~/big.sh'))
+        self.assertEqual(status('node', args=['$HOME/s.py']), (S.STORED, '~/s.py'))
+        self.assertEqual(status('echo hi'), (S.NONE, ''))
+        self.assertEqual(status('/etc/hosts'), (S.PROTECTED, '/etc/hosts'))
+        with patch.object(idb.platform, 'system', lambda: 'Darwin'):
+            self.assertEqual(status('$HOME/Documents/s.sh'), (S.PROTECTED, '~/Documents/s.sh'))
+        script = idb.hook_script({'type': 'command', 'command': 'python3 $HOME/s.py'}, reader)
+        self.assertEqual((script['bytes'], script['text']), (9, 'print(1)\n'))
+        self.assertEqual(idb.hook_script({'type': 'http', 'url': 'https://x.example/h'}, reader)['status'], S.NONE)
+
+    def test_ids_records_and_hidden_headers(self):
+        self.write('.claude/settings.json', {'hooks': {'Stop': [{'hooks': [
+            {'type': 'command', 'command': 'python3 $HOME/s.py'},
+            {'type': 'http', 'url': 'https://hooks.example.net/x', 'headers': {'Authorization': 'Bearer example-token'}}]}]}})
+        self.write('s.py', 'print(1)\n')
+        first = self.inventory()[0]
+        versions = {r['command']: r for _fk, kind, r in first.values() if kind == 'hook'}
+        self.assertEqual(versions['https://hooks.example.net/x']['handler']['headers'], {'Authorization': '(hidden)'})
+        self.assertNotIn('example-token', json.dumps(first))
+        self.write('s.py', 'print(2)\n')
+        second = {r['command']: r for _fk, kind, r in self.inventory()[0].values() if kind == 'hook'}
+        self.assertEqual(second['python3 $HOME/s.py']['hook_id'], versions['python3 $HOME/s.py']['hook_id'])
+        self.assertNotEqual(second['python3 $HOME/s.py']['version_id'], versions['python3 $HOME/s.py']['version_id'])
+
+    def test_ship_hooks_digests_tombstones_and_rows(self):
+        self.write('.claude/settings.json', self.hooks('Stop', 'python3 $HOME/s.py'))
+        self.write('s.py', 'print(1)\n')
+        sent, bad, rows = self.ship()
+        self.assertEqual((sent, bad), (2, 0))
+        self.assertEqual(sorted(r['profile'] for r in rows), ['hook', 'hook-source'])
+        for row in rows:
+            self.assertEqual((row['harness'], row['host']), ('meta', 'box'))
+            self.assertTrue(row['file_key'].endswith('/.claude/settings.json#hook'))
+            self.assertNotIn('session_id', json.loads(row['line']))
+            self.assertNotIn('session_id', row)
+        self.assertEqual(self.ship()[0], 0)
+        self.write('s.py', 'print(2)\n')
+        self.assertEqual(sorted(r['profile'] for r in self.ship()[2]), ['hook', 'hook-source'])
+        self.write('.claude/settings.json', {'hooks': {}})
+        sent, _bad, rows = self.ship()
+        self.assertEqual(sent, 1)
+        tomb = json.loads(rows[0]['line'])
+        self.assertEqual((tomb['active'], tomb['agent'], tomb['source_kind'], tomb['folder']), (0, 'claude-code', 'user', ''))
+        self.assertTrue(tomb['source_path'].endswith('/.claude/settings.json') and len(tomb['hook_id']) == 64)
+        self.assertEqual(self.ship()[0], 0)
+
+    def test_batches(self):
+        hooks = {'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': f'echo {i}'} for i in range(6)]}]}}
+        self.write('.claude/settings.json', hooks)
+        idb.MAX_REQUEST = 2000
+        sent, _bad, rows = self.ship()
+        self.assertEqual((sent, len(rows)), (12, 12))
+        self.assertGreater(len(self.posted), 1)
+
+    def test_a_file_in_a_write_keeps_its_hooks(self):
+        folder = self.session_folder('w')
+        settings = self.write('w/.claude/settings.json', self.hooks('Stop', 'echo w'))
+        self.assertEqual(self.ship()[0], 2)
+        settings.write_text('{"hooks": ')
+        sent, bad, _rows = self.ship()
+        self.assertEqual((sent, bad), (0, 1))
+        old = time.time() - idb.HOOK_WRITE_GRACE - 1
+        os.utime(settings, (old, old))
+        sent, bad, rows = self.ship()
+        self.assertEqual((sent, bad, json.loads(rows[0]['line'])['active']), (1, 1, 0))
+        settings.write_text('')
+        os.utime(settings, (old, old))
+        self.assertEqual(self.ship()[:2], (0, 1))
+        self.assertTrue(folder.is_dir())
+
+    def test_a_plugin_file_in_a_write_holds_every_plugin_row(self):
+        root = self.home / '.claude/plugins/cache/m/a/1'
+        self.write('.claude/plugins/cache/m/a/1/hooks/hooks.json', self.hooks('Stop', 'echo a'))
+        installed = self.write('.claude/plugins/installed_plugins.json', {'plugins': {'a@m': [{'installPath': str(root)}]}})
+        self.write('.claude/settings.json', {'enabledPlugins': {'a@m': True}})
+        self.assertEqual(self.ship()[0], 2)
+        installed.write_text('{"plugins": ')
+        self.assertEqual(self.ship()[:2], (0, 1))
+        old = time.time() - idb.HOOK_WRITE_GRACE - 1
+        os.utime(installed, (old, old))
+        sent, _bad, rows = self.ship()
+        self.assertEqual((sent, json.loads(rows[0]['line'])['source_kind']), (1, 'plugin'))
+
+    def test_codex_config(self):
+        if tomllib is None:
+            self.skipTest('tomllib needs Python 3.11 or later')
+        project = self.home / 'cx'
+        (project / '.codex').mkdir(parents=True)
+        (project / '.codex/hooks.json').write_text(json.dumps(self.hooks('Stop', 'echo state project')))
+        user = self.home / '.codex/hooks.json'
+        user.write_text(json.dumps(self.hooks('SessionStart', 'echo user')))
+        idb.CODEX_CONFIG.write_text(
+            '[[hooks.PreToolUse]]\nmatcher = "^Bash$"\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = "echo inline"\n'
+            f'[hooks.state."{user}:session_start:0:0"]\ntrusted_hash = "sha256:x"\n'
+            f'[hooks.state."{project}/.codex/hooks.json:stop:0:0"]\ntrusted_hash = "sha256:y"\n'
+            '[hooks.state."lint@market:hooks/hooks.json:stop:0:0"]\ntrusted_hash = "sha256:z"\n')
+        self.assertEqual([s[1:] for s in self.inventory()[1] if s[0] == 'codex'], sorted([
+            ('project', str(project), str(project), 'Stop', 'echo state project'),
+            ('user', '', '', 'PreToolUse', 'echo inline'),
+            ('user', '', '', 'SessionStart', 'echo user')]))
+        self.assertEqual(self.ship()[0], 6)
+        idb.CODEX_CONFIG.write_text('[hooks')
+        self.assertEqual(self.ship()[:2], (0, 1))
+        idb.tomllib = None
+        sent, bad, rows = self.ship()
+        self.assertEqual((bad, sorted(json.loads(r['line'])['source_path'] for r in rows)),
+                         (0, sorted([str(idb.CODEX_CONFIG), str(project / '.codex/hooks.json')])))
+        self.assertEqual(self.ship()[0], 0)
+
+    def test_sweep_records_hooks_and_a_hook_error_does_not_block_history(self):
+        idb.CONFIG.mkdir(parents=True)
+        (idb.CONFIG / 'client.json').write_text(json.dumps({'host': 'box', 'db_url': DB}))
+        (idb.CONFIG / 'ingest.env').write_text('IDB_INGEST_PASSWORD=pw\n')
+        self.write('.claude/settings.json', self.hooks('Stop', 'echo sweep'))
+        with patch.object(idb, 'post_rows', lambda payload, password: None), patch.object(idb, 'send_check', lambda url: (True, '')), \
+                patch.object(idb, 'idle_priority', lambda: None), contextlib.redirect_stdout(io.StringIO()):
+            idb.sweep(max_age_days=0)
+            result = json.loads((idb.STATE / 'last_sweep.json').read_text())
+            self.assertEqual((result['hooks'], result['hooks_error'], result['hooks_bad_files']), (2, None, 0))
+            (idb.STATE / 'history_done').unlink()
+            with patch.object(idb, 'ship_hooks', lambda *a: 1 / 0):
+                idb.sweep(max_age_days=0)
+        result = json.loads((idb.STATE / 'last_sweep.json').read_text())
+        self.assertEqual((result['hooks_error'], result['file_errors']), ('hooks: ZeroDivisionError', 0))
+        self.assertTrue((idb.STATE / 'history_done').exists())
+
+    def test_resend_all_names_hook_records(self):
+        idb.STATE.mkdir(parents=True)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            idb.resend(argparse.Namespace(all=True, path_contains=''))
+        self.assertIn('metadata, link and hook records', out.getvalue())
 
 
 if __name__ == '__main__':
