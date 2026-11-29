@@ -30,6 +30,7 @@ import {
   ReadKind,
   readImageItem,
   readMediaOf,
+  appShotCards,
   shotsByImage,
   storedAttachment,
 } from './media-model'
@@ -57,6 +58,8 @@ export interface MediaIndexState {
   index: MediaIndex
   /** True when the database has no media index yet (before `stack/sql/099-media.sql`): images of other tool results cannot show. */
   missing: boolean
+  /** True while the first load of the index runs: an item that the index does not list yet can still come. */
+  loading: boolean
 }
 
 /**
@@ -75,7 +78,7 @@ export function useMediaIndexState(nodes: readonly string[]): MediaIndexState {
   })
   if (query.data?.missingTables?.length || (query.error && isMissingIndex(query.error))) indexUnavailable = true
   const index = useMemo(() => (query.data ? mediaIndexOf(parseIndexRows(query.data.rows)) : EMPTY_INDEX), [query.data])
-  return { index, missing: indexUnavailable }
+  return { index, missing: indexUnavailable, loading: query.isLoading }
 }
 
 /** {@link useMediaIndexState} without the state: the index only. */
@@ -122,7 +125,7 @@ export function promptBodyOf(text: string): string {
  * The attachments of one prompt, under its text: the T3 Code context notes (a quoted earlier reply, a review comment), one card for
  * each app shot (docs/specs/app-shots), and the gallery of the other images and files: the message's image parts (with their
  * `[Image: source: …]` file names) and T3 Code attachments that have no inline image.
- * - The image of an app shot: the stored T3 Code original, else the image part at its position (`shotsByImage`), else the T3 Code route.
+ * - The image of an app shot: the stored T3 Code original, else the image part at its position (`appShotCards`), else a note.
  * - `loadRest` loads the full prompt text, for an app shot block that the transcript cut.
  * - Renders nothing for a prompt with no attachment.
  */
@@ -139,21 +142,17 @@ export function PromptAttachments({
   const grouping = useMediaGrouping()
   const media = useMemo(() => parsePromptMedia(text), [text])
   const group = grouping.byAnchor.get(row.n)
-  const index = useMediaIndex(useMemo(() => (media.shots.length ? [nodeId] : []), [media.shots.length, nodeId]))
+  const { index, loading } = useMediaIndexState(
+    useMemo(() => (media.shots.length ? [nodeId] : []), [media.shots.length, nodeId]),
+  )
   const { items, cards } = useMemo(() => {
-    const byImage = shotsByImage(media)
+    const byImage = shotsByImage(media, group?.images.length ?? 0)
     const inline = group ? itemsOfGroup(nodeId, group, media.contexts, byImage) : []
     const attachments = itemsOfAttachments(media, inline.length || inlineImagesOf(grouping, row))
-    const shown = new Set<string>()
-    const cards = media.shots.map((shot) => {
-      const id = shot.attachmentId
-      const original = id ? storedAttachment(index, AttachmentSource.T3, id) : undefined
-      const copy = inline[byImage.indexOf(shot)]
-      const routed = id ? attachments.find((item) => item.key === `t3:${id}`) : undefined
-      for (const item of [copy, routed]) if (item) shown.add(item.key)
-      return { shot, image: original ?? copy ?? routed ?? null }
-    })
-    return { items: [...inline, ...attachments].filter((item) => !shown.has(item.key)), cards }
+    const { cards, replaced } = appShotCards(media.shots, byImage, inline, attachments, (id) =>
+      storedAttachment(index, AttachmentSource.T3, id),
+    )
+    return { items: [...inline, ...attachments].filter((item) => !replaced.has(item.key)), cards }
   }, [group, grouping, index, media, nodeId, row])
   const notes = noteContexts(media)
   if (!items.length && !notes.length && !cards.length) return null
@@ -161,7 +160,13 @@ export function PromptAttachments({
     <>
       <T3ContextNotes contexts={notes} />
       {cards.map(({ shot, image }, position) => (
-        <AppShotCard key={`${shot.attachmentId ?? 'shot'}-${position}`} shot={shot} image={image} loadRest={loadRest} />
+        <AppShotCard
+          key={`${shot.attachmentId ?? 'shot'}-${position}`}
+          shot={shot}
+          image={image}
+          imagePending={!image && loading}
+          loadRest={loadRest}
+        />
       ))}
       {items.length ? <MediaGallery items={items} label="Attachments of the prompt" /> : null}
     </>

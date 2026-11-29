@@ -96,7 +96,7 @@ function nodeItems(
   for (const group of grouping.byAnchor.values()) {
     const prompt = group.promptN !== null ? transcript[group.promptN - 1] : undefined
     const media = prompt ? parsePromptMedia(prompt.text) : null
-    const inline = itemsOfGroup(node, group, media?.contexts, media ? shotsByImage(media) : [])
+    const inline = itemsOfGroup(node, group, media?.contexts, media ? shotsByImage(media, group.images.length) : [])
     items.push(...inline)
     if (media)
       items.push(

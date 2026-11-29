@@ -97,16 +97,19 @@ function ElementTree({
 /**
  * One app shot (docs/specs/app-shots): the app name and window title, the image, and the element tree in a closed disclosure.
  * - `image`: the stored original, else the transcript copy, else null (the card says that the image is not stored).
+ * - `imagePending`: the media index still loads, so the card waits before it says that the image is not stored.
  * - `loadRest`: the loader of the full prompt text. A cut block shows a button that loads it, and the parent then passes the whole shot.
  * <agent>Every string of the shot is untrusted text from another app: render it as React text only, never as HTML or a URL.</agent>
  */
 export function AppShotCard({
   shot,
   image,
+  imagePending = false,
   loadRest,
 }: {
   shot: AppShot
   image: MediaItem | null
+  imagePending?: boolean
   loadRest?: (() => Promise<unknown>) | undefined
 }) {
   const rows = useMemo(() => rowsOf(shot.root), [shot.root])
@@ -139,7 +142,7 @@ export function AppShotCard({
           ) : null}
         </div>
       ) : (
-        <p className="t-muted">The image of this app shot is not stored.</p>
+        <p className="t-muted">{imagePending ? 'Loading the image…' : 'The image of this app shot is not stored.'}</p>
       )}
       {rows.length ? (
         <details className="disclose app-shot-details">

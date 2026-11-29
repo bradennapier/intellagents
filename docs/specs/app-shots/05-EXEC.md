@@ -9,7 +9,7 @@
 | —     | Behavior diff review of PR 1       | —                     | M1-M4 | CLEAN, logged. Then `git branch feat/history-coverage <sha>`.                                   |
 | 5     | M5 app shot model                  | feat/app-shots        | PR 1  | App tests green.                                                                                |
 | 6     | M6 card, labels, demo              | feat/app-shots        | M5    | All checks. Browser check. Lighthouse.                                                          |
-| 7     | M7 store capture                   | feat/app-shots        | M6    | Python and app tests green. Browser check.                                                      |
+| 7     | M7 store capture                   | —                     | —     | Dropped on 2026-11-29 (D8). Not built.                                                          |
 | —     | Behavior diff review of PR 2       | —                     | M5-M7 | CLEAN, logged.                                                                                  |
 
 ## Test install
@@ -24,3 +24,17 @@
 ## Each review gate
 
 A fresh reviewer gets the step diff and the path of `04-SPEC.md`. It returns CLEAN or a numbered list with `file:line`.
+
+## Status on 2026-11-29
+
+| Milestone                     | Commits              | Review gate (P0 and P1 only)      |
+| ----------------------------- | -------------------- | --------------------------------- |
+| M1                            | `57bcf1f`            | Minor findings only, fixed        |
+| M2                            | `140c731`            | Minor findings only, fixed        |
+| M3                            | `ba318da`, `5d079bb` | 2 P1 findings, fixed in `5d079bb` |
+| M4 and the PR 1 behavior diff | `fe9ffe1`, `a75950a` | 5 P1 findings, fixed in `a75950a` |
+| M5 and M6                     | `1c93c9c`            | See the changelog                 |
+| M7                            | —                    | Dropped (D8)                      |
+
+- PR 1 is `feat/history-coverage` at `a75950a`. PR 2 is `feat/app-shots`, on top of PR 1.
+- Checks on the PR 2 head: Python 154 tests OK, app typecheck OK, app tests 103 files and 1,792 tests OK, app build OK, explorer 107 of 109 tests OK. The 2 explorer failures are the known passkey tests of this development computer. The format check of the 24 changed files is OK.
