@@ -126,8 +126,11 @@ function redactUrl(url: string): string {
 
 /** A command sign ({@link COMMAND_SIGN}) in a value. */
 const COMMAND_IN_VALUE = new RegExp(COMMAND_SIGN)
-/** The start of a shell command in a value with no closing quote: `;`, `&`, `|`, a backtick or `$(`. */
-const NEXT_COMMAND = /[;&|\x60]|\$\(/
+/**
+ * The start of a shell command in a value with no closing quote: `$(`, a backtick, or `;`, `&` or `|` with white space next to it.
+ * - In a shell, the value goes on past the line end, so a bare `&` inside it (`abc&def`) is part of the secret, not a command.
+ */
+const NEXT_COMMAND = /\$\(|\x60|\s[;&|]|[;&|]\s/
 /** A relative path to a file (`secrets/sa.json`): evidence of a secret read, so it stays. A value with no `/` is hidden. */
 const FILE_PATH = /\/[^/]*\.[A-Za-z][A-Za-z0-9]{0,4}$/
 /** A numeric user and group (`docker run -u 1000:1000`): no secret, and `0:0` (root) is evidence. */
