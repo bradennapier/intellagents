@@ -132,6 +132,8 @@ export const treeNodeSchema = z.object({
   workflow_name: text,
   /** The status of a Workflow run's completion notice (`completed`, `stopped`, …); empty while it runs or without a notice. */
   workflow_status: text,
+  /** The T3 Code thread of the node's session (`idb.session_meta`); empty when T3 Code does not drive it. Use {@link threadMap}. */
+  t3_thread: text,
 })
 export type TreeNode = z.infer<typeof treeNodeSchema>
 
@@ -218,6 +220,19 @@ export function spawnMap(nodes: readonly TreeNode[]): Map<string, TreeNode> {
   const map = new Map<string, TreeNode>()
   for (const node of nodes) {
     for (const call of [node.spawn_tool_call_id, ...node.spawn_calls]) if (call) map.set(call, node)
+  }
+  return map
+}
+
+/**
+ * The nodes by their T3 Code thread: the earliest node of each thread, because a continued thread has one node per native session.
+ * <agent>The reader's T3 Code cards use it to link a thread id from a tool call or a received message to its node.</agent>
+ */
+export function threadMap(nodes: readonly TreeNode[]): Map<string, TreeNode> {
+  const map = new Map<string, TreeNode>()
+  for (const node of nodes) {
+    const known = map.get(node.t3_thread)
+    if (node.t3_thread && (!known || node.first_ts < known.first_ts)) map.set(node.t3_thread, node)
   }
   return map
 }

@@ -1,6 +1,6 @@
 -- @title Session tree
 -- @description The session tree that holds a session: the session, its subagents, the sessions that it delegated and its workflow runs.
--- Detail: Uses the application title when available. Every node of the linked tree that holds the given session (spec unified-explorer U15): the top session, its subagents, the sessions that T3 Code delegated or continued from it, and one row per Workflow run, with times and totals from its agents. node_kind: session, subagent or workflow. link_kind and link_source: the idb.links row that places the node under tree_parent ('' for the top). A Workflow run's agents are not rows here (workflow_runs.sql lists them); a native subagent that one of them started hangs under the run. A node with no stored lines (a provider that is not captured, a run with no agent content yet) still has a row, with zero totals and the time of its link. agents, done_agents and failed_agents count a run's agents; phases lists its journal phases in start order; spawn_calls lists all its Workflow calls; spawn_tool_call_id of a named Claude agent (an agent team member, whose files name no call) comes from the spawn result of its parent that names it; workflow_status is the status of its newest completion notice over those calls ('' while it runs).
+-- Detail: Uses the application title when available. Every node of the linked tree that holds the given session (spec unified-explorer U15): the top session, its subagents, the sessions that T3 Code delegated or continued from it, and one row per Workflow run, with times and totals from its agents. node_kind: session, subagent or workflow. link_kind and link_source: the idb.links row that places the node under tree_parent ('' for the top). A Workflow run's agents are not rows here (workflow_runs.sql lists them); a native subagent that one of them started hangs under the run. A node with no stored lines (a provider that is not captured, a run with no agent content yet) still has a row, with zero totals and the time of its link. agents, done_agents and failed_agents count a run's agents; phases lists its journal phases in start order; spawn_calls lists all its Workflow calls; spawn_tool_call_id of a named Claude agent (an agent team member, whose files name no call) comes from the spawn result of its parent that names it; workflow_status is the status of its newest completion notice over those calls ('' while it runs). t3_thread is the T3 Code thread of the node's session (idb.session_meta), '' when T3 Code does not drive it.
 -- @param session | Session ID
 -- @hidden
 -- - The walk (between the walk markers) is read once into a scalar. session_previews.sql holds the same block; a parameterized view
@@ -139,12 +139,15 @@ WITH
       s.worktree AS worktree, s.git_branch AS git_branch, s.cwd AS cwd, s.tickets AS tickets, s.ticket_mentions AS ticket_mentions, s.pr_refs AS pr_refs,
       s.parts AS parts, s.prompts AS prompts, s.tool_calls AS tool_calls, s.tool_errors AS tool_errors,
       a.parent_session_id AS parent_session_id, a.parent_agent_id AS parent_agent_id, a.spawn_tool_call_id AS spawn_tool_call_id,
-      toString(a.agent_type) AS agent_type, a.agent_description AS agent_description, m.meta_title AS meta_title,
+      toString(a.agent_type) AS agent_type, a.agent_description AS agent_description, m.meta_title AS meta_title, tm.t3_thread AS t3_thread,
       pr.first_prompt AS first_prompt, pr.useful_prompt AS useful_prompt,
       u.requests AS requests, u.input_tokens AS input_tokens, u.output_tokens AS output_tokens, u.cache_read_tokens AS cache_read_tokens, u.cache_write_tokens AS cache_write_tokens
     FROM stats AS s
     LEFT JOIN (SELECT * FROM idb.agents FINAL) AS a ON a.session_id = s.session_id AND a.host = s.host
     LEFT JOIN idb.session_meta_preferred AS m ON m.session_id = s.session_id
+    -- The T3 Code thread of each native session: one row per session, so unmerged metadata rows never repeat a node.
+    LEFT JOIN (SELECT session_id, argMax(thread_id, updated_at) AS t3_thread FROM idb.session_meta
+               WHERE source = 't3-code' AND thread_id != '' GROUP BY session_id) AS tm ON tm.session_id = s.session_id
     LEFT JOIN tokens AS u ON u.session_id = s.session_id
     LEFT JOIN prompts AS pr ON pr.session_id = s.session_id
   ),
@@ -158,6 +161,7 @@ WITH
       anyIf(n.parent_session_id, n.session_id != '') AS parent_session_id, anyIf(n.parent_agent_id, n.session_id != '') AS parent_agent_id,
       anyIf(n.spawn_tool_call_id, n.session_id != '') AS spawn_tool_call_id, anyIf(n.agent_type, n.session_id != '') AS agent_type,
       anyIf(n.agent_description, n.session_id != '') AS agent_description, anyIf(n.meta_title, n.session_id != '') AS meta_title,
+      anyIf(n.t3_thread, n.session_id != '') AS t3_thread,
       anyIf(n.root_session_id, n.session_id != '') AS root_session_id, minIf(n.first_ts, n.session_id != '') AS first_ts, maxIf(n.last_ts, n.session_id != '') AS last_ts,
       anyIf(n.host, n.session_id != '') AS host, anyIf(n.harness, n.session_id != '') AS harness, anyIf(n.client, n.session_id != '') AS client,
       anyIf(n.provider, n.session_id != '') AS provider, anyIf(n.profile, n.session_id != '') AS profile, anyIf(n.project, n.session_id != '') AS project,
@@ -208,7 +212,8 @@ SELECT g.id AS session_id, g.parent_session_id AS parent_session_id, if(g.run, '
           JSONExtractString(g.detail, 'title')) AS title,
   if(g.run, g.members, 0) AS agents, if(g.run, ev.done_agents, 0) AS done_agents, if(g.run, ev.failed_agents, 0) AS failed_agents,
   if(g.run, ev.phases, CAST([], 'Array(String)')) AS phases, if(g.run, JSONExtractString(g.detail, 'workflowName'), '') AS workflow_name,
-  if(g.run, arrayReverseSort(n -> n.3, arrayFilter(n -> has(g.spawn_calls, n.1), notices))[1].2, '') AS workflow_status
+  if(g.run, arrayReverseSort(n -> n.3, arrayFilter(n -> has(g.spawn_calls, n.1), notices))[1].2, '') AS workflow_status,
+  g.t3_thread AS t3_thread
 FROM (SELECT *, startsWith(id, 'wf_') AS run FROM groups) AS g
 LEFT JOIN events AS ev ON ev.workflow_id = g.id
 LEFT JOIN named_spawns AS ns ON ns.child = g.id

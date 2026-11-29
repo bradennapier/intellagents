@@ -30,6 +30,7 @@ import {
   providerChip,
   RunStatus,
   spawnMap,
+  threadMap,
   TickAlign,
   type TreeNode,
   treeNodeSchema,
@@ -573,5 +574,18 @@ describe('node counts and spawning calls (U15 review)', () => {
       map.get('toolu_w2')?.session_id,
       map.get('nope'),
     ]).toEqual(['a', 'wf_1', 'wf_1', undefined])
+  })
+
+  it('maps a T3 Code thread to its earliest node', () => {
+    const map = threadMap([
+      node({ session_id: 'later', t3_thread: 'thread-1', first_ts: '2026-11-17 02:00:00.000' }),
+      node({ session_id: 'first', t3_thread: 'thread-1', first_ts: '2026-11-17 01:00:00.000' }),
+      node({ session_id: 'launched', t3_thread: 'mcp:launch:k', first_ts: '2026-11-17 03:00:00.000' }),
+      node({ session_id: 'native' }),
+    ])
+    expect([...map].map(([thread, item]) => [thread, item.session_id])).toEqual([
+      ['thread-1', 'first'],
+      ['mcp:launch:k', 'launched'],
+    ])
   })
 })

@@ -26,7 +26,7 @@ import { announce } from '../../../shell/announce'
 import { Anatomy } from '../Anatomy'
 import { fetchSessionQuery, SessionQuery } from '../data'
 import { SessionView } from '../search'
-import { nodeName, rootOf, spawnMap, type TreeNode } from '../tree-model'
+import { nodeName, rootOf, spawnMap, threadMap, type TreeNode } from '../tree-model'
 import { ReaderContext, type ReaderContextValue } from './context'
 import { clearHighlights, findRanges, nativeHighlights, paintHighlights } from './find'
 import { TurnList } from './parts'
@@ -223,6 +223,7 @@ export function Reader({ routeId, node, defaultNode, nodes, treeButton, lineage,
   usePublishPageContext({ sessionId: nodeId, ...(partUid ? { partUid } : {}) })
 
   const children = useMemo(() => spawnMap(nodes), [nodes])
+  const threads = useMemo(() => threadMap(nodes), [nodes])
   const treeTop = useMemo(() => rootOf(nodes)?.session_id ?? nodeId, [nodes, nodeId])
   const pages = pageCount(total)
 
@@ -748,13 +749,14 @@ export function Reader({ routeId, node, defaultNode, nodes, treeButton, lineage,
       treeTop,
       total,
       children,
+      threads,
       requestFor: (n: number) => requestFor(requests, n),
       goToN: (n: number) => void goToN(n),
       onContentChange: contentChanged,
       findLate: find.late,
       nested: false,
     }),
-    [routeId, nodeId, defaultNode, treeTop, total, children, requests, goToN, find.late],
+    [routeId, nodeId, defaultNode, treeTop, total, children, threads, requests, goToN, find.late],
   )
 
   const firstN = window_.first * PAGE_SIZE + 1

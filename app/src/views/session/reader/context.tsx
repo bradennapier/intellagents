@@ -18,6 +18,8 @@ export interface ReaderContextValue {
   total: number
   /** Subagent nodes by the id of the tool call that started them. */
   children: ReadonlyMap<string, TreeNode>
+  /** Nodes of the tree by their T3 Code thread id (`tree-model.ts` `threadMap`): the T3 Code cards link a thread to its node. */
+  threads: ReadonlyMap<string, TreeNode>
   /** The model request that wrote part `n`. Null inside a subagent read in place: its requests are not loaded. */
   requestFor: (n: number) => RequestRow | null
   /** Shows part `n` of this node. A no-op inside a subagent read in place. */
