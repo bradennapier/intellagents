@@ -26,6 +26,8 @@ import {
   type PhaseLane,
   phaseLabel,
   phaseLanes,
+  PREVIEW_ROWS,
+  previewOpen,
   rememberGantt,
   ROW_CHUNK,
   rowsFor,
@@ -90,6 +92,12 @@ interface RowContext {
   workflow: TreeNode
   /** The `session` param of the previews loads: the run's tree top. */
   previewSession: string
+  /**
+   * True in the transcript's run card ({@link WorkflowGanttPreview}): a view-only chart.
+   * - Agent rows are static text: no link, no info button, no hover card.
+   * - Phase rows are static headers: no button, no toggle. A closed phase never renders its rows.
+   */
+  preview: boolean
 }
 
 /** The history entry key of a location state: TanStack Router writes `__TSR_key` (older entries have `key`). */
@@ -121,44 +129,55 @@ const AgentRow = memo(function AgentRow({
   const bar = barPosition(run, rows.span)
   const StatusIcon = STATUS_ICON[run.status]
   const name = nodeName(run)
+  const content = (
+    <>
+      <span className="tree-row-main">
+        <span className="tree-row-title">
+          <HarnessMark harness={run.harness} title />
+          <span className="tree-row-name">{name}</span>
+          <span className="tree-row-duration">{elapsed}</span>
+        </span>
+        <span className="gantt-meta">
+          <span className="gantt-state">
+            <StatusIcon aria-hidden="true" />
+            {STATUS_LABEL[run.status]}
+          </span>
+          {run.status !== RunStatus.Failed && run.tool_errors > 0 ? (
+            <span className="badge" data-tone={BadgeTone.Error}>
+              {formatNumber(run.tool_errors)} {run.tool_errors === 1 ? 'error' : 'errors'}
+            </span>
+          ) : null}
+        </span>
+        <span className="visually-hidden">
+          {offset ? `${offset}. ` : ''}
+          {formatNumber(run.tool_calls)} tool calls. {formatCompact(run.fresh_tokens)} fresh tokens.
+        </span>
+      </span>
+      <TraceBar bar={bar && seconds === 0 ? { ...bar, width: 0 } : bar} showEmptyTrack={rows.span !== null} />
+    </>
+  )
   return (
     <li className="tree-item" data-status={run.status} style={{ '--i': index } as CSSProperties}>
-      <Link
-        className="tree-row"
-        title={rowTitle(name, run.first_ts, rows.span)}
-        to="/session/$id"
-        params={{ id: rows.routeId }}
-        search={nodeSearch(run.session_id, rows.defaultNode)}
-        activeOptions={TREE_LINK_ACTIVE}
-        data-agent={run.session_id}
-        onClick={onPlainClick(() => rows.onOpen(run.session_id))}
-        {...(rows.cardId ? hoverTrigger(rows.cardId, false) : {})}
-      >
-        <span className="tree-row-main">
-          <span className="tree-row-title">
-            <HarnessMark harness={run.harness} title />
-            <span className="tree-row-name">{name}</span>
-            <span className="tree-row-duration">{elapsed}</span>
-          </span>
-          <span className="gantt-meta">
-            <span className="gantt-state">
-              <StatusIcon aria-hidden="true" />
-              {STATUS_LABEL[run.status]}
-            </span>
-            {run.status !== RunStatus.Failed && run.tool_errors > 0 ? (
-              <span className="badge" data-tone={BadgeTone.Error}>
-                {formatNumber(run.tool_errors)} {run.tool_errors === 1 ? 'error' : 'errors'}
-              </span>
-            ) : null}
-          </span>
-          <span className="visually-hidden">
-            {offset ? `${offset}. ` : ''}
-            {formatNumber(run.tool_calls)} tool calls. {formatCompact(run.fresh_tokens)} fresh tokens.
-          </span>
-        </span>
-        <TraceBar bar={bar && seconds === 0 ? { ...bar, width: 0 } : bar} showEmptyTrack={rows.span !== null} />
-      </Link>
-      {rows.cardId ? null : (
+      {rows.preview ? (
+        <div className="tree-row" title={rowTitle(name, run.first_ts, rows.span)}>
+          {content}
+        </div>
+      ) : (
+        <Link
+          className="tree-row"
+          title={rowTitle(name, run.first_ts, rows.span)}
+          to="/session/$id"
+          params={{ id: rows.routeId }}
+          search={nodeSearch(run.session_id, rows.defaultNode)}
+          activeOptions={TREE_LINK_ACTIVE}
+          data-agent={run.session_id}
+          onClick={onPlainClick(() => rows.onOpen(run.session_id))}
+          {...(rows.cardId ? hoverTrigger(rows.cardId, false) : {})}
+        >
+          {content}
+        </Link>
+      )}
+      {rows.cardId || rows.preview ? null : (
         <QuickLookInfo
           node={run}
           parent={rows.workflow}
@@ -275,72 +294,123 @@ const PhaseRow = memo(function PhaseRow({
   }, [open, retainRows])
   const seconds = lane.span ? (lane.span.end - lane.span.start) / 1000 : null
   const facts = phaseFacts(lane, rows.span)
-  return (
-    <div className="gantt-phase" data-open={open || undefined}>
-      <h3 className="gantt-phase-head">
-        <button
-          type="button"
-          className="tree-row gantt-phase-row"
-          aria-expanded={open}
-          aria-controls={listId}
-          onClick={() => onToggle(lane.phase)}
-        >
-          <span className="tree-row-main">
-            <span className="tree-row-title">
-              <ChevronRightIcon aria-hidden="true" className="gantt-chevron" />
-              <span className="tree-row-name">{label}</span>
-              <span className="tree-row-duration">
-                {seconds === null ? 'No recorded time' : formatTraceDuration(seconds)}
-              </span>
-            </span>
-            <span className="gantt-meta">
-              <span className="gantt-count">
-                {formatNumber(lane.runs.length)} {lane.runs.length === 1 ? 'agent' : 'agents'}
-              </span>
-              {lane.failed > 0 ? (
-                <span className="badge" data-tone={BadgeTone.Error}>
-                  {formatNumber(lane.failed)} failed
-                </span>
-              ) : null}
-            </span>
-            {facts ? <span className="gantt-facts">{facts}.</span> : null}
+  const head = (
+    <>
+      <span className="tree-row-main">
+        <span className="tree-row-title">
+          {rows.preview ? (
+            <span aria-hidden="true" className="gantt-chevron" />
+          ) : (
+            <ChevronRightIcon aria-hidden="true" className="gantt-chevron" />
+          )}
+          <span className="tree-row-name">{label}</span>
+          <span className="tree-row-duration">
+            {seconds === null ? 'No recorded time' : formatTraceDuration(seconds)}
           </span>
-          {rows.span ? (
-            <span className="tree-row-time gantt-span" aria-hidden="true">
-              {lane.bar ? (
-                <>
-                  <span
-                    className="gantt-band"
-                    data-instant={seconds === 0 || undefined}
-                    style={{ '--left': `${lane.bar.left}%`, '--width': `${lane.bar.width}%` } as CSSProperties}
-                  />
-                  {lane.density.length ? (
-                    <span className="gantt-density">
-                      {lane.density.map((slice) => (
-                        <span
-                          key={slice.at}
-                          className="gantt-slice"
-                          style={
-                            { '--at': `${slice.at}%`, '--w': `${slice.width}%`, '--h': slice.height } as CSSProperties
-                          }
-                        />
-                      ))}
-                    </span>
-                  ) : null}
-                </>
-              ) : null}
+        </span>
+        <span className="gantt-meta">
+          <span className="gantt-count">
+            {formatNumber(lane.runs.length)} {lane.runs.length === 1 ? 'agent' : 'agents'}
+          </span>
+          {lane.failed > 0 ? (
+            <span className="badge" data-tone={BadgeTone.Error}>
+              {formatNumber(lane.failed)} failed
             </span>
           ) : null}
-        </button>
-      </h3>
+        </span>
+        {facts ? <span className="gantt-facts">{facts}.</span> : null}
+      </span>
+      {rows.span ? (
+        <span className="tree-row-time gantt-span" aria-hidden="true">
+          {lane.bar ? (
+            <>
+              <span
+                className="gantt-band"
+                data-instant={seconds === 0 || undefined}
+                style={{ '--left': `${lane.bar.left}%`, '--width': `${lane.bar.width}%` } as CSSProperties}
+              />
+              {lane.density.length ? (
+                <span className="gantt-density">
+                  {lane.density.map((slice) => (
+                    <span
+                      key={slice.at}
+                      className="gantt-slice"
+                      style={{ '--at': `${slice.at}%`, '--w': `${slice.width}%`, '--h': slice.height } as CSSProperties}
+                    />
+                  ))}
+                </span>
+              ) : null}
+            </>
+          ) : null}
+        </span>
+      ) : null}
+    </>
+  )
+  return (
+    <div className="gantt-phase" data-open={open || undefined}>
+      {rows.preview ? (
+        <div className="gantt-phase-head">
+          <div className="tree-row gantt-phase-row">{head}</div>
+        </div>
+      ) : (
+        <h3 className="gantt-phase-head">
+          <button
+            type="button"
+            className="tree-row gantt-phase-row"
+            aria-expanded={open}
+            aria-controls={listId}
+            onClick={() => onToggle(lane.phase)}
+          >
+            {head}
+          </button>
+        </h3>
+      )}
       <div className="gantt-agent-panel" id={listId} ref={panel} inert={!open} aria-hidden={!open || undefined}>
-        {open || retainRows ? (
+        {open || (retainRows && !rows.preview) ? (
           <AgentRows phase={lane.phase} runs={lane.runs} rows={rows} restoreIndex={restoreIndex} open={open} />
         ) : null}
       </div>
     </div>
   )
 })
+
+/** The note under the legend of the full view, whose phases the reader opens and closes. */
+const FULL_DENSITY_NOTE = 'When you close a phase, taller bars mean more agents ran at once in that phase.'
+/** The note under the legend of the view-only preview, whose phases do not toggle. */
+const PREVIEW_DENSITY_NOTE = 'In a closed phase, taller bars mean more agents ran at once.'
+
+/** The bar colors of a chart (only when they differ or one is red), and the density note when a closed phase can show a strip. */
+function GanttLegend({
+  runs,
+  lanes,
+  note,
+}: {
+  runs: readonly WorkflowRun[]
+  lanes: readonly PhaseLane[]
+  note: string
+}) {
+  const statuses = STATUS_ORDER.filter((status) => runs.some((run) => run.status === status))
+  const anyRed = runs.some((run) => run.status === RunStatus.Failed || run.tool_errors > 0)
+  const hasDensity = lanes.some((lane) => lane.runs.length > 1 && lane.density.length > 0)
+  return (
+    <>
+      {statuses.length > 1 || anyRed ? (
+        <ul className="trace-legend" aria-label="Bar colors">
+          {statuses.length > 1
+            ? statuses.map((status) => (
+                <li key={status} data-status={status}>
+                  <span className="tree-swatch" aria-hidden="true" />
+                  {STATUS_LABEL[status]}
+                </li>
+              ))
+            : null}
+          {anyRed ? <TraceErrorKey /> : null}
+        </ul>
+      ) : null}
+      {hasDensity ? <p className="gantt-note">{note}</p> : null}
+    </>
+  )
+}
 
 /**
  * The Gantt chart of one Workflow run (spec unified-explorer U15 lane (c), U16): one bar per agent on a shared time axis, grouped by phase in phase order.
@@ -400,7 +470,16 @@ export function WorkflowGantt({
   )
   const previewSession = workflow.root_session_id || workflow.tree_parent
   const rows = useMemo<RowContext>(
-    () => ({ span, routeId, defaultNode, cardId: canHover ? cardId : null, onOpen, workflow, previewSession }),
+    () => ({
+      span,
+      routeId,
+      defaultNode,
+      cardId: canHover ? cardId : null,
+      onOpen,
+      workflow,
+      previewSession,
+      preview: false,
+    }),
     [span, routeId, defaultNode, canHover, cardId, onOpen, workflow, previewSession],
   )
 
@@ -510,9 +589,6 @@ export function WorkflowGantt({
     })
   }, [])
 
-  const statuses = STATUS_ORDER.filter((status) => runs.some((run) => run.status === status))
-  const anyRed = runs.some((run) => run.status === RunStatus.Failed || run.tool_errors > 0)
-  const hasDensity = lanes.some((lane) => lane.runs.length > 1 && lane.density.length > 0)
   const card = subject ?? runs[0]
   return (
     <section ref={rootRef} className="gantt-host" aria-label="Agents by phase over time">
@@ -522,24 +598,7 @@ export function WorkflowGantt({
       >
         <header className="gantt-head">
           <TraceSummary peak={peak} span={span} noun="workflow agents" />
-          {statuses.length > 1 || anyRed ? (
-            <ul className="trace-legend" aria-label="Bar colors">
-              {statuses.length > 1
-                ? statuses.map((status) => (
-                    <li key={status} data-status={status}>
-                      <span className="tree-swatch" aria-hidden="true" />
-                      {STATUS_LABEL[status]}
-                    </li>
-                  ))
-                : null}
-              {anyRed ? <TraceErrorKey /> : null}
-            </ul>
-          ) : null}
-          {hasDensity ? (
-            <p className="gantt-note">
-              When you close a phase, taller bars mean more agents ran at once in that phase.
-            </p>
-          ) : null}
+          <GanttLegend runs={runs} lanes={lanes} note={FULL_DENSITY_NOTE} />
         </header>
         {axis ? <TraceAxis axis={axis} label="Phase / agent" span={span} /> : null}
         <div className="gantt-phases">
@@ -573,3 +632,55 @@ export function WorkflowGantt({
     </section>
   )
 }
+
+/**
+ * The view-only chart of one Workflow run in the transcript's run card (`reader/parts.tsx` `WorkflowCard`): the rows of {@link WorkflowGantt} with `preview` set.
+ * - The same summary line, legend, axis, phase rows and agent rows. Nothing is a link or a button: the card's link opens the full view.
+ * - Phases open by {@link previewOpen} (at most {@link PREVIEW_ROWS} agent rows). A closed phase shows its density strip.
+ * - Not sticky, no memory, no hover cards, no preview loads.
+ */
+export function WorkflowGanttPreview({ workflow, runs }: { workflow: TreeNode; runs: readonly WorkflowRun[] }) {
+  const { span, axis, peak } = useTraceScale(runs)
+  const lanes = useMemo(() => phaseLanes(runs, span), [runs, span])
+  const open = useMemo(() => previewOpen(lanes), [lanes])
+  const rows = useMemo<RowContext>(
+    () => ({
+      span,
+      routeId: '',
+      defaultNode: '',
+      cardId: null,
+      onOpen: () => undefined,
+      workflow,
+      previewSession: '',
+      preview: true,
+    }),
+    [span, workflow],
+  )
+  return (
+    <section className="gantt-host gantt-preview" aria-label="Agents by phase over time">
+      <div className="trace gantt" style={{ ...traceStyle(axis), '--span-color': WORKFLOW_COLOR } as CSSProperties}>
+        <header className="gantt-head">
+          <TraceSummary peak={peak} span={span} noun="workflow agents" />
+          <GanttLegend runs={runs} lanes={lanes} note={PREVIEW_DENSITY_NOTE} />
+        </header>
+        {axis ? <TraceAxis axis={axis} label="Phase / agent" span={span} /> : null}
+        <div className="gantt-phases">
+          {lanes.map((lane) => (
+            <PhaseRow
+              key={lane.phase}
+              lane={lane}
+              label={phaseLabel(lane, lanes)}
+              open={open.has(lane.phase)}
+              onToggle={ignoreToggle}
+              rows={rows}
+              restoreIndex={-1}
+            />
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/** The preview's phase rows have no toggle. */
+const ignoreToggle = (): void => undefined

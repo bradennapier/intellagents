@@ -558,7 +558,7 @@ const AGENT_LIST_ITEMS = 3
  * - A merged icon: "2 subagents and 1 workflow run", their totals, and up to 3 of them, then "+N more". Footer: it jumps to the first call.
  *
  * <agent>
- * - The texts come from `session_previews` with the drawer's exact params (`{ session: rootId }`), so the rail and the drawer share one cached fetch. It loads on the first interest, never on page load.
+ * - The texts come from `session_previews` with the drawer's exact params (`{ session: rootId }`), so the rail, the drawer and the transcript's subagent cards (`parts.tsx` `SubagentPreview`) share one cached fetch. The rail starts it on the first interest; a subagent card that the reader sees starts it too.
  * - Until the previews arrive, a subagent's prompt is its Agent call's prompt and a run's summary is its Workflow call's launch summary (`session_events` text), so a first hover is not empty.
  * </agent>
  */

@@ -1,5 +1,16 @@
 import { Link } from '@tanstack/react-router'
-import { BrainIcon, CheckIcon, ChevronRightIcon, PlugIcon, RefreshCwIcon, UserIcon, WorkflowIcon } from 'lucide-react'
+import {
+  BellIcon,
+  BotIcon,
+  BrainIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  PlugIcon,
+  RefreshCwIcon,
+  TerminalIcon,
+  UserIcon,
+  WorkflowIcon,
+} from 'lucide-react'
 import {
   createContext,
   type CSSProperties,
@@ -14,13 +25,28 @@ import {
   useState,
 } from 'react'
 import { flushSync } from 'react-dom'
+import { useSavedQuery } from '../../../data/client'
 import { formatCompact, formatMs, formatNumber, formatSeconds, formatTime, oneLine } from '../../../data/format'
 import { HarnessMark, WorkflowMark } from '../../../shell/agents/AgentMarks'
+import { HoverExcerpt, type HoverStat, HoverStats } from '../../../shell/hovercard/HoverCard'
 import { fetchSessionQuery, SessionQuery } from '../data'
 import { countOf } from '../plural'
-import { durationSeconds, isWorkflow, nodeName, nodeSearch, type TreeNode } from '../tree-model'
+import { spawnCallSchema } from '../LineageLine'
+import { quickLookHead } from '../QuickLook'
+import {
+  BadgeTone,
+  durationSeconds,
+  isWorkflow,
+  nodeName,
+  nodeSearch,
+  previewSchema,
+  type TreeNode,
+  workflowRunSchema,
+} from '../tree-model'
 import { TreeNodePreview } from '../TreeNodePreview'
-import { PartTime, ReaderContext, type ReaderContextValue, useReader } from './context'
+import { WorkflowGanttPreview } from '../WorkflowGantt'
+import { WorkflowTotals } from '../WorkflowView'
+import { PartTime, partSearch, ReaderContext, type ReaderContextValue, useReader } from './context'
 import { CodeLang, langForPath, READ_LINE_PREFIX } from './code-colors'
 import { parseCodexPatch, type PatchFile, recordedPatchText } from './codex-patch'
 import { DiffKind, type DiffRow, diffStats, lineDiff } from './diff'
@@ -81,6 +107,7 @@ import {
   t3Section,
   t3Totals,
   taskName,
+  titleCase,
   toolIdentity,
 } from './event-text'
 import { FormatSwitch, TextView, useTextView } from './FormatSwitch'
@@ -94,6 +121,16 @@ import {
   promptBodyOf,
   ToolResultMedia,
 } from './media'
+import {
+  isFailedStatus,
+  parseTaskNotice,
+  TASK_KIND_LABEL,
+  TaskKind,
+  type TaskNotice,
+  USAGE_DURATION_KEY,
+  USAGE_ERROR_KEYS,
+  usageLabel,
+} from './task-notice'
 import { commandForTool, fencedSource, shellResult, terminalText } from './tool-content'
 import { parseUnifiedDiff } from './unified-diff'
 import {
@@ -1242,12 +1279,73 @@ function SubagentInline({ child }: { child: TreeNode }) {
   )
 }
 
+/**
+ * True once `ref`'s element is open and near the viewport ({@link whenSeen}): a card loads its data only then.
+ * - `skip`: never seen (a card inside a subagent read in place loads nothing).
+ */
+function useSeen(ref: RefObject<HTMLElement | null>, skip = false): boolean {
+  const [seen, setSeen] = useState(false)
+  useEffect(() => {
+    const element = ref.current
+    if (!element || seen || skip) return
+    return whenSeen(element, () => setSeen(true))
+  }, [ref, seen, skip])
+  return seen
+}
+
+/** Lines of the reply excerpt on a subagent card. */
+const REPLY_EXCERPT_LINES = 6
+
+/**
+ * The preview of a subagent on its card: the stats of the tree drawer's quick look ({@link quickLookHead}) and the start of its last reply.
+ * - The reply comes from `session_previews.sql` with the drawer's params (`{ session: <tree top> }`), so the drawer, the rail and every card share one fetch. It starts when the first card is seen.
+ * - The "Reply" label is a paragraph, not the hover card's `<h4>`: in the transcript a heading would skip levels.
+ * - The excerpt is read-only Markdown (no links or controls in the tab order) and clips at {@link REPLY_EXCERPT_LINES} lines. Find skips it (`.agent-reply` in `find.ts`): the subagent's transcript holds the full reply.
+ */
+function SubagentPreview({ child }: { child: TreeNode }) {
+  const context = useReader()
+  const boxRef = useRef<HTMLDivElement>(null)
+  const seen = useSeen(boxRef)
+  const params = useMemo(() => ({ session: context.treeTop }), [context.treeTop])
+  const query = useSavedQuery(SessionQuery.Previews, { params, enabled: seen && Boolean(context.treeTop) })
+  const rows = query.isPlaceholderData ? undefined : query.data?.rows
+  const preview = useMemo(
+    () => parseRows(rows ?? [], previewSchema).find((item) => item.session_id === child.session_id),
+    [rows, child.session_id],
+  )
+  const head = quickLookHead(child, undefined)
+  return (
+    <div ref={boxRef} className="agent-preview">
+      <HoverStats stats={head.stats} />
+      <section className="hc-section">
+        <p className="hc-label">Reply</p>
+        {preview?.response ? (
+          <div className="agent-reply">
+            <HoverExcerpt lines={REPLY_EXCERPT_LINES}>
+              <Markdown text={preview.response} readOnly />
+            </HoverExcerpt>
+          </div>
+        ) : (
+          <p className="hc-note">
+            {query.isError ? 'The reply did not load.' : rows ? 'This subagent has no reply.' : 'Loading the reply.'}
+          </p>
+        )}
+      </section>
+    </div>
+  )
+}
+
+/**
+ * A subagent's Agent or Task call. With its tree node, the card opens by default (not inside a subagent read in place) and shows the model, the {@link SubagentPreview}, the prompt, the "read here" panel with the transcript link, and the report.
+ * - The node comes from `spawnMap`: a named agent (an agent team member) has one only through the spawn-result lookup of `session_tree.sql`.
+ */
 function AgentCard({ row, input, result, error, chips }: CardProps) {
   const context = useReader()
   const child = context.children.get(row.tool_call_id)
   const type = str(input?.subagent_type) || child?.agent_type || 'subagent'
   const description = str(input?.description) || child?.agent_description
   const prompt = str(input?.prompt)
+  const rich = Boolean(child) && !context.nested
   return (
     <ToolShell
       row={row}
@@ -1256,23 +1354,25 @@ function AgentCard({ row, input, result, error, chips }: CardProps) {
       mark={child ? <HarnessMark harness={child.harness} title /> : undefined}
       preview={description}
       error={error}
-      open={error}
+      open={error || rich}
       className="agent-card"
       badges={
         <>
           <Chip mono>{type}</Chip>
+          {child?.model ? <Chip mono>{child.model}</Chip> : null}
           {chips}
         </>
       }
     >
       {description ? <p className="tcard-desc">{description}</p> : null}
+      {child && rich ? <SubagentPreview child={child} /> : null}
       {prompt ? (
         <details className="disclose t-fold">
           <summary>Prompt to the subagent, {countOf(lineCount(prompt), 'line', 'lines')}</summary>
           <p className="plain">{prompt}</p>
         </details>
       ) : null}
-      {child && !context.nested ? <SubagentInline child={child} /> : null}
+      {child && rich ? <SubagentInline child={child} /> : null}
       <details className="disclose t-fold">
         <summary>Report from the subagent{result ? `, ${countOf(result.lines, 'line', 'lines')}` : ''}</summary>
         <ToolOutput result={result} label="Report" markdown />
@@ -1282,11 +1382,21 @@ function AgentCard({ row, input, result, error, chips }: CardProps) {
 }
 
 /**
- * A Workflow call whose run is in the tree: the run's summary, agents, phases and status, and a link to its workflow view.
- * The run has no transcript of its own, so it has no "read here" panel; its agents are in its view.
+ * A Workflow call whose run is in the tree: a small, view-only form of the workflow view, and a link to the full view.
+ * - The head: the run's name, its agent count, its completion status and its run time. The body: the summary, the totals line ({@link WorkflowTotals}) and the chart ({@link WorkflowGanttPreview}).
+ * - The card opens by default (not inside a subagent read in place). It loads `workflow_runs.sql` when it is seen. Until rows arrive, the phases show as one line, so find still matches them.
+ * - The run has no transcript of its own, so it has no "read here" panel; its agents are in its view.
  */
 function WorkflowCard({ row, result, error, run }: CardProps & { run: TreeNode }) {
   const context = useReader()
+  const boxRef = useRef<HTMLDivElement>(null)
+  const seen = useSeen(boxRef, context.nested)
+  const params = useMemo(() => ({ node: run.session_id }), [run.session_id])
+  const query = useSavedQuery(SessionQuery.WorkflowRuns, { params, enabled: seen })
+  const runs = useMemo(
+    () => (query.isPlaceholderData ? [] : parseRows(query.data?.rows ?? [], workflowRunSchema)),
+    [query.data, query.isPlaceholderData],
+  )
   const ran = durationSeconds(run)
   const ms = row.duration_ms ?? row.wall_ms
   return (
@@ -1297,7 +1407,7 @@ function WorkflowCard({ row, result, error, run }: CardProps & { run: TreeNode }
       mark={<WorkflowIcon aria-hidden className="tcard-icon" />}
       preview={nodeName(run)}
       error={error}
-      open={error}
+      open={error || !context.nested}
       className="agent-card"
       badges={
         <>
@@ -1311,8 +1421,15 @@ function WorkflowCard({ row, result, error, run }: CardProps & { run: TreeNode }
         </>
       }
     >
-      {run.agent_description ? <p className="tcard-desc">{run.agent_description}</p> : null}
-      {run.phases.length > 0 ? <p className="t-muted">Phases in start order: {run.phases.join(', ')}.</p> : null}
+      <div ref={boxRef} className="workflow-card">
+        {run.agent_description ? <p className="tcard-desc">{run.agent_description}</p> : null}
+        <WorkflowTotals workflow={run} />
+        {runs.length > 0 ? (
+          <WorkflowGanttPreview workflow={run} runs={runs} />
+        ) : run.phases.length > 0 ? (
+          <p className="t-muted">Phases in start order: {run.phases.join(', ')}.</p>
+        ) : null}
+      </div>
       {!context.nested ? (
         <div className="agent-actions">
           <TreeNodePreview node={run}>
@@ -1820,6 +1937,152 @@ function InjectedPart({
   )
 }
 
+/** The icon of each notice kind on the card head. */
+const TASK_KIND_ICON: Readonly<Record<TaskKind, typeof WorkflowIcon>> = {
+  [TaskKind.Command]: TerminalIcon,
+  [TaskKind.Workflow]: WorkflowIcon,
+  [TaskKind.Agent]: BotIcon,
+  [TaskKind.Other]: BellIcon,
+}
+
+/** A usage count in words: a run time as a duration, a token count compact, other counts in full. */
+function usageStat(key: string, value: number): HoverStat {
+  const shown =
+    key === USAGE_DURATION_KEY ? formatMs(value) : /tokens/.test(key) ? formatCompact(value) : formatNumber(value)
+  return { value: shown, label: usageLabel(key), alert: USAGE_ERROR_KEYS.has(key) && value > 0 }
+}
+
+/**
+ * A `<task-notification>` that Claude Code adds when a background task ends ({@link parseTaskNotice}): a closed card, as other injected text.
+ * - The head: "Task notification", the kind, the status (red for failed or killed) and a one-line summary that find skips.
+ * - The body (Formatted): the full summary, the ids and the output file, the note, the links, every usage count, every other tag, the result (Markdown) and the diagnostics. Raw keeps the recorded text.
+ * - Links: the run or the subagent of the call (`children`), and "Go to the call", found by `spawn_call.sql` when the card opens.
+ * - The transcript cuts a long notice. The card parses the text that it has, and the full-text button loads the rest.
+ */
+function TaskNoticePart({
+  row,
+  text,
+  notice,
+  full,
+  loadRest,
+}: {
+  row: TranscriptRow
+  text: string
+  notice: TaskNotice
+  full: ReactNode
+  loadRest: (() => Promise<string>) | undefined
+}) {
+  const context = useReader()
+  const [view, setView] = useTextView()
+  const [opened, setOpened] = useState(false)
+  const child = notice.toolUseId ? context.children.get(notice.toolUseId) : undefined
+  const callParams = useMemo(
+    () => ({ node: context.nodeId, call: notice.toolUseId }),
+    [context.nodeId, notice.toolUseId],
+  )
+  const callQuery = useSavedQuery(SessionQuery.SpawnCall, {
+    params: callParams,
+    enabled: opened && Boolean(notice.toolUseId),
+  })
+  const callUid = callQuery.isPlaceholderData
+    ? ''
+    : (parseRows(callQuery.data?.rows ?? [], spawnCallSchema)[0]?.part_uid ?? '')
+  const failed = isFailedStatus(notice.status)
+  const KindIcon = TASK_KIND_ICON[notice.kind]
+  const facts = [
+    ...notice.taskIds.map((id) => ({ label: notice.taskIds.length > 1 ? 'Task' : 'Task ID', value: id })),
+    ...(notice.toolUseId ? [{ label: 'Tool call', value: notice.toolUseId }] : []),
+    ...(notice.outputFile ? [{ label: 'Output file', value: notice.outputFile }] : []),
+    ...notice.extra.map((field) => ({ label: titleCase(field.tag), value: field.value })),
+  ]
+  const stats = notice.usage ? [...notice.usage].map(([key, value]) => usageStat(key, value)) : []
+  return (
+    <div className="injected task-notice" data-kind={EventLook.System.kind}>
+      <details className="disclose injected-details" onToggle={(event) => event.currentTarget.open && setOpened(true)}>
+        <summary className="injected-head">
+          <ChevronRightIcon aria-hidden className="injected-chevron" />
+          <KindIcon aria-hidden className="row-icon" />
+          <span className="injected-label">Task notification</span>
+          <span className="injected-detail">{TASK_KIND_LABEL[notice.kind]}</span>
+          {notice.status ? (
+            <span className="badge" data-tone={failed ? BadgeTone.Error : undefined}>
+              {notice.status}
+            </span>
+          ) : null}
+          {notice.summary ? <span className="injected-preview">{oneLine(notice.summary, 160)}</span> : null}
+        </summary>
+        <div className="injected-body">
+          <BodyTools view={view} onView={setView} text={text} load={loadRest} subject="the notice" />
+          {view === TextView.Formatted ? (
+            <>
+              {notice.summary ? <p className="task-notice-summary">{notice.summary}</p> : null}
+              {facts.length ? (
+                <dl className="tree-facts task-notice-facts">
+                  {facts.map((fact, index) => (
+                    <div key={`${fact.label}-${index}`}>
+                      <dt>{fact.label}</dt>
+                      <dd>{fact.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
+              {notice.note ? <p className="t-muted">{notice.note}</p> : null}
+              {child || callUid ? (
+                <div className="agent-actions">
+                  {child ? (
+                    <TreeNodePreview node={child}>
+                      <Link
+                        to="/session/$id"
+                        params={{ id: context.routeId }}
+                        search={nodeSearch(child.session_id, context.defaultNode)}
+                      >
+                        {isWorkflow(child) ? (
+                          <>
+                            <WorkflowMark /> Open the workflow run
+                          </>
+                        ) : (
+                          <>
+                            <HarnessMark harness={child.harness} title /> Open the subagent transcript
+                          </>
+                        )}
+                      </Link>
+                    </TreeNodePreview>
+                  ) : null}
+                  {callUid ? (
+                    <Link to="/session/$id" params={{ id: context.routeId }} search={partSearch(context, callUid)}>
+                      Go to the call
+                    </Link>
+                  ) : null}
+                </div>
+              ) : null}
+              {stats.length ? <HoverStats stats={stats} limit={stats.length} /> : null}
+              {notice.result ? (
+                <details className="disclose t-fold">
+                  <summary>
+                    Result, {countOf(lineCount(notice.result), 'line', 'lines')}
+                    {notice.resultCut ? ', cut' : ''}
+                  </summary>
+                  <LazyMarkdown text={notice.result} />
+                </details>
+              ) : null}
+              {notice.diagnostics ? (
+                <details className="disclose t-fold">
+                  <summary>Diagnostics</summary>
+                  <p className="plain">{notice.diagnostics}</p>
+                </details>
+              ) : null}
+              {full}
+            </>
+          ) : (
+            <RawText text={text} loadRest={loadRest} />
+          )}
+        </div>
+      </details>
+      <PartTime row={row} className="injected-time" />
+    </div>
+  )
+}
+
 /**
  * A message between Codex agents (`agent_message`, role `agent`): who sent it, its type, and the payload as Markdown ({@link parseAgentMessage}).
  * - Codex encrypts the payload of a `MESSAGE` record. The card then says so and starts closed.
@@ -1956,6 +2219,12 @@ function TextPart({ row }: { row: TranscriptRow }) {
     () => (!prompt && !reply && !agentMessage && !injected ? prettyJson(text) : null),
     [agentMessage, injected, prompt, reply, text],
   )
+  /** A background task's notice gets its own card ({@link TaskNoticePart}); `injectedKind` still calls it System text. */
+  const notice = useMemo(
+    () => (standardText && row.role === PartRole.User && text ? parseTaskNotice(text) : null),
+    [standardText, row.role, text],
+  )
+  if (notice) return <TaskNoticePart row={row} text={text} notice={notice} full={full} loadRest={loadRest} />
   if (injected) {
     /** A developer message keeps its own name and icon: {@link injectedKind} groups it with the system text only for the closed-row form. */
     const named = row.role === PartRole.Developer

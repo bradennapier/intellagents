@@ -55,26 +55,7 @@ export function WorkflowView({
         </div>
       </div>
       {lineage}
-      <p className="workflow-summary">
-        <span>
-          <strong>{formatNumber(workflow.agents)}</strong>{' '}
-          {workflow.agents === 1 ? 'workflow agent' : 'workflow agents'}
-        </span>
-        <span>
-          <strong>{formatNumber(workflow.done_agents)}</strong> done
-        </span>
-        {workflow.failed_agents > 0 ? (
-          <span className="badge" data-tone={BadgeTone.Error}>
-            {formatNumber(workflow.failed_agents)} failed
-          </span>
-        ) : null}
-        <span>
-          <strong>{formatCompact(workflow.fresh_tokens)}</strong> fresh tokens
-        </span>
-        <span>
-          {workflow.workflow_status ? `Completion notice: ${workflow.workflow_status}` : 'No completion notice'}
-        </span>
-      </p>
+      <WorkflowTotals workflow={workflow} />
       {query.error ? <p role="alert">{query.error.message}</p> : null}
       {!query.error && (query.isPending || query.isPlaceholderData) ? (
         <p className="flex items-center gap-3 text-text-3">
@@ -95,5 +76,33 @@ export function WorkflowView({
         <p className="t-muted">This workflow run has no captured workflow agents.</p>
       ) : null}
     </section>
+  )
+}
+
+/**
+ * The totals line of a Workflow run: its agents, done and failed agents, fresh tokens and its completion notice.
+ * - The workflow view and the transcript's run card (`reader/parts.tsx` `WorkflowCard`) show it, so the two read the same.
+ */
+export function WorkflowTotals({ workflow }: { workflow: TreeNode }) {
+  return (
+    <p className="workflow-summary">
+      <span>
+        <strong>{formatNumber(workflow.agents)}</strong> {workflow.agents === 1 ? 'workflow agent' : 'workflow agents'}
+      </span>
+      <span>
+        <strong>{formatNumber(workflow.done_agents)}</strong> done
+      </span>
+      {workflow.failed_agents > 0 ? (
+        <span className="badge" data-tone={BadgeTone.Error}>
+          {formatNumber(workflow.failed_agents)} failed
+        </span>
+      ) : null}
+      <span>
+        <strong>{formatCompact(workflow.fresh_tokens)}</strong> fresh tokens
+      </span>
+      <span>
+        {workflow.workflow_status ? `Completion notice: ${workflow.workflow_status}` : 'No completion notice'}
+      </span>
+    </p>
   )
 }

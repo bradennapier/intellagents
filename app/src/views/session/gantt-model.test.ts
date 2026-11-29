@@ -10,6 +10,8 @@ import {
   phaseGroups,
   phaseLabel,
   phaseLanes,
+  PREVIEW_ROWS,
+  previewOpen,
   rememberGantt,
   ROW_CHUNK,
   rowsFor,
@@ -197,5 +199,33 @@ describe(isPlainClick.name, () => {
         click({ button: 1 }),
       ].map(isPlainClick),
     ).toEqual([true, false, false, false, false, false])
+  })
+})
+
+describe(previewOpen.name, () => {
+  const lane = (phase: string, count: number) => ({
+    phase,
+    runs: Array.from({ length: count }, (_, i) => agent(`${phase}${i}`, phase, 1, i, i + 1)),
+  })
+
+  it('opens phases in start order while their rows fit the budget', () => {
+    expect([...previewOpen([lane('Plan', 1), lane('Build', 3), lane('Report', 1)])]).toEqual([
+      'Plan',
+      'Build',
+      'Report',
+    ])
+  })
+
+  it('keeps a phase closed when it does not fit, and still opens a later phase that fits', () => {
+    expect([...previewOpen([lane('Plan', 1), lane('Audit', 3), lane('Fix', 51), lane('Report', 1)])]).toEqual([
+      'Plan',
+      'Audit',
+      'Report',
+    ])
+  })
+
+  it('opens a phase that uses the whole budget, and not one more row', () => {
+    expect([...previewOpen([lane('A', PREVIEW_ROWS), lane('B', 1)])]).toEqual(['A'])
+    expect([...previewOpen([lane('A', PREVIEW_ROWS + 1)])]).toEqual([])
   })
 })

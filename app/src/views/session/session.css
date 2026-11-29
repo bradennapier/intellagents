@@ -2188,6 +2188,48 @@ details[open] > :is(.injected-head, .thinking-head) .injected-chevron {
   font-size: var(--text-md);
 }
 
+/* A workflow run card's body: the summary, the totals line and the view-only chart (parts.tsx `WorkflowCard`). */
+.workflow-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+/* A subagent card's preview: the quick-look stats, then the start of its last reply (parts.tsx `SubagentPreview`). */
+.agent-preview {
+  display: grid;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.agent-preview .hc-stats {
+  margin: 0;
+}
+
+/* No scroller inside the excerpt: a scrollable code block or table body is a keyboard stop in Chrome, and the excerpt clips anyway. */
+.agent-reply .hc-excerpt :is(pre, div) {
+  overflow: clip;
+}
+
+/* A card's action links are 24px touch targets at least (WCAG 2.2 target size): the run and subagent cards now start open. */
+.agent-actions a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-block-size: 24px;
+}
+
+/* A task notification card's body (parts.tsx `TaskNoticePart`). */
+.task-notice-summary {
+  margin: 0;
+  font-weight: var(--weight-semibold);
+}
+
+.task-notice-facts {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
 /*
  * The subagents of a turn that starts 2 or more of them (parts.tsx `TurnAgents`): a closed tool card in the subagent color.
  * - The head shows up to 3 agent marks on one chip: the only frame. The overlap and the cut-out between marks come from `.agent-mark-stack` in `shell/agents/agents.css`.
