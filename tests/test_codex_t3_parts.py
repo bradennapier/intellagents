@@ -55,7 +55,7 @@ class CodexT3Parts(unittest.TestCase):
             (0, item('item-direct', 't3-code-direct', 'delegate_task', [text('{"taskId":"task-1"}')])),
             (0, item('item-other', 'typescript', 'hover', [text('{}')])),
             (1, item('item-copied', 't3-code', 't3_thread_read', [text('{}')])),
-            (0, item('item-failed', 't3-code', 't3_thread_send', [text('Thread not found.')], status='failed', is_error=True)),
+            (0, item('item-failed', 't3-code', 't3_thread_send', [text('Thread not found.')], status='failed')),
             (0, item('item-flagged', 't3-code', 'pull_request_read', [text('{"_tag":"OrchestratorMcpFailure"}')], is_error=True)),
             (0, item('item-mixed', 't3-code', 'html_preview', [text('first'), {'type': 'image', 'data': 'aGk=', 'mimeType': 'image/png'}, text('second')])),
             (0, item('item-pr', 't3-code', 'pull_request_read', [text(json.dumps({'url': PR_LINK, 'state': 'open'}))])),
