@@ -37,6 +37,7 @@ if (env.EXPLORER_OIDC_ISSUER || env.EXPLORER_OIDC_CLIENT_FILE) {
     secret: credentials.googleOnly === true ? undefined : credentials.client_secret,
     googleMigrationOwners: credentials.googleMigrationOwners,
     allowedEmails: credentials.allowedEmails,
+    ownerEmails: credentials.ownerEmails,
     additionalProviders: credentials.googleOnly === true ? [] : credentials.additionalProviders,
     emailVerificationOriginTrials: credentials.emailVerificationOriginTrials,
     googleOneTapClientId: credentials.googleOneTapClientId,

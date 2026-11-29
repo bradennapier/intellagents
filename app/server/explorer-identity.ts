@@ -42,6 +42,12 @@ interface IdentityConfig {
   secret?: string
   emailVerificationOriginTrials?: unknown
   allowedEmails?: unknown
+  /**
+   * Exact addresses of the owner accounts of an OIDC install. Only an owner can change the hook script text setting (`app/server/hooks.ts`).
+   * - An account is an owner when the email that its sign-in verified is on this list ({@link SignIn}). Lowercase compare, like `allowedEmails`.
+   * - Missing or empty: no owner. An invalid entry stops the start. The local mode uses `localOwner()` and never reads this list.
+   */
+  ownerEmails?: unknown
   googleMigrationOwners?: unknown
   googleOneTapClientId?: unknown
   additionalProviders?: unknown
@@ -54,6 +60,25 @@ interface IdentityConfig {
   localPassword?: boolean
   origins: string[]
   directory: string
+}
+
+/**
+ * The sign-in method that admits an account, and the email that this method verified.
+ * - `email`: the lowercase email claim of the stored OIDC token ({@link ownerClaimEmail}), or the saved address of email setup
+ *   or Google One Tap. Undefined for the local password and for a token with no exact email claim. A display name never goes here.
+ */
+interface SignIn {
+  provider: string
+  email: string | undefined
+}
+
+/**
+ * The email claim in the form that the owner check compares, or undefined.
+ * - Only an exact address counts, as in `ownerEmails`. A Tailscale login name such as `name@github` is not one.
+ * - Sign-in does not use this function: the `allowedEmails` check in {@link identityClaims} stays as it is.
+ */
+function ownerClaimEmail(email: string | undefined): string | undefined {
+  return email !== undefined && z.email().safeParse(email).success ? email.toLowerCase() : undefined
 }
 
 function signingKey(directory: string) {
@@ -168,6 +193,7 @@ export async function createIdentity({
   clientId,
   secret,
   allowedEmails,
+  ownerEmails,
   emailVerificationOriginTrials,
   googleOneTapClientId,
   googleMigrationOwners,
@@ -195,6 +221,9 @@ export async function createIdentity({
     throw new Error('Set allowedEmails to a nonempty list of exact email addresses in the OIDC client file.')
   }
   const emails = addresses.data && new Set(addresses.data.map((address) => address.toLowerCase()))
+  const ownerList = z.array(z.string().trim().pipe(z.email())).optional().safeParse(ownerEmails)
+  if (!ownerList.success) throw new Error('Set ownerEmails to a list of exact email addresses in the OIDC client file.')
+  const ownerAddresses: ReadonlySet<string> = new Set((ownerList.data ?? []).map((address) => address.toLowerCase()))
   for (const origin of origins) {
     const local = localPassword && isLoopbackHttpOrigin(origin)
     if (new URL(origin).origin !== origin || (!origin.startsWith('https://') && !local))
@@ -292,21 +321,32 @@ export async function createIdentity({
   const storedAccount = db.prepare(
     "SELECT providerId, accountId, idToken FROM account a WHERE userId = ? AND NOT EXISTS (SELECT 1 FROM google_prompt_owner g WHERE g.userId=a.userId AND g.subject=a.accountId AND a.providerId='google')",
   )
-  function originalProvider(userId: string) {
+  /** The own sign-in of an account: email setup, the local password or an OIDC provider. Undefined when none admits it. */
+  function originalSignIn(userId: string): SignIn | undefined {
     // Account linking is disabled. Refuse ambiguous ownership if an imported database has multiple rows.
     const rows = storedAccount.all(userId)
     const emailAllowed = enrollment.ownerAllowed(userId)
-    if (emailAllowed !== undefined) return emailAllowed && !rows.length ? 'passkey' : undefined
+    if (emailAllowed !== undefined)
+      return emailAllowed && !rows.length ? { provider: 'passkey', email: enrollment.verifiedEmail(userId) } : undefined
     if (rows.length !== 1) return
     const row = rows[0]!
-    if (localPassword && row.providerId === 'credential') return localOwner() === userId ? 'password' : undefined
+    if (localPassword && row.providerId === 'credential')
+      return localOwner() === userId ? { provider: 'password', email: undefined } : undefined
     const provider = typeof row.providerId === 'string' && byId.get(row.providerId)
     if (!provider) return
     const claims = identityClaims(row.idToken, provider, emails)
-    if (claims && row.accountId === JSON.stringify([provider.issuer, claims.sub])) return provider.id
+    if (claims && row.accountId === JSON.stringify([provider.issuer, claims.sub]))
+      return { provider: provider.id, email: ownerClaimEmail(claims.email) }
+  }
+  function oneTapSignIn(userId: string): SignIn | undefined {
+    const email = owners.verifiedEmail(userId, directClient, emails)
+    return email === undefined ? undefined : { provider: 'google-one-tap', email }
+  }
+  function permittedSignIn(userId: string): SignIn | undefined {
+    return originalSignIn(userId) ?? oneTapSignIn(userId)
   }
   function permittedProvider(userId: string) {
-    return originalProvider(userId) ?? (owners.allowed(userId, directClient, emails) ? 'google-one-tap' : undefined)
+    return permittedSignIn(userId)?.provider
   }
   function isPermittedUser(userId: string): boolean {
     return permittedProvider(userId) !== undefined
@@ -341,12 +381,17 @@ export async function createIdentity({
     isPermittedUser,
     permitsAccount: isPermittedUser,
     /**
-     * True only for the owner account of this install: the one password account of a local install ({@link localOwner}).
-     * - False for every account in the OIDC mode, before setup, and when the file has more than one password account.
+     * True only for an owner account of this install.
+     * - Local mode: the one password account ({@link localOwner}). False before setup and when the file has more than one.
+     * - OIDC mode: the email of the sign-in that admits the account ({@link permittedSignIn}) is on `ownerEmails`. No list: false.
+     * - An account with two sign-in methods (a One Tap link and an OIDC broker account) is judged by the first one that admits it.
      * - Sync: `explorer/lib/app.mjs` compares the result with `true`, so a Promise gives false.
      */
     isOwner(userId: string): boolean {
-      return typeof userId === 'string' && userId !== '' && localOwner() === userId
+      if (typeof userId !== 'string' || userId === '') return false
+      if (localPassword) return localOwner() === userId
+      const email = permittedSignIn(userId)?.email
+      return email !== undefined && ownerAddresses.has(email)
     },
     async account(req: IncomingMessage) {
       const origin = requestOrigin(req)
@@ -361,7 +406,7 @@ export async function createIdentity({
             ? owners.allowed(session.user.id, directClient, emails)
               ? method
               : undefined
-            : originalProvider(session.user.id)
+            : originalSignIn(session.user.id)?.provider
       if (provider === 'passkey' && session.session.signInMethod !== 'passkey') return
       const mayConnectGoogle =
         directClient && provider === 'google' && !owners.allowed(session.user.id, directClient, emails)

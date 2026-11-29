@@ -26,12 +26,24 @@ export function googleOwners(db: DatabaseSync, migrationOwners: ReadonlyMap<stri
     CREATE TRIGGER IF NOT EXISTS preserve_google_prompt_address BEFORE UPDATE OF name,email ON user
       WHEN EXISTS (SELECT 1 FROM google_prompt_owner WHERE userId <> NEW.id AND email IN (lower(NEW.name),lower(NEW.email)))
       BEGIN SELECT RAISE(ABORT, 'Use Google One Tap.'); END;`)
+  /**
+   * The lowercase address that Google verified for this account, while the current client and `allowedEmails` still admit it.
+   * - Undefined otherwise. The owner check (`explorer-identity.ts` `isOwner`) compares it with `ownerEmails`.
+   */
+  function verifiedEmail(
+    userId: string,
+    client: string | undefined,
+    emails: ReadonlySet<string> | undefined,
+  ): string | undefined {
+    const saved = db.prepare('SELECT email, client FROM google_prompt_owner WHERE userId = ?').get(userId)
+    return !!client && saved?.client === client && typeof saved.email === 'string' && emails?.has(saved.email) === true
+      ? saved.email
+      : undefined
+  }
   return {
+    verifiedEmail,
     allowed(userId: string, client: string | undefined, emails: ReadonlySet<string> | undefined) {
-      const saved = db.prepare('SELECT email, client FROM google_prompt_owner WHERE userId = ?').get(userId)
-      return (
-        !!client && saved?.client === client && typeof saved.email === 'string' && emails?.has(saved.email) === true
-      )
+      return verifiedEmail(userId, client, emails) !== undefined
     },
     // The caller supplies a link owner only after checking a fresh broker session and its signed email.
     identify(subject: string, email: string, client: string, linkOwner?: string) {

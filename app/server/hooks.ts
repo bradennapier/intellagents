@@ -1,7 +1,7 @@
 /**
  * The hook analysis routes (spec hook-inventory): the install-wide script text setting, and one model analysis per hook version.
  * - Only signed-in accounts reach these paths: they are not machine routes, and PUT and POST must be same-origin (`explorer/lib/app.mjs`).
- * - Only the owner account can change the script text setting, and only an analysis that the owner starts gets the script text
+ * - Only an owner account can change the script text setting, and only an analysis that an owner starts gets the script text
  *   (spec owner-hook-script-text, {@link isInstallOwner}).
  * @packageDocumentation
  */
@@ -248,7 +248,7 @@ export async function analyzeHookVersions(
     versionIds: string[]
     force?: boolean | undefined
     /**
-     * True when the owner account starts the analysis ({@link isInstallOwner}).
+     * True when an owner account starts the analysis ({@link isInstallOwner}).
      * - The server sets it after the strict parse of the request body, so a client cannot send it.
      */
     startedByOwner?: boolean | undefined
@@ -335,7 +335,7 @@ export async function analyzeHookVersions(
 /**
  * Routes `GET` and `PUT` {@link HOOK_SETTINGS_PATH} and `POST` {@link HOOK_ANALYZE_PATH}. Returns false for another path.
  * - `PUT` and `POST` need a signed-in account (`accountId`), like every write of this module.
- * - `PUT` also needs the owner account ({@link isInstallOwner}). Another account gets 403 and nothing is written.
+ * - `PUT` also needs an owner account ({@link isInstallOwner}). Another account gets 403 and nothing is written.
  */
 export async function handleHooks(
   req: IncomingMessage,
