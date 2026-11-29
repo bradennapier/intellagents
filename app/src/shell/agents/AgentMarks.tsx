@@ -10,7 +10,7 @@ interface MarkProps {
 
 /**
  * Each mark keeps its source view box. CSS sets its size and color.
- * - A named mark has `aria-label` and a `title` attribute, never a `<title>` child: the child makes a native tooltip, and the attribute shows in the app's HTML tooltip (`shell/tip/text-tip.ts`).
+ * - A named mark has `aria-label` and a `title` attribute, never a `<title>` child: the attribute shows in the app's HTML tooltip (`shell/tip/text-tip.ts`), and a `<title>` child is held back only while the pointer or focus is on it.
  */
 function Mark({ title, className = '', path, viewBox = '0 0 24 24' }: MarkProps & { path: string; viewBox?: string }) {
   return (

@@ -104,7 +104,7 @@ export function PartTime({ row, className }: { row: TranscriptRow; className?: s
         replace
         className={`part-time${className ? ` ${className}` : ''}`}
         tabIndex={-1}
-        aria-label={`Open part ${formatNumber(row.n)}, ${fullTime}`}
+        aria-label={`${formatClock(row.ts)}, open part ${formatNumber(row.n)}, ${fullTime}`}
         aria-describedby={hintId}
         {...({ interestfor: hintId } as Record<string, string>)}
       >
