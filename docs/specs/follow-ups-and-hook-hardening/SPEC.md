@@ -136,7 +136,7 @@ Each changed rule gets its characterization test in a commit before the rule cha
   - `pnpm -C app update --latest @tanstack/react-hotkeys`, with the release age rule of pnpm. Record the version that pnpm picks, its publish time, and the version of its core package `@tanstack/hotkeys`. `app/pnpm-workspace.yaml` gets no change.
   - Fix what the type check, the tests or the build report in the 3 users. Stop rule: when a fix needs a change outside the 3 users, keep 0.27.5 and report it.
   - Check: `pnpm -C app typecheck`, the app tests, the build, and on the demo the Ask shortcuts (new thread, stop, Escape with no reply running closes the dock) and the devtools shortcut, with the key hints of the Ask composer.
-- [ ] 8. All checks. Rebase on `origin/main` (`af248cf` or later). Run the Validation block, rebuild the demo from the branch, repeat the browser checks of steps 3, 4 and 5, then `./intellagents demo --remove` and close the browser pages.
+- [x] 8. All checks. Rebase on `origin/main` (`af248cf` or later). Run the Validation block, rebuild the demo from the branch, repeat the browser checks of steps 3, 4 and 5, then `./intellagents demo --remove` and close the browser pages.
 
 ## Behavior changes
 
@@ -188,17 +188,17 @@ Docs that change with the work: `docs/collector.md:51` (path segments, the 4 MiB
 
 ### Results
 
-Run on 2026-11-29 at a8509cf, on top of `origin/main` af248cf. The commits after a8509cf change only the rail list CSS, 2 TSDoc comments, one import and the workflow chip name. Step 8 runs the changed areas again.
+Run on 2026-11-29 at a8509cf and again at 8e8bc4d, on top of `origin/main` af248cf, with the same results.
 
-| Check                                             | Result                                                                                |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `python3 -m unittest discover -s tests`           | 200 tests, OK (8 skipped)                                                             |
-| `pnpm -C app typecheck`                           | pass                                                                                  |
-| `pnpm -C app test` (with `INTELLIGENTS_ENV_FILE`) | 112 files, 1987 tests, all pass                                                       |
-| `pnpm -C app build`                               | pass                                                                                  |
-| `node --test explorer/`                           | 110 tests, 110 pass, 0 fail (the 2 passkey tests pass)                                |
-| `vp fmt --check` on the 28 changed files          | pass                                                                                  |
-| `pnpm fmt:check` (all files)                      | 10 files fail. None of them changes on this branch: they come from `main` at af248cf. |
+| Check                                                 | Result                                                                                |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `python3 -m unittest discover -s tests`               | 200 tests, OK (8 skipped)                                                             |
+| `pnpm -C app typecheck`                               | pass                                                                                  |
+| `pnpm -C app test` (with `INTELLIGENTS_ENV_FILE`)     | 112 files, 1987 tests, all pass                                                       |
+| `pnpm -C app build`                                   | pass                                                                                  |
+| `node --test explorer/`                               | 110 tests, 110 pass, 0 fail (the 2 passkey tests pass)                                |
+| `vp fmt --check` on the changed files (31 at 8e8bc4d) | pass                                                                                  |
+| `pnpm fmt:check` (all files)                          | 10 files fail. None of them changes on this branch: they come from `main` at af248cf. |
 
 Browser checks on the demo, built from the branch (Chrome, 1440 px and 375 px):
 
