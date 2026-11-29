@@ -805,6 +805,17 @@ class Sandbox(unittest.TestCase):
         idb.fetch_progress = lambda host, password: stored
         self.assertEqual(idb.reconcile(type('A', (), {'fix': False, 'stored': True})()), 1)
 
+    def test_reconcile_stored_with_hook_keys(self):
+        """The hook inventory sends config records with file keys that end in #hook (a settings or hooks.json path)."""
+        self.on()
+        settings = self.home / '.claude/settings.json'
+        codex = self.home / '.codex/hooks.json'
+        codex.write_text('{}')
+        stored = {str(settings) + '#hook': (0, 1), str(codex) + '#hook': (0, 1)}
+        result = idb.stored_check('box', 'pw', fetch=lambda host, password: stored)
+        self.assertEqual({kind: (count, [Path(k).name for k in missing]) for kind, (count, missing) in result.items()},
+                         {'claude': (1, ['settings.json#hook']), 'codex': (1, ['hooks.json#hook'])})
+
     def test_symlinked_settings_stay_a_link(self):
         real = self.home / 'dotfiles-settings.json'
         real.write_text(json.dumps({'model': 'x'}, indent=2) + '\n')
