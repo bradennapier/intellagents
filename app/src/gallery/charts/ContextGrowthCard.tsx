@@ -34,7 +34,7 @@ const MIN_CELL_WIDTH = 230
 /** The smallest panel width on a phone: 2 panels per row from a 300 px chart (mobile/MOBILE.md, lane `m-charts`, item 5). */
 const PHONE_MIN_CELL_WIDTH = 130
 /**
- * Request ranges per panel for {@link minMaxSample}: at most 160 request dots per panel, 1,600 for the 10 sessions, plus the compaction marks (263 in the current export).
+ * Request ranges per panel for {@link minMaxSample}: at most 160 request dots per panel, 1,600 for the 10 sessions, plus the compaction marks.
  * - A panel is about 230 to 300 px wide, so 80 ranges are under 4 px each: the smallest and largest dot of a range draw the same envelope as all its dots.
  * - The full rows drew 18,095 dots, a 4.2 MB SVG and about 850 ms per redraw in production (spec U1b, "Chart weight").
  */
@@ -157,9 +157,12 @@ export function ContextGrowthCard({ rows, trees }: { rows: readonly ContextGrowt
       .flatMap((session) => (session.firstBig === null ? [] : [session.firstBig]))
       .sort((a, b) => a - b)
     const compactions = series.reduce((total, session) => total + session.compactions.length, 0)
+    const compacted = `Together they compacted ${formatCount(compactions)} times.`
+    if (reached.length === 0)
+      return `None of these ${series.length} sessions passed ${formatCompact(BIG_CONTEXT)} tokens of context. ${compacted}`
     return (
       `${reached.length === series.length ? `All ${series.length} sessions` : `${reached.length} of these ${series.length} sessions`} passed ${formatCompact(BIG_CONTEXT)} tokens of context, after a median of ` +
-      `${formatCount(median(reached))} requests. Together they compacted ${formatCount(compactions)} times.`
+      `${formatCount(median(reached))} requests. ${compacted}`
     )
   }, [series])
 
@@ -276,7 +279,7 @@ export function ContextGrowthCard({ rows, trees }: { rows: readonly ContextGrowt
           ]}
         />
       }
-      note={`The 10 interactive sessions with the most cache reads. All panels share the context axis. Each panel has its own request axis. A panel title is the first 8 characters of the session ID. Hover it for the session title. A compaction mark shows where the largest context of the next ${WINDOW} sampled requests is more than ${DROP * 100}% below the largest of the ${WINDOW} before. A rule on single requests marks side requests, because some sessions mix a large main context with small side requests. Sessions with more than 1,500 requests are sampled. Each panel draws the smallest and the largest context of each of ${SAMPLE_BINS} request ranges, so its shape stays the same with fewer dots.`}
+      note={`The 10 top-level sessions with the most cache reads in the range. All panels share the context axis. Each panel has its own request axis. A panel title is the first 8 characters of the session ID. Hover it for the session title. A compaction mark shows where the largest context of the next ${WINDOW} sampled requests is more than ${DROP * 100}% below the largest of the ${WINDOW} before. A rule on single requests marks side requests, because some sessions mix a large main context with small side requests. The query keeps the smallest and the largest context of each of 450 request ranges, at most 900 rows per session. Each panel draws the smallest and the largest context of each of ${SAMPLE_BINS} request ranges, so its shape stays the same with fewer dots.`}
       table={
         <DataTable
           caption="Context growth per session"
@@ -329,7 +332,7 @@ export function ContextGrowthCard({ rows, trees }: { rows: readonly ContextGrowt
           definition={definition}
           width={width}
           height={height}
-          ariaLabel="Small multiples. Context tokens per request for the 10 largest interactive sessions, with compactions marked."
+          ariaLabel="Small multiples. Context tokens per request for the 10 largest sessions, with compactions marked."
         />
       </div>
     </ChartCard>

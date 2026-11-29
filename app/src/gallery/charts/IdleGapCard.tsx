@@ -51,7 +51,7 @@ interface IdleBin extends IdleGapRow {
 }
 
 /**
- * Edges of the idle-time bin that the export labels `gap_s`.
+ * Edges of the idle-time bin that `chart_idle_gap.sql` labels `gap_s`.
  * - The SQL bins by `k = floor(10 * log10(gap))` and writes `round(10 ^ (k / 10))`. Below 10 s several `k` round to one label (1, 2, 3), so a label can cover more than one tenth of a decade.
  * - The first bin also holds gaps of 0 s, because the SQL clamps the gap to 1 s.
  */
@@ -105,11 +105,20 @@ export function IdleGapCard({ rows }: { rows: readonly IdleGapRow[] }) {
     const claudeLong = pooledShare(claude, 3_600, Number.POSITIVE_INFINITY)
     const codexShort = pooledShare(codex, 0, 300)
     const codexMid = pooledShare(codex, 300, 3_600)
-    return (
-      `Claude Code reads ${formatPercentWhole(claudeShort.share)} of its input from cache after an idle time under ${formatDuration(claudeShort.lastEnd)}, ` +
-      `and ${formatPercentWhole(claudeLong.share)} after more than ${formatDuration(claudeLong.firstStart)}. ` +
-      `Codex falls from ${formatPercentWhole(codexShort.share)} under 5 min to ${formatPercentWhole(codexMid.share)} between 5 min and 1 h.`
-    )
+    /** Each agent gets its sentence only when the filters keep its bins: one agent alone gives no `NaN` share. */
+    const sentences: string[] = []
+    if (Number.isFinite(claudeShort.share))
+      sentences.push(
+        `Claude Code reads ${formatPercentWhole(claudeShort.share)} of its input from cache after an idle time under ${formatDuration(claudeShort.lastEnd)}` +
+          (Number.isFinite(claudeLong.share)
+            ? `, and ${formatPercentWhole(claudeLong.share)} after more than ${formatDuration(claudeLong.firstStart)}.`
+            : '.'),
+      )
+    if (Number.isFinite(codexShort.share) && Number.isFinite(codexMid.share))
+      sentences.push(
+        `Codex falls from ${formatPercentWhole(codexShort.share)} under 5 min to ${formatPercentWhole(codexMid.share)} between 5 min and 1 h.`,
+      )
+    return sentences.join(' ') || 'Too few requests after an idle time for a comparison.'
   }, [bins])
 
   const longGapNote = useMemo(() => {
@@ -117,6 +126,7 @@ export function IdleGapCard({ rows }: { rows: readonly IdleGapRow[] }) {
     const long = pooledShare(claude, 3_600, Number.POSITIVE_INFINITY)
     const short = pooledShare(claude, 0, 300)
     const total = sum(claude.map((bin) => bin.notCached))
+    if (long.requests === 0 || short.requests === 0 || total === 0) return null
     return (
       `A Claude Code request after more than ${formatDuration(long.firstStart)} idle wrote ${formatTokens(long.notCached / long.requests)} to the cache, against ${formatTokens(short.notCached / short.requests)} under 5 min. ` +
       `These ${formatCount(long.requests)} requests made ${formatPercent(long.notCached / total)} of all Claude Code cache writes.`
@@ -130,7 +140,7 @@ export function IdleGapCard({ rows }: { rows: readonly IdleGapRow[] }) {
     const notCached = sum(long.map((bin) => bin.notCached))
     return {
       text:
-        `Idle gaps over ${formatDuration(long[0]?.start ?? 3_600)} cost ${formatTokens(notCached)} of cache writes and uncached input in 90 days, ` +
+        `Idle gaps over ${formatDuration(long[0]?.start ?? 3_600)} cost ${formatTokens(notCached)} of cache writes and uncached input in the range, ` +
         `${formatTokens(notCached / requests)} per request. Resume within the hour, or start a new session from a short summary.`,
     }
   }, [bins])

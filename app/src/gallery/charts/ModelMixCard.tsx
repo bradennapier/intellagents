@@ -81,6 +81,7 @@ export function ModelMixCard({
   const bars = useMemo(() => {
     const weekTotals = new Map<string, number>()
     for (const row of rows) weekTotals.set(row.week, (weekTotals.get(row.week) ?? 0) + row[metric])
+    const firstWeek = weeks[0]
     const lastWeek = weeks.at(-1)
     return weeks.flatMap((week) =>
       series.list.map((entry): WeekModel => {
@@ -92,7 +93,7 @@ export function ModelMixCard({
           value,
           share: value / (weekTotals.get(week) || 1),
           models: members.map((row) => row.model),
-          partial: week === lastWeek,
+          partial: week === firstWeek || week === lastWeek,
         }
       }),
     )
@@ -168,7 +169,7 @@ export function ModelMixCard({
           content: (points, context) => {
             const first = points[0]?.datum
             return {
-              title: first ? `Week of ${formatWeek(first.week)}${first.partial ? ', in progress' : ''}` : '',
+              title: first ? `Week of ${formatWeek(first.week)}${first.partial ? ', can be partial' : ''}` : '',
               rows: points
                 .filter((point) => point.datum.value > 0)
                 .map((point) => ({
@@ -200,7 +201,7 @@ export function ModelMixCard({
         />
       }
       legend={<Legend label="Model" items={series.list.map((entry) => ({ label: entry.label, color: entry.color }))} />}
-      note={`Interactive sessions, per Monday week. Each model family has one hue. The darker step is the older of its two newest versions. Older versions, and models under ${formatPercent(MIN_SHARE)} of every measure, stack as ${OTHER_MODELS}. The newest week is still in progress.`}
+      note={`Requests per Monday week, in your time zone. Each model family has one hue. The darker step is the older of its two newest versions. Older versions, and models under ${formatPercent(MIN_SHARE)} of every measure, stack as ${OTHER_MODELS}. The first and the last week can be partial.`}
       table={
         <DataTable
           caption={`${meta.label} per week and model`}
@@ -210,7 +211,7 @@ export function ModelMixCard({
             {
               header: 'Week and model',
               value: (bar) =>
-                `Week of ${formatWeek(bar.week)}${bar.partial ? ' (in progress)' : ''}: ${segmentLabel(bar, series.labelOf)}`,
+                `Week of ${formatWeek(bar.week)}${bar.partial ? ' (can be partial)' : ''}: ${segmentLabel(bar, series.labelOf)}`,
             },
             { header: meta.label, align: Align.num, value: (bar) => formatCount(bar.value) },
             { header: 'Share of the week', align: Align.num, value: (bar) => formatPercent(bar.share) },

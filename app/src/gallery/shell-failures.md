@@ -1,24 +1,23 @@
 # Shell command failures
 
-The shell failures card shows why shell commands in agent sessions fail. It groups the failed command rows by their result text. It does not change hooks or agent rules. The fixes on the card are suggestions.
+The shell failures card on the Charts page shows why shell commands in agent sessions fail. It reads the saved query `queries/shell_failures.sql` with the global filters. The changes to try are suggestions.
 
 ## What the card shows
 
-- **Causes.** Ordered text rules sort each failed row into one cause, for example "Path missing", "Test failure", "Timeout", "Lint or format" or "Worktree isolation". A match is evidence for a cause, not proof. One shell call can run several programs. Rows that match no rule go to "Other" and need a manual review.
-- **Commands.** For each cause, the card lists the command heads (`git`, `rg`, `pnpm` and others) with their failed runs, all runs, failure rate and some example lines.
-- **Isolation blocks.** A guard can block a command that leaves the worktree of the session. The card counts these blocks by session type, path type, likely operation, project and session.
-- **Fixes to try.** Each fix names a cause, an action and an estimate of the rows it can prevent. An estimate is a scenario, not a measured result.
+- **Causes.** Ordered rules sort each failed command into one cause, for example "Path missing", "Test failure", "Timeout" or "Lint or format". A match is evidence for a cause, not proof. Commands that match no rule go to "Other". Read their example lines.
+- **Groups.** "Claude errors" and "Codex" hold the real failures of each agent. "Not real errors" holds Claude Code calls with no exit code (a permission rule, a hook, the user or a guard stopped them) and searches or checks with no match (grep, rg, diff, cmp or test with exit code 1).
+- **Commands.** For each cause, the card lists the command heads (program and subcommand, for example `git push` or `pnpm test`) with their failures, all their runs in the filters and up to 3 example error lines.
+- **Changes to try.** The 5 causes with the most real failures, each with one fixed action.
 
-## Exit attribution for Codex
+## How the query counts
 
-The database parser reads the quoted commands of a Codex call before its template-string commands, and it gives the result exits to the commands by position. Mixed quote styles can change the command order. Concurrent calls can send their results in completion order. The export marks these rows as "Uncertain exit attribution". It does not give them a cause.
+- A command fails when its result is an error or its exit code is not 0 (`idb.shell_commands`, `stack/sql/091-shell.sql`). A chain of commands counts under its main program.
+- The rules read the exit code, the program, the command head and the first and last 1,000 characters of the failed output. A Codex call with several commands gives each command its own output.
+- The query reads only failed results, never the text of all results. On a database with 1.8 million parts rows it peaks at about 0.5 GiB.
+- `app/server/shell-failure-causes.test.ts` runs the rule block on one invented row per rule.
 
-## Data
+## Change the rules
 
-- Sources: the ClickHouse tables `idb.shell_commands`, `idb.parts FINAL` and `idb.sessions`.
-- Parser: `stack/sql/091-shell.sql`.
-- File: `app/src/gallery/data/shell_failures.json`. The folder is in `app/.gitignore`, because an export holds prompt text and session titles.
-- Loader: `shellFailuresData.ts` checks each field before the card uses it. It also checks that the cause counts add up to the failed total.
-- When the file is missing, the gallery shows "No chart data yet".
-
-An export script is not in this repository. A new export must write the same JSON shape. It must use a fixed time window, check that each command has a result, and replace the file only after these checks pass.
+1. Edit the rule block between `-- cause rules: start` and `-- cause rules: end` in `queries/shell_failures.sql`.
+2. Keep each cause name in `ShellCause` (`app/src/gallery/search.ts`) and its action in `shellFailuresData.ts`.
+3. Add a case to the rule test.

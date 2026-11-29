@@ -257,10 +257,10 @@ export function HeatmapCard({
           high={`${formatCompact(max)} ${meta.unit} in one hour`}
         />
       }
-      note={`Interactive sessions only. The bars above and at the side add up each hour and each weekday.${metric === HeatMetric.sessions ? ' For active sessions they add session hours, because one session can be active in many hours.' : ''}`}
+      note={`In your time zone. The bars above and at the side add up each hour and each weekday.${metric === HeatMetric.sessions ? ' For active sessions they add session hours, because one session can be active in many hours.' : ''}`}
       table={
         <DataTable
-          caption={`${meta.label} per weekday and hour, in the time zone of the export`}
+          caption={`${meta.label} per weekday and hour, in your time zone`}
           rows={cells.filter((heatCell) => heatCell.requests > 0)}
           rowKey={(heatCell) => `${heatCell.dow}:${heatCell.hour}`}
           columns={[

@@ -18,7 +18,7 @@ import { ToolView } from '../search'
 import { useChartHeight } from '../../shell/chart/touch'
 
 /**
- * Tool groups from the export's `multiIf`, in stack order. Colors follow the documented slot order, so every adjacent pair passed validation.
+ * Tool groups of `chart_tool_mix.sql` (its `multiIf`), in stack order. Colors follow the documented slot order, so every adjacent pair passed validation.
  * "Other" takes the neutral gray.
  */
 const GROUPS = [
@@ -39,11 +39,11 @@ const VIEW_OPTIONS = [
 
 interface WeekGroup extends ToolMixRow {
   share: number
-  /** True for the newest week: the export ran before the week ended. */
+  /** True for the first and the newest week: the filter range can start or end inside them. */
   partial: boolean
 }
 
-const weekTitle = (row: WeekGroup): string => `Week of ${formatWeek(row.week)}${row.partial ? ', in progress' : ''}`
+const weekTitle = (row: WeekGroup): string => `Week of ${formatWeek(row.week)}${row.partial ? ', can be partial' : ''}`
 
 export function ToolMixCard({
   rows,
@@ -61,12 +61,13 @@ export function ToolMixCard({
   const series = useMemo(() => {
     const totals = new Map<string, number>()
     for (const row of rows) totals.set(row.week, (totals.get(row.week) ?? 0) + row.calls)
+    const firstWeek = weeks[0]
     const lastWeek = weeks.at(-1)
     const byKey = new Map(rows.map((row) => [`${row.week}:${row.grp}`, row]))
     return GROUPS.flatMap(({ name }) =>
       weeks.map((week): WeekGroup => {
         const row = byKey.get(`${week}:${name}`) ?? { week, grp: name, calls: 0, errors: 0 }
-        return { ...row, share: row.calls / (totals.get(week) || 1), partial: week === lastWeek }
+        return { ...row, share: row.calls / (totals.get(week) || 1), partial: week === firstWeek || week === lastWeek }
       }),
     )
   }, [rows, weeks])
@@ -83,14 +84,23 @@ export function ToolMixCard({
 
   const takeaway = useMemo(() => {
     const [first] = [...groupTotals].sort((a, b) => b.share - a.share)
-    const worst = [...groupTotals].filter((group) => group.calls >= 1_000).sort((a, b) => b.errorRate - a.errorRate)[0]
-    const fullWeeks = weeks.slice(0, -1)
-    const shellShare = (week: string | undefined) =>
-      series.find((row) => row.week === week && row.grp === first?.name)?.share ?? 0
-    if (!first || !worst) return 'No tool calls in the period.'
+    if (!first || first.calls === 0) return 'No tool calls in the period.'
+    /** Whole weeks only: the filter range can cut the first and the last week. */
+    const fullWeeks = weeks.slice(1, -1)
+    const firstFull = fullWeeks[0]
+    const lastFull = fullWeeks.at(-1)
+    const shareIn = (week: string) => series.find((row) => row.week === week && row.grp === first.name)?.share ?? 0
+    const trend =
+      firstFull && lastFull && firstFull !== lastFull
+        ? `, from ${formatPercent(shareIn(firstFull))} in the week of ${formatWeek(firstFull)} to ${formatPercent(shareIn(lastFull))} in the week of ${formatWeek(lastFull)}`
+        : ''
+    /** The error comparison needs 1,000 calls in a group, so a small group with one error does not lead. */
+    const worst = [...groupTotals]
+      .filter((group) => group.calls >= 1_000 && group.errors > 0)
+      .sort((a, b) => b.errorRate - a.errorRate)[0]
     return (
-      `${first.name} makes ${formatPercent(first.share)} of all tool calls, from ${formatPercent(shellShare(fullWeeks[0]))} in the week of ${formatWeek(fullWeeks[0] ?? '')} ` +
-      `to ${formatPercent(shellShare(fullWeeks.at(-1)))} in the week of ${formatWeek(fullWeeks.at(-1) ?? '')}. The ${worst.name} group fails most often: ${formatPercent(worst.errorRate)} of its calls.`
+      `${first.name} makes ${formatPercent(first.share)} of all tool calls${trend}.` +
+      (worst ? ` The ${worst.name} group fails most often: ${formatPercent(worst.errorRate)} of its calls.` : '')
     )
   }, [groupTotals, series, weeks])
 
@@ -177,7 +187,7 @@ export function ToolMixCard({
         />
       }
       legend={<Legend label="Tool group" items={GROUPS.map((group) => ({ label: group.name, color: group.color }))} />}
-      note="Tool calls in interactive sessions, per Monday week. The newest week is still in progress. An error is a tool result that the harness marked as failed."
+      note="Tool calls per Monday week, in your time zone. The first and the last week can be partial. An error is a tool result that the agent marked as failed. Codex marks no tool errors."
       table={
         <>
           <DataTable

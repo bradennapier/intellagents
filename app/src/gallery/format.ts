@@ -108,7 +108,7 @@ export function harnessLabel(harness: string): string {
   return harness
 }
 
-/** Project name for display. The export writes an empty string when a session has no project. */
+/** Project name for display. The chart queries give an empty string when a session has no project. */
 export const projectLabel = (project: string): string => (project === '' ? 'No project' : project)
 
 /** Link that opens the session in the current explorer. */
@@ -120,7 +120,7 @@ export const UNTITLED = 'Untitled session'
 /**
  * First prompt of a session as a readable title.
  * - Removes Claude Code wrapper tags (`<local-command-caveat>`, `<command-message>`, …) and their bodies where the body is boilerplate.
- * - The export cuts prompts at 140 characters, so a wrapper can lack its closing tag.
+ * - The chart queries cut prompts at 160 or 300 characters, so a wrapper can lack its closing tag.
  */
 export function cleanTitle(title: string, maxLength = 90): string {
   const text = title

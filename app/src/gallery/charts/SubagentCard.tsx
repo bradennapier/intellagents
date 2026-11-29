@@ -153,8 +153,8 @@ export function SubagentCard({
         .map((session) => session.cache_read),
     )
     return (
-      `The main session made ${formatPercent(main / selected.total)} of the ${formatTokens(selected.total)} in cache reads. ` +
-      `${formatCount(subagents)} subagents made the rest, and the 10 largest of them made ${formatPercent(topTen / selected.total)}.`
+      `The main session made ${formatPercent(main / Math.max(1, selected.total))} of the ${formatTokens(selected.total)} in cache reads. ` +
+      `${formatCount(subagents)} subagents made the rest, and the 10 largest of them made ${formatPercent(topTen / Math.max(1, selected.total))}.`
     )
   }, [selected, kindTotals])
 

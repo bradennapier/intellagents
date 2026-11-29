@@ -44,7 +44,7 @@ interface FlowLink {
 }
 
 const nodeId = (column: Column, name: string) => `${column}:${name}`
-/** Tool group name from the export's `multiIf`. */
+/** Tool group name from the `multiIf` of `chart_flow.sql`. */
 const SHELL = 'Shell'
 
 export function FlowCard({ rows }: { rows: readonly FlowRow[] }) {
@@ -254,7 +254,7 @@ export function FlowCard({ rows }: { rows: readonly FlowRow[] }) {
             .map((entry) => ({ label: entry.label, color: entry.color }))}
         />
       }
-      note={`Tool calls in the last 90 days, all session origins. Projects run from the left, models sit in the middle, and tool groups end on the right. Line width shows tool calls. Older model versions, and models under ${formatPercent(MIN_MODEL_SHARE)} of all calls, join Other models.`}
+      note={`Tool calls in the filter range. Projects run from the left, models sit in the middle, and tool groups end on the right. Line width shows tool calls. Older model versions, and models under ${formatPercent(MIN_MODEL_SHARE)} of all calls, join Other models.`}
       table={
         <DataTable
           caption="Tool calls per flow"

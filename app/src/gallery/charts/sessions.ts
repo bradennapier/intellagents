@@ -23,8 +23,8 @@ export interface ProjectGroups {
 }
 
 /**
- * Top `count` projects by cache reads over every tree and both origins.
- * - The ranking ignores the origin filter, so a project keeps its color and its row when the filter changes.
+ * Top `count` projects by cache reads over the trees that the filters keep.
+ * - The query applies the global filters, so a project can change its color or its row when the filters change.
  */
 export function projectGroups(trees: readonly TreeRow[], count: number): ProjectGroups {
   const totals = new Map<string, number>()
