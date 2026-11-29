@@ -1,10 +1,9 @@
 /** Reads the models visible to Ask's proxy credential. @packageDocumentation */
 import { readFile } from 'node:fs/promises'
-import { createAnthropicChat } from '@tanstack/ai-anthropic'
-import { createOpenaiChatCompletions } from '@tanstack/ai-openai'
-import { createModel, extendAdapter, type AnyTextAdapter } from '@tanstack/ai'
+import type { AnyTextAdapter } from '@tanstack/ai'
 import { z } from 'zod'
 import type { ModelInfo } from '../shared/contract'
+import { createTextAdapter } from '../shared/model-adapter'
 import { RequestError } from './errors'
 import { HttpStatus, type ServerConfig } from './constants'
 
@@ -81,11 +80,5 @@ export async function resolveModel(
 ): Promise<{ info: ModelInfo; adapter: AnyTextAdapter }> {
   const connection = await proxyConnection(config)
   const info = requireChatModel(await catalog(connection), id)
-  const { baseURL, apiKey } = connection
-  const customModels = [createModel(info.id, ['text'])]
-  const adapter =
-    info.provider === 'anthropic'
-      ? extendAdapter(createAnthropicChat, customModels)(info.id, apiKey, { baseURL, auth: 'api-key' })
-      : extendAdapter(createOpenaiChatCompletions, customModels)(info.id, apiKey, { baseURL: baseURL + '/v1' })
-  return { info, adapter }
+  return { info, adapter: createTextAdapter(info, connection) }
 }

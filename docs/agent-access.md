@@ -4,7 +4,7 @@ Sign in and open **Settings → Agent tokens**. Enter a name that identifies the
 Use **Copy token** or **Show once** to put the token in your agent’s secret store.
 After you dismiss this step, Explorer cannot show the token again.
 
-Each token can list and run the site's saved telemetry queries. These queries can return shared data, including session transcripts.
+Each token can list and run the site's saved telemetry queries. These queries can return shared data, including session transcripts, hook commands and the stored text of hook scripts.
 Your account owns the token. It does not limit results to your own sessions.
 Tokens expire after 30 days. Select **Revoke** next to a token to stop future requests immediately.
 

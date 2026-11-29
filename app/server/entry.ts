@@ -9,9 +9,10 @@ import { jsonResponse, RequestError } from './errors'
 import { SETTINGS_PATH, savedSettingsSchema } from '../shared/chat-settings'
 import { accountId, viewerAccount } from './account'
 import { connectorOwner, connectorStore, handleConnectors } from './connectors'
+import { handleHooks } from './hooks'
 import { handleLinearIssue } from './linear'
 import { handleMcp } from './mcp'
-import { listProxyModels, resolveModel } from './models'
+import { listProxyModels, requireChatModel, resolveModel } from './models'
 import { handleRest } from './rest'
 import { AiStore } from './store'
 
@@ -54,6 +55,17 @@ export async function handleAi(
       await handleLinearIssue(req, res, ctx.pathname)
     } else if (ctx.pathname === '/api/ai/mcp') {
       await handleMcp(req, res, ctx.body, store)
+    } else if (ctx.pathname.startsWith('/api/ai/hooks/')) {
+      const handled = await handleHooks(req, res, ctx, {
+        reader: store.clients.reader,
+        telemetry: store.telemetryReader,
+        agent: store.clients.agent,
+        model: async () => {
+          const info = requireChatModel(await listProxyModels(ctx.config))
+          return { id: info.id, adapter: (await resolveModel(info.id, ctx.config)).adapter }
+        },
+      })
+      if (!handled) throw new RequestError('This Ask API route does not exist.', HttpStatus.NotFound)
     } else {
       await handleRest(req, res, ctx, store, () => listProxyModels(ctx.config))
     }

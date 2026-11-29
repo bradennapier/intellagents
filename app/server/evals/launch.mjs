@@ -15,4 +15,5 @@ registerHooks({
     return nextResolve(specifier, context)
   },
 })
-await import('./run.ts')
+/** `--hooks` runs the hook analysis eval (`pnpm -C app eval:hooks`). Without it, the Ask eval runs as before. */
+await import(process.argv.includes('--hooks') ? './hook-analysis.ts' : './run.ts')

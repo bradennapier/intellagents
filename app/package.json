@@ -14,7 +14,8 @@
     "serve:csp": "node scripts/serve-csp.mjs",
     "build:server": "vite build --ssr --config vite.server.config.ts",
     "test": "vitest run --config vitest.config.ts",
-    "eval": "node --experimental-strip-types server/evals/launch.mjs"
+    "eval": "node --experimental-strip-types server/evals/launch.mjs",
+    "eval:hooks": "node --experimental-strip-types server/evals/launch.mjs --hooks"
   },
   "dependencies": {
     "@assistant-ui/react": "0.15.38",
