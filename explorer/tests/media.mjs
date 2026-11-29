@@ -110,6 +110,18 @@ describe('media item extraction', () => {
     ])
   })
 
+  test('a mid-turn message: the blocks of a queued_command prompt array, by block index', () => {
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_BASE64 } }
+    const line = {
+      type: 'attachment',
+      uuid: 'q-1',
+      attachment: { type: 'queued_command', prompt: [{ type: 'text', text: '' }, image] },
+    }
+    assert.deepEqual(mediaItemsOf(blockOf(line, 0)), [])
+    assert.deepEqual(mediaItemsOf(blockOf(line, 1)), [{ type: 'image/png', base64: PNG_BASE64, name: undefined }])
+    assert.equal(blockOf({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'Only text.' } }, 0), null)
+  })
+
   test('a Codex input image and a Codex tool output array', () => {
     const message = {
       payload: {

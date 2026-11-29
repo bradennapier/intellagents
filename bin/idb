@@ -1225,10 +1225,37 @@ def media_type_of(name):
     return MEDIA_TYPES.get(Path(name).suffix.lower(), 'application/octet-stream')
 
 
+def queued_origin(attachment):
+    """The sender of a Claude Code queued_command attachment (a message that reached the agent during its turn): origin.kind, else
+    task-notification for that commandMode, else human. stack/sql/mv/parts.sql and media.sql hold the same rule (docs/specs/app-shots)."""
+    origin = attachment.get('origin')
+    kind = origin.get('kind') if isinstance(origin, dict) else None
+    if isinstance(kind, str) and kind:
+        return kind
+    return 'task-notification' if attachment.get('commandMode') == 'task-notification' else 'human'
+
+
+def queued_prompt(obj):
+    """The prompt (a string or a list of content blocks) of a Claude Code queued_command attachment line, else None."""
+    attachment = obj.get('attachment') if isinstance(obj, dict) and obj.get('type') == 'attachment' else None
+    if isinstance(attachment, dict) and attachment.get('type') == 'queued_command':
+        return attachment.get('prompt')
+    return None
+
+
 def prompt_texts(obj):
-    """The text items of a user prompt line: Claude Code message text, Codex input_text. Never tool results or other roles."""
+    """The text items of a user prompt line: Claude Code message text, the text of a mid-turn message from the user, Codex input_text.
+    Never tool results, other roles, or mid-turn messages from another agent or a task: their text must not name a file that the client sends."""
     if not isinstance(obj, dict):
         return []
+    prompt = queued_prompt(obj)
+    if prompt is not None:
+        if queued_origin(obj['attachment']) != 'human':
+            return []
+        if isinstance(prompt, str):
+            return [prompt]
+        return [b.get('text') for b in prompt if isinstance(b, dict) and b.get('type') == 'text' and isinstance(b.get('text'), str)] \
+            if isinstance(prompt, list) else []
     message = obj.get('message')
     if obj.get('type') == 'user' and isinstance(message, dict) and message.get('role') == 'user':
         content = message.get('content')
@@ -1310,6 +1337,8 @@ def line_media(obj):
         return found
     message, payload = obj.get('message'), obj.get('payload')
     blocks = message.get('content') if isinstance(message, dict) else None
+    if not isinstance(blocks, list) and isinstance(queued_prompt(obj), list):
+        blocks = queued_prompt(obj)
     if not isinstance(blocks, list) and isinstance(payload, dict):
         blocks = payload.get('content') if isinstance(payload.get('content'), list) else (
             [{'type': 'tool_result', 'content': payload['output']}] if isinstance(payload.get('output'), list) else None)

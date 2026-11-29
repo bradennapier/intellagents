@@ -1,5 +1,6 @@
 """Unit tests for scripts/stack.py and ./intellagents that need no containers."""
 import importlib.machinery
+import inspect
 import importlib.util
 from pathlib import Path
 import re
@@ -205,3 +206,12 @@ class HookSqlTest(unittest.TestCase):
         self.assertIn("harness = 'meta' AND profile = 'hook'", stack.mv_body('hooks'))
         self.assertIn("harness = 'meta' AND profile = 'hook-source'", stack.mv_body('hook_sources'))
         self.assertIn("harness = 'claude-code' AND position(line, '\"hook_') > 0", stack.mv_body('hook_runs'))
+
+
+class HistoryStepsTest(unittest.TestCase):
+    """migrate runs the history steps of scripts/history.py once, after its view loop (docs/specs/app-shots D5)."""
+
+    def test_migrate_runs_the_history_steps_after_its_view_loop(self):
+        source = inspect.getsource(stack.migrate)
+        self.assertEqual(source.count('history.after_views(sql)'), 1)
+        self.assertLess(source.index('for name in MVS:'), source.index('history.after_views(sql)'))
