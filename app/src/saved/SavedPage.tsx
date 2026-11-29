@@ -27,7 +27,7 @@ const savedRoute = getRouteApi('/saved')
  * - The document title names the tab ("Saved: Tags"). The Ask page chip reads it.
  * - The Tags tab owns its search text after mount and writes it back as `?tq=` with `replace`, so each key press adds no history entry.
  * </agent>
- * @see [ask-agent spec, M4](../../../docs/specs/ask-agent/04-SPEC.md)
+ * @see the ask-agent spec, milestone M4 (not published, see `docs/specs/README.md`)
  */
 export function SavedPage() {
   const search = savedRoute.useSearch()

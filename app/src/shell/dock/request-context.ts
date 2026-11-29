@@ -71,7 +71,7 @@ export interface ChatContextInput {
  * The `filters` and `context` fields of one chat request, after the share toggles.
  * - Filters off: no `filters`, and no filter key in `context.route` or `focus.params`. Without the strip, hidden filters would still reach the model through the route.
  * - Page off: no `context` at all (route, session, part and focus).
- * @see [unified-explorer spec, U4 "Share toggles"](../../../../docs/specs/unified-explorer/04-SPEC.md)
+ * @see the unified-explorer spec, step U4 "Share toggles" (not published, see `docs/specs/README.md`)
  */
 export function buildChatContext({
   filters,

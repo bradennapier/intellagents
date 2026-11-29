@@ -1,6 +1,6 @@
 /**
  * Shared contract between the Ask server (`app/server/`, bundled to `explorer/server-ai/ai.mjs`) and the Ask UI (`app/src/ask/`).
- * - Source of truth for the shapes: `docs/specs/ask-agent/04-SPEC.md` (M2 and M3).
+ * - Source of truth for the shapes: the ask-agent spec, milestones M2 and M3 (not published, see `docs/specs/README.md`).
  * - Every REST route is under `/api/ai/`. The chat stream is `POST /api/chat`. All routes need HTTP Basic auth.
  * - Browser writes require `Sec-Fetch-Site: same-origin`. The MCP endpoint also accepts authenticated clients without browser origin headers.
  * <agent>Change a shape here first, then both sides. The server validates chart specs with {@link chartSpecSchema}; the UI renders only validated specs.</agent>

@@ -30,3 +30,7 @@ Commit each spec folder with the work that it describes, on the same branch. The
 - **Text.** Write the specs in ASD-STE100, with the `asd-ste100` skill.
 
 The maintainers check spec files for private data, like every other file, and do not merge a pull request whose spec files hold private data.
+
+## Older specs
+
+Code comments name 3 specs from before this folder was public: `ask-agent`, `unified-explorer` and `llm-telemetry-store`. Their step names, such as "milestone M4" or "step U5", come from those specs. The specs hold private history, so they are not in this repository. The code, its comments and its tests are the reference for that work.

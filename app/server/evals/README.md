@@ -1,7 +1,7 @@
 # Ask eval harness
 
 The harness uses TanStack AI requests and AG-UI events. The fixtures cover the stream without a model connection.
-Source: `docs/specs/ask-agent/04-SPEC.md`, milestone M4.
+Source: the ask-agent spec, milestone M4 (not published, see `docs/specs/README.md`).
 
 Run commands from the repository root. The harness uses the installed Node 26 runtime. It adds no package.
 

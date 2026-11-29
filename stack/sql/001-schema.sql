@@ -1,5 +1,5 @@
 -- Idempotent. Applied in file order by scripts/stack.py migrate as the localhost default user.
--- Contract: docs/specs/llm-telemetry-store/04-SPEC.md (Server contract).
+-- Contract: the llm-telemetry-store spec, Server contract (not published, see docs/specs/README.md).
 CREATE DATABASE IF NOT EXISTS idb;
 
 -- Project name for grouping: the name part of repo, else path rules on cwd for folders that no longer exist.
