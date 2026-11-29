@@ -40,6 +40,10 @@ describe('queued origins', () => {
   it('reads the origin of a mid-turn message part', () => {
     expect(queuedOriginOf(row(1, { tool_input: 'queued:human' }))).toBe(QueuedOrigin.Human)
     expect(queuedOriginOf(row(1, { tool_input: 'queued:task-notification' }))).toBe(QueuedOrigin.TaskNotification)
+    expect(queuedOriginOf(row(1, { tool_input: 'queued:coordinator', role: PartRole.Agent }))).toBe(
+      QueuedOrigin.Coordinator,
+    )
+    expect(queuedOriginOf(row(1, { tool_input: 'queued:peer', role: PartRole.Agent }))).toBe(QueuedOrigin.Peer)
     expect(queuedOriginOf(row(1, { tool_input: 'queued:a-later-kind' }))).toBe('a-later-kind')
     expect(queuedOriginOf(row(1))).toBeNull()
     expect(queuedOriginOf(row(1, { part_type: PartType.ToolCall, tool_input: 'queued:human' }))).toBeNull()

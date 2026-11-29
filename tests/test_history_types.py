@@ -301,6 +301,18 @@ class BackfillSteps(unittest.TestCase):
         self.assertFalse(any(sql.startswith('INSERT INTO idb.backfills') for sql, _ in calls))
         self.assertTrue(any('next ./intellagents up tries again' in text for text in printed))
 
+    def test_a_runtime_error_in_a_batch_writes_no_marker_and_migrate_goes_on(self):
+        query, calls = self.fake()
+
+        def failing(sql, params=None):
+            if 'history_batch' in sql:
+                raise RuntimeError('invented failure')
+            return query(sql, params)
+        printed = []
+        history.after_views(failing, out=printed.append)
+        self.assertFalse(any(sql.startswith('INSERT INTO idb.backfills') for sql, _ in calls))
+        self.assertTrue(any('next ./intellagents up tries again' in text for text in printed))
+
 
 @unittest.skipUnless(ENDPOINT, 'IDB_TEST_CLICKHOUSE_URL is unset')
 class BackfillRunsOnce(unittest.TestCase):
