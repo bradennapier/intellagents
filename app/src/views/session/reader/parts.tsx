@@ -50,6 +50,7 @@ import { PartTime, partSearch, ReaderContext, type ReaderContextValue, useReader
 import { CodeLang, langForPath, READ_LINE_PREFIX } from './code-colors'
 import { parseCodexPatch, type PatchFile, recordedPatchText } from './codex-patch'
 import { DiffKind, type DiffRow, diffStats, lineDiff } from './diff'
+import { EmptyPromptView, emptyPromptView } from './history-kinds'
 import { hookDetails } from './hook-event'
 import {
   buildItems,
@@ -81,6 +82,8 @@ import {
   PartRole,
   PartType,
   pollEvents,
+  QueuedOrigin,
+  queuedOriginOf,
   isPollCall,
   type ReaderItem,
   type RequestRow,
@@ -111,6 +114,7 @@ import {
   toolIdentity,
 } from './event-text'
 import { FormatSwitch, TextView, useTextView } from './FormatSwitch'
+import { NotePart } from './NotePart'
 import {
   DocumentPartMedia,
   groupMessageMedia,
@@ -120,6 +124,7 @@ import {
   PromptAttachments,
   promptBodyOf,
   ToolResultMedia,
+  useMediaGrouping,
 } from './media'
 import {
   isFailedStatus,
@@ -160,6 +165,7 @@ import {
   useCodeColors,
   useDisclosureLabel,
   useFullText,
+  useLoadForFind,
   useLoadRest,
   useUntilFound,
   whenSeen,
@@ -300,23 +306,6 @@ function ToolShell({
       <PartTime row={row} className="tcard-time" />
     </article>
   )
-}
-
-/**
- * Loads the full text of a cut part that holds find matches past the cut ({@link ReaderContextValue.findLate}), so the reader's find reaches them.
- * - Only parts that the server marked: a common word must not fetch every cut part on the page.
- * - A failed load stays silent: the block's own control still offers the load.
- */
-function useLoadForFind(uid: string, loadRest: (() => Promise<string>) | undefined) {
-  const { findLate } = useReader()
-  const wanted = Boolean(loadRest) && findLate.has(uid)
-  const loadRef = useRef(loadRest)
-  useLayoutEffect(() => {
-    loadRef.current = loadRest
-  })
-  useEffect(() => {
-    if (wanted) loadRef.current?.().catch(() => undefined)
-  }, [wanted])
 }
 
 /**
@@ -2493,6 +2482,7 @@ function TextPart({ row }: { row: TranscriptRow }) {
   const pairs = useContext(QuestionPairsContext)
   const [text, setFull] = useFullText(row.text)
   const [view, setView] = useTextView()
+  const grouping = useMediaGrouping()
   const source = {
     chars: row.text_chars,
     shown: text,
@@ -2516,6 +2506,10 @@ function TextPart({ row }: { row: TranscriptRow }) {
   const kind = standardText && text ? injectedKind(row) : null
   const injected = kind === InjectedKind.System && userMedia ? null : kind
   const prompt = standardText && row.role === PartRole.User && !injected
+  /** An empty prompt part that anchors the images of its message: the prompt card shows them, with no text (`emptyPromptView`). */
+  const imagesOnly = prompt && emptyPromptView(row, grouping) === EmptyPromptView.Card
+  /** A mid-turn message (`queued:<origin>` in `tool_input`): the marker is not input, and a message from the user gets a chip. */
+  const queued = queuedOriginOf(row)
   const reply = standardText && row.role === PartRole.Assistant
   /** A message from another agent (Codex `agent_message`, recorded as `other`). */
   const agentMessage = row.role === PartRole.Agent && (standardText || row.part_type === PartType.Other)
@@ -2544,7 +2538,7 @@ function TextPart({ row }: { row: TranscriptRow }) {
     )
   }
   if (agentMessage && text) return <AgentMessagePart row={row} text={text} full={full} loadRest={loadRest} />
-  if (text && (prompt || reply)) {
+  if ((text || imagesOnly) && (prompt || reply)) {
     const cardLook = prompt ? EventLook.Prompt : EventLook.Reply
     const question = prompt ? pairs.questionOf.get(row.n) : undefined
     /** A message from another T3 Code thread (`t3_thread_send`, a launch): the head names the sender, and Formatted drops the prefix. Raw keeps it. */
@@ -2577,6 +2571,7 @@ function TextPart({ row }: { row: TranscriptRow }) {
                   Go to the question
                 </button>
               ) : null}
+              {queued === QueuedOrigin.Human ? <Chip>Sent while the agent worked</Chip> : null}
               <EncryptedBadge row={row} />
             </>
           }
@@ -2618,7 +2613,7 @@ function TextPart({ row }: { row: TranscriptRow }) {
         <p className="plain">{text}</p>
       ) : null}
       {text && !json ? full : null}
-      {row.tool_input ? (
+      {row.tool_input && !queued ? (
         <>
           <Section label="Input" copy={{ text: row.tool_input, label: 'Copy the input' }}>
             <FoldedCode text={row.tool_input} keep={12} className="code" />
@@ -2626,7 +2621,7 @@ function TextPart({ row }: { row: TranscriptRow }) {
           <InputCut row={row} />
         </>
       ) : null}
-      {!text && !row.tool_input && !attachedDocument ? (
+      {!text && (!row.tool_input || queued) && !attachedDocument ? (
         <p className="t-muted">This event has no visible text.</p>
       ) : null}
       <DocumentPartMedia row={row} />
@@ -2839,6 +2834,8 @@ function PartView({ item }: { item: ReaderItem }) {
       return <EventPart row={row} />
     case PartType.Hook:
       return <HookPart row={row} />
+    case PartType.Note:
+      return <NotePart row={row} />
     default:
       return <TextPart row={row} />
   }
@@ -3010,7 +3007,13 @@ export const TurnList = memo(function TurnList({ rows }: { rows: readonly Transc
       pending = []
     }
     for (const item of buildItems(rows)) {
-      if (isEmptyText(item.row) || runs.owner.has(item.row.n) || media.hidden.has(item.row.n)) continue
+      if (
+        isEmptyText(item.row) ||
+        runs.owner.has(item.row.n) ||
+        media.hidden.has(item.row.n) ||
+        emptyPromptView(item.row, media) === EmptyPromptView.Skip
+      )
+        continue
       if (item.kind === ItemKind.Part && isCompaction(item.row)) {
         flush()
         list.push({ compaction: item })

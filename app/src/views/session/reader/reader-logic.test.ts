@@ -23,6 +23,8 @@ import {
   pageRange,
   PartRole,
   PartType,
+  QueuedOrigin,
+  sideOf,
   type RequestRow,
   requestFor,
   textEventLabel,
@@ -169,6 +171,58 @@ describe('buildItems and groupTurns', () => {
       [TurnSide.Agent, 201, 4],
       [TurnSide.User, 203, 1],
     ])
+  })
+})
+
+describe('history parts in turns (docs/specs/app-shots D9)', () => {
+  const part = (n: number, patch: Partial<Record<keyof TranscriptRow, unknown>> = {}) => buildItems([row(n, patch)])[0]!
+  const taskNotice = {
+    role: PartRole.User,
+    text: '<task-notification>done</task-notification>',
+    tool_input: `queued:${QueuedOrigin.TaskNotification}`,
+  }
+  const note = { role: PartRole.System, part_type: PartType.Note, tool_input: 'local_command' }
+
+  it('puts notes and mid-turn task notifications on the agent side, and a human mid-turn message on the user side', () => {
+    expect(sideOf(part(1, note))).toBe(TurnSide.Agent)
+    expect(sideOf(part(1, taskNotice))).toBe(TurnSide.Agent)
+    expect(
+      sideOf(part(1, { role: PartRole.User, text: 'Also check --json.', tool_input: `queued:${QueuedOrigin.Human}` })),
+    ).toBe(TurnSide.User)
+  })
+
+  it('keeps a mid-turn task notification inside the agent turn, and starts a turn for a human mid-turn message', () => {
+    const turns = groupTurns(
+      buildItems([
+        row(1, { role: PartRole.User, text: 'Fix it.' }),
+        row(2),
+        row(3, taskNotice),
+        row(4),
+        row(5, { role: PartRole.User, text: 'Also check --json.', tool_input: `queued:${QueuedOrigin.Human}` }),
+        row(6),
+      ]),
+    )
+    expect(turns.map((turn) => [turn.side, turn.key, turn.items.length])).toEqual([
+      [TurnSide.User, 1, 1],
+      [TurnSide.Agent, 2, 3],
+      [TurnSide.User, 5, 1],
+      [TurnSide.Agent, 6, 1],
+    ])
+  })
+
+  it('gives each kept key to one turn when Load earlier adds rows before a leading note', () => {
+    const later = groupTurns(buildItems([row(10, note), row(11, { role: PartRole.User, text: 'Go on.' }), row(12)]))
+    const keys = keepTurnKeys(later, new Map())
+    const both = groupTurns(
+      buildItems([row(5), row(10, note), row(11, { role: PartRole.User, text: 'Go on.' }), row(12)]),
+    )
+    keepTurnKeys(both, keys)
+    expect(both.map((turn) => [turn.side, turn.key])).toEqual([
+      [TurnSide.Agent, 10],
+      [TurnSide.User, 11],
+      [TurnSide.Agent, 12],
+    ])
+    expect(new Set(both.map((turn) => turn.key)).size).toBe(both.length)
   })
 })
 

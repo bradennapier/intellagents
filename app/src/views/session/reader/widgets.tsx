@@ -24,6 +24,7 @@ import {
 import { scopedTransition } from '../../../shell/motion'
 import { fetchSessionQuery, SessionQuery } from '../data'
 import type { CodeLang } from './code-colors'
+import { type ReaderContextValue, useReader } from './context'
 import { nativeHighlights } from './find'
 import { scrollTop, settleAt } from './scroll-settle'
 import './event-motion.css'
@@ -463,6 +464,23 @@ export function useLoadRest(loadRest: (() => Promise<unknown>) | undefined) {
     return pending.current
   }, [])
   return { loading, loadError, ensureWhole }
+}
+
+/**
+ * Loads the full text of a cut part that holds find matches past the cut ({@link ReaderContextValue.findLate}), so the reader's find reaches them.
+ * - Only parts that the server marked: a common word must not fetch every cut part on the page.
+ * - A failed load stays silent: the block's own control still offers the load.
+ */
+export function useLoadForFind(uid: string, loadRest: (() => Promise<string>) | undefined) {
+  const { findLate } = useReader()
+  const wanted = Boolean(loadRest) && findLate.has(uid)
+  const loadRef = useRef(loadRest)
+  useLayoutEffect(() => {
+    loadRef.current = loadRest
+  })
+  useEffect(() => {
+    if (wanted) loadRef.current?.().catch(() => undefined)
+  }, [wanted])
 }
 
 /** A text and its full-text override: `full` is null until a {@link fullTextLoader} ("Read more", "Show the rest", "Show all" or a find) loads it. */
