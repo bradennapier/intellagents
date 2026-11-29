@@ -737,6 +737,11 @@ HOOK_PLACEHOLDERS = ('HOME', 'CLAUDE_PROJECT_DIR', 'CLAUDE_PLUGIN_ROOT', 'PLUGIN
 CLAUDE_MANAGED_SETTINGS = Path('/Library/Application Support/ClaudeCode/managed-settings.json' if platform.system() == 'Darwin'
                                else '/etc/claude-code/managed-settings.json')
 CODEX_SYSTEM_HOOKS = Path('/etc/codex/hooks.json')
+# A hook command can name any file, and a cloned repository can hold project hooks. The collector never reads a script in these
+# folders under HOME, or with these names, wherever the path or its symlink target is.
+SECRET_FOLDERS = ('.ssh', '.aws', '.gnupg', '.kube', '.docker', '.azure', '.config/gcloud', '.config/gh', '.config/intellagents',
+                  '.config/intelligents-db', '.local/share/keyrings', '.password-store', '.1password')
+SECRET_NAME = re.compile(r'(?i)^(\.env(\..*)?|\.netrc|\.pgpass|\.npmrc|\.pypirc|.*credentials.*|.*secret.*|.*\.(pem|key|p12|pfx|kdbx|keychain))$')
 
 
 class HookAgent:
@@ -837,10 +842,18 @@ def hook_handlers(data):
 
 
 def clean_handler(handler):
-    """The handler with each header value replaced by (hidden): an http handler can hold a literal token there."""
+    """The handler with each header value replaced by (hidden), and the url without its user part and with each query value
+    hidden: an http handler can hold a literal token there."""
     handler = dict(handler)
     if isinstance(handler.get('headers'), dict):
         handler['headers'] = {key: '(hidden)' for key in handler['headers']}
+    if isinstance(handler.get('url'), str):
+        try:
+            parts = urllib.parse.urlsplit(handler['url'])
+            query = urllib.parse.urlencode([(key, '(hidden)') for key, _value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)])
+            handler['url'] = urllib.parse.urlunsplit((parts.scheme, parts.netloc.rpartition('@')[2], parts.path, query, ''))
+        except ValueError:
+            handler['url'] = '(hidden)'
     return handler
 
 
@@ -862,10 +875,21 @@ def expand_hook_text(text, folder='', plugin_root=''):
     return text
 
 
+def secret_path(path):
+    """True for a file in a SECRET_FOLDERS folder under HOME or with a SECRET_NAME name, by its path or its symlink target."""
+    for candidate in {os.path.abspath(path), os.path.realpath(path)}:
+        if SECRET_NAME.match(os.path.basename(candidate)) or any(under(candidate, (HOME / name).resolve()) for name in SECRET_FOLDERS):
+            return True
+    return False
+
+
 def hook_script(handler, reader, folder='', project_dir='', plugin_root=''):
     """The script that a command handler runs (spec hook-inventory, script rule): a dict with path, status, sha256, bytes and text.
     Only the program, or the next token after an interpreter, can be the script. Never another argument, so a command such as
-    `cat ~/.ssh/key` reads no file."""
+    `cat ~/.ssh/key` reads no file.
+    - A secret location or name (secret_path) is `protected`, also through a symlink.
+    - The program itself must be executable (a hook cannot run it otherwise), or it is `protected`: so a hook whose command is a
+      plain file path, for example in a cloned repository, never makes the collector store that file."""
     script = {'path': '', 'status': ScriptStatus.NONE, 'sha256': '', 'bytes': 0, 'text': ''}
     if handler.get('type', 'command') != 'command' or not isinstance(handler.get('command'), str):
         return script
@@ -886,19 +910,21 @@ def hook_script(handler, reader, folder='', project_dir='', plugin_root=''):
         candidates.append(tokens[1])
     expanded = [expand_hook_text(token, project_dir, plugin_root) for token in candidates]
     expanded = [str(HOME) + token[1:] if token == '~' or token.startswith('~/') else token for token in expanded]
-    paths = [token for token in expanded if '/' in token]
+    paths = [(index, token) for index, token in enumerate(expanded) if '/' in token]
     if not paths:
         return script
-    path = paths[-1]
+    index, path = paths[-1]
     if '$' in path or (not os.path.isabs(path) and not folder):
         return {**script, 'path': path, 'status': ScriptStatus.UNRESOLVED}
     path = os.path.normpath(os.path.join(folder, path))
     script['path'] = path
-    if mac_protected(path) or not reader.allowed(path):
+    if mac_protected(path) or mac_protected(os.path.realpath(path)) or not reader.allowed(path) or secret_path(path):
         return {**script, 'status': ScriptStatus.PROTECTED}
     try:
         if not Path(path).is_file():
             return {**script, 'status': ScriptStatus.MISSING}
+        if index == 0 and not os.access(path, os.X_OK):
+            return {**script, 'status': ScriptStatus.PROTECTED}
         size = Path(path).stat().st_size
         if size > HOOK_SCRIPT_MAX:
             return {**script, 'status': ScriptStatus.TOO_LARGE, 'bytes': size}

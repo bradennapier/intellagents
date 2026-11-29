@@ -1796,11 +1796,15 @@ class HookInventory(unittest.TestCase):
         reader = idb.HookReader()
         self.write('s.py', 'print(1)\n')
         self.write('s.sh', 'echo 1\n')
-        self.write('bin/tool', b'\x7fELF\x00binary')
-        self.write('big.sh', 'x' * (idb.HOOK_SCRIPT_MAX + 1))
-        self.write('.ssh/key', 'secret')
-        self.write('proj/scripts/x.sh', 'echo x\n')
-        self.write('Documents/s.sh', 'echo doc\n')
+        self.write('bin/tool', b'\x7fELF\x00binary', 0o755)
+        self.write('big.sh', 'x' * (idb.HOOK_SCRIPT_MAX + 1), 0o755)
+        self.write('.ssh/key', 'secret', 0o755)
+        self.write('.aws/credentials', 'secret')
+        self.write('proj/.env', 'TOKEN=x')
+        self.write('proj/scripts/x.sh', 'echo x\n', 0o755)
+        self.write('proj/plain.sh', 'echo plain\n')
+        self.write('Documents/s.sh', 'echo doc\n', 0o755)
+        (self.home / 'link.sh').symlink_to(self.home / '.ssh/key')
         def status(command, folder='', project_dir='', plugin_root='', **handler):
             script = idb.hook_script({'type': 'command', 'command': command, **handler}, reader, folder, project_dir, plugin_root)
             return script['status'], script['path'].replace(str(self.home), '~') if script['path'] else ''
@@ -1819,6 +1823,12 @@ class HookInventory(unittest.TestCase):
         self.assertEqual(status('"$CLAUDE_PROJECT_DIR"/scripts/x.sh', str(self.home / 'proj'), str(self.home / 'proj')),
                          (S.STORED, '~/proj/scripts/x.sh'))
         self.assertEqual(status('$HOME/none.sh'), (S.MISSING, '~/none.sh'))
+        self.assertEqual(status('$HOME/.ssh/key'), (S.PROTECTED, '~/.ssh/key'))
+        self.assertEqual(status('python3 ~/.aws/credentials'), (S.PROTECTED, '~/.aws/credentials'))
+        self.assertEqual(status('bash ./.env', folder=str(self.home / 'proj')), (S.PROTECTED, '~/proj/.env'))
+        self.assertEqual(status('$HOME/link.sh'), (S.PROTECTED, '~/link.sh'))
+        self.assertEqual(status('$HOME/proj/plain.sh'), (S.PROTECTED, '~/proj/plain.sh'))
+        self.assertEqual(status('bash $HOME/proj/plain.sh'), (S.STORED, '~/proj/plain.sh'))
         self.assertEqual(status('$HOME/big.sh'), (S.TOO_LARGE, '~/big.sh'))
         self.assertEqual(status('node', args=['$HOME/s.py']), (S.STORED, '~/s.py'))
         self.assertEqual(status('echo hi'), (S.NONE, ''))
@@ -1832,12 +1842,16 @@ class HookInventory(unittest.TestCase):
     def test_ids_records_and_hidden_headers(self):
         self.write('.claude/settings.json', {'hooks': {'Stop': [{'hooks': [
             {'type': 'command', 'command': 'python3 $HOME/s.py'},
-            {'type': 'http', 'url': 'https://hooks.example.net/x', 'headers': {'Authorization': 'Bearer example-token'}}]}]}})
+            {'type': 'http', 'url': 'https://user:example-pass@hooks.example.net/x?token=example-query&a=1#f',
+             'headers': {'Authorization': 'Bearer example-token'}}]}]}})
         self.write('s.py', 'print(1)\n')
         first = self.inventory()[0]
         versions = {r['command']: r for _fk, kind, r in first.values() if kind == 'hook'}
-        self.assertEqual(versions['https://hooks.example.net/x']['handler']['headers'], {'Authorization': '(hidden)'})
-        self.assertNotIn('example-token', json.dumps(first))
+        url = 'https://hooks.example.net/x?token=%28hidden%29&a=%28hidden%29'
+        self.assertEqual(versions[url]['handler']['headers'], {'Authorization': '(hidden)'})
+        self.assertEqual(versions[url]['handler']['url'], url)
+        for secret in ('example-token', 'example-pass', 'example-query'):
+            self.assertNotIn(secret, json.dumps(first))
         self.write('s.py', 'print(2)\n')
         second = {r['command']: r for _fk, kind, r in self.inventory()[0].values() if kind == 'hook'}
         self.assertEqual(second['python3 $HOME/s.py']['hook_id'], versions['python3 $HOME/s.py']['hook_id'])
