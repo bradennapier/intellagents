@@ -30,6 +30,11 @@ export const PartType = {
   /** A Code Mode event that a `poll_events` attachment delivered (`stack/sql/mv/parts.sql`). The text is one `<event>` envelope. Role `tool`, tool name `Poll`. */
   Event: 'event',
   Hook: 'hook',
+  /**
+   * A history note (`stack/sql/mv/parts.sql`, docs/specs/app-shots): an edited file, a local command, an API error, a Codex compaction and other lines
+   * of `stack/history-types.tsv`. Role `system`. `tool_input` holds the line type or subtype. The text can be empty. `NotePart` renders it.
+   */
+  Note: 'note',
 } as const
 
 /** `role` values of `idb.parts`. */
@@ -232,13 +237,43 @@ export interface Turn {
   items: ReaderItem[]
 }
 
-/** The side of one item: a user text or image part is {@link TurnSide.User}; all else is the agent's. */
+/**
+ * The sender of a mid-turn message (a Claude Code `queued_command` line, docs/specs/app-shots): `tool_input` of its parts is `queued:<origin>`.
+ * - `stack/sql/mv/parts.sql` gives role `user` to {@link QueuedOrigin.Human} and {@link QueuedOrigin.TaskNotification}, else role `agent`.
+ * - A newer Claude Code can add an origin. {@link queuedOriginOf} returns it as it is.
+ */
+export const QueuedOrigin = {
+  /** The user typed it while the agent worked. */
+  Human: 'human',
+  /** A background task (a subagent or a shell command) ended. The text is a `<task-notification>` element. */
+  TaskNotification: 'task-notification',
+  /** A coordinator agent sent it. Role `agent`. */
+  Coordinator: 'coordinator',
+  /** Another agent of the team sent it. Role `agent`. */
+  Peer: 'peer',
+} as const
+export type QueuedOrigin = (typeof QueuedOrigin)[keyof typeof QueuedOrigin]
+
+const QUEUED_PREFIX = 'queued:'
+
+/** The origin of a mid-turn message part, else null. A part type other than text, image and other is never one. */
+export const queuedOriginOf = (row: Pick<TranscriptRow, 'tool_input' | 'part_type'>): string | null =>
+  row.part_type !== PartType.ToolCall && row.tool_input.startsWith(QUEUED_PREFIX)
+    ? row.tool_input.slice(QUEUED_PREFIX.length)
+    : null
+
+/**
+ * The side of one item: a user text or image part is {@link TurnSide.User}, all else is the agent's.
+ * - A mid-turn task notification is the agent's: it arrived during the agent's work, and a fixed side for each item keeps the keys of
+ *   {@link keepTurnKeys} when "Load earlier" adds rows (docs/specs/app-shots D9). A note has role `system`, so it is the agent's too.
+ */
 export function sideOf(item: ReaderItem): TurnSide {
   const { row } = item
   if (
     item.kind === ItemKind.Part &&
     row.role === PartRole.User &&
-    (row.part_type === PartType.Text || row.part_type === PartType.Image)
+    (row.part_type === PartType.Text || row.part_type === PartType.Image) &&
+    queuedOriginOf(row) !== QueuedOrigin.TaskNotification
   )
     return TurnSide.User
   return TurnSide.Agent

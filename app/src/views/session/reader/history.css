@@ -1,0 +1,20 @@
+/* A history note that records a failure (NotePart, is_error): the outline and the sheen turn red, as a failed event does (shell/events/events.css). */
+.injected.note-part[data-tone='error'] {
+  --icon-color: var(--tint);
+  --tint: var(--error);
+  --tint-edge: 30%;
+}
+
+/* The line type of a note shrinks long before its label, so a phone keeps the label readable (`.injected-detail` alone never shrinks). */
+.note-part .injected-detail {
+  flex: 0 100 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The label never shrinks: a shrink of less than 1 px already shows the ellipsis. A long label stops at 60 % of the head and ends in an ellipsis. */
+.note-part .injected-head > .injected-label {
+  flex-shrink: 0;
+  max-inline-size: 60%;
+}
