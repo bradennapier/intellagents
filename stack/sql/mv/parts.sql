@@ -82,8 +82,10 @@ ARRAY JOIN arrayMap((x, i) -> (i - 1, x.1, x.2, x.3, x.4, x.5, x.6, x.7, x.8, x.
         JSONExtractString(line, 'payload', 'type') IN ('function_call', 'custom_tool_call', 'local_shell_call', 'web_search_call'),
           [('assistant', 'tool_call', '', 0, 0,
             JSONExtractString(line, 'payload', 'call_id'),
+            -- A direct call of T3 Code's MCP server gets the name of a Claude Code call of that server: one name for one tool in both harnesses.
             multiIf(JSONExtractString(line, 'payload', 'type') = 'local_shell_call', 'local_shell',
                     JSONExtractString(line, 'payload', 'type') = 'web_search_call', 'web_search',
+                    JSONExtractString(line, 'payload', 'namespace') = 'mcp__t3_code_direct', concat('mcp__t3-code__', JSONExtractString(line, 'payload', 'name')),
                     JSONExtractString(line, 'payload', 'name')),
             multiIf(JSONExtractString(line, 'payload', 'type') = 'function_call', JSONExtractString(line, 'payload', 'arguments'),
                     JSONExtractString(line, 'payload', 'type') = 'custom_tool_call', JSONExtractString(line, 'payload', 'input'),
@@ -103,5 +105,15 @@ ARRAY JOIN arrayMap((x, i) -> (i - 1, x.1, x.2, x.3, x.4, x.5, x.6, x.7, x.8, x.
               + arraySum(arrayMap(c -> length(JSONExtractString(c, 'encrypted_content')), JSONExtractArrayRaw(line, 'payload', 'content'))),
             '', '', '', 0)],
         [('assistant', 'other', '', 0, 0, '', '', '', 0)]),
+    -- A Codex call of T3 Code's MCP server from an exec script is only this event: a call part and a result part, as for a Claude Code call.
+    -- The item of a direct call (server t3-code-direct) gives no part: its function_call and function_call_output lines give them.
+    harness = 'codex' AND copied = 0 AND JSONExtractString(line, 'type') = 'event_msg' AND JSONExtractString(line, 'payload', 'type') = 'item_completed'
+      AND JSONExtractString(line, 'payload', 'item', 'type') = 'McpToolCall' AND JSONExtractString(line, 'payload', 'item', 'server') = 't3-code',
+      [('assistant', 'tool_call', '', 0, 0, JSONExtractString(line, 'payload', 'item', 'id'),
+        concat('mcp__t3-code__', JSONExtractString(line, 'payload', 'item', 'tool')), JSONExtractRaw(line, 'payload', 'item', 'arguments'), 0),
+       ('tool', 'tool_result',
+        arrayStringConcat(arrayMap(c -> JSONExtractString(c, 'text'), JSONExtractArrayRaw(line, 'payload', 'item', 'result', 'content')), '\n'),
+        0, 0, JSONExtractString(line, 'payload', 'item', 'id'), '', '',
+        toUInt8(JSONExtractString(line, 'payload', 'item', 'status') = 'failed' OR JSONExtractBool(line, 'payload', 'item', 'result', 'isError')))],
     CAST([], 'Array(Tuple(String, String, String, UInt8, UInt64, String, String, String, UInt8))')
   ) AS arr, arrayEnumerate(arr)) AS p
