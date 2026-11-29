@@ -241,14 +241,14 @@ export async function readFacts(
  * Analyzes each requested version that needs it, and returns the stored or new analysis of each.
  * - Skips a `done` version unless `force`. Runs a `failed` version again with `force`, or when it is older than {@link FAILED_RETRY_MS}.
  * - A model error writes a `failed` row with a fixed text ({@link HookAnalysisError}) and logs only the version id and `error.code`.
- * - Reads the script text setting only when `input.startedByOwner` is true.
+ * - Reads the script text setting only when `input.startedByOwner` is true. Missing or false: no script text, whatever the setting says.
  */
 export async function analyzeHookVersions(
   input: {
     versionIds: string[]
     force?: boolean | undefined
     /**
-     * True when the owner account starts the analysis ({@link isInstallOwner}). Missing or false: no script text, whatever the setting says.
+     * True when the owner account starts the analysis ({@link isInstallOwner}).
      * - The server sets it after the strict parse of the request body, so a client cannot send it.
      */
     startedByOwner?: boolean | undefined

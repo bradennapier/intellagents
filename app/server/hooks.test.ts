@@ -355,7 +355,7 @@ describe('the model call', () => {
 
 describe('hook routes', () => {
   const OWNER_ONLY = 'Only an owner account can change this setting.'
-  /** A request as the explorer passes it on: `owner` is the value of `req.explorerInstallOwner`. */
+  /** A request in the form that the explorer gives to the Ask module. `owner` is the value of `req.explorerInstallOwner`. */
   const account = (id: string, owner?: boolean) =>
     Object.assign(
       { headers: {} },
@@ -391,14 +391,8 @@ describe('hook routes', () => {
       ),
     ).rejects.toMatchObject({ status: 401 })
     expect(db.inserts).toEqual([])
-    const signedIn = Object.assign({ headers: {} }, { explorerAccountId: 'acct-1' }) as unknown as IncomingMessage
     await expect(
-      handleHooks(
-        signedIn,
-        res(),
-        { pathname: '/api/ai/hooks/settings', method: 'PUT', body: { sendScriptText: true }, log: console },
-        deps(db, vi.fn()),
-      ),
+      handleHooks(account('acct-1'), res(), settings('PUT', { sendScriptText: true }), deps(db, vi.fn())),
     ).rejects.toMatchObject({ status: 403, message: OWNER_ONLY })
     expect(db.inserts).toEqual([])
     expect(
