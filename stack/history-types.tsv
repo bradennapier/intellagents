@@ -14,7 +14,7 @@ claude-code	artifact-comment-monitor		skip	Session metadata or client state. It 
 claude-code	assistant		part	Replies, thinking and tool calls (parts.sql user and assistant block).
 claude-code	atis-latch		skip	Session metadata or client state. It holds no message, and the agent did not see it.
 claude-code	attachment	agent_listing_delta	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
-claude-code	attachment	async_hook_response	skip	The late result of an async hook. The line names no command, so the hook of this collector cannot be told apart, and the hook block hides that hook on purpose. The hook inventory work decides.
+claude-code	attachment	async_hook_response	skip	The late result of an async hook. The line names no command, so the hook of this collector cannot be told apart, and the hook block hides that hook on purpose. idb.hook_runs leaves it out too.
 claude-code	attachment	auto_mode	skip	The permission mode at the session start (about one per session file).
 claude-code	attachment	auto_mode_exit	part	Auto mode ended.
 claude-code	attachment	bash_output_audience_note	skip	Context bookkeeping: tool, skill, agent or server lists, settings, reminders, dates or model notes.
@@ -110,7 +110,7 @@ claude-code	system	local_command	part	The user ran a local slash command.
 claude-code	system	model_refusal_fallback	part	The model refused and another model continued.
 claude-code	system	model_refusal_no_fallback	part	The model refused and the turn stopped.
 claude-code	system	scheduled_task_fire	part	A scheduled task started the turn.
-claude-code	system	stop_hook_summary	skip	A list of the Stop hooks that ran. The hook parts show each hook.
+claude-code	system	stop_hook_summary	skip	A list of the Stop hooks that ran. The hook parts and idb.hook_runs show each hook.
 claude-code	system	turn_duration	skip	Turn timing. The part times show it.
 claude-code	tools-used		skip	Session metadata or client state. It holds no message, and the agent did not see it.
 claude-code	user		part	Prompts, tool results and images (parts.sql user and assistant block).
@@ -127,7 +127,7 @@ codex	event_msg	dynamic_tool_call_request	skip	An event copy of a response_item 
 codex	event_msg	dynamic_tool_call_response	skip	An event copy of a response_item line, which shows the same content.
 codex	event_msg	error	part	Codex showed an error.
 codex	event_msg	exec_command_end	skip	An event copy of a response_item line, which shows the same content.
-codex	event_msg	item_completed	skip	An event copy of a response_item line, which shows the same content.
+codex	event_msg	item_completed	part	A McpToolCall item of the t3-code server makes a call part and a result part (T3 Code tool cards). Other items copy a response_item line.
 codex	event_msg	mcp_tool_call_end	skip	An event copy of a response_item line, which shows the same content.
 codex	event_msg	patch_apply_end	skip	An event copy of a response_item line, which shows the same content.
 codex	event_msg	sub_agent_activity	skip	An event copy of a response_item line, which shows the same content.
