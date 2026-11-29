@@ -8,15 +8,16 @@ import {
   groupOpenPatch,
   groupTotals,
   groupTree,
+  ListFit,
   listFitCss,
   listFitSteps,
-  ListFit,
   matchNote,
   openGroups,
   railLayers,
   rangeNote,
   rangeParams,
   ROW_CHROME_REM,
+  sessionGrouping,
   SessionSort,
   sortAnnouncement,
   statColumns,
@@ -173,6 +174,22 @@ const member = (id: string, parent: string, fields: Record<string, unknown> = {}
   cache_write_tokens: 0,
   output_tokens: 50,
   ...fields,
+})
+
+describe(sessionGrouping.name, () => {
+  it('groups by parent session when the URL has no group', () => {
+    expect(sessionGrouping({})).toBe(SessionGrouping.Parent)
+    expect(sessionGrouping({ group: SessionGrouping.Parent })).toBe(SessionGrouping.Parent)
+  })
+
+  it('shows a flat list only when the reader chose None', () => {
+    expect(sessionGrouping({ group: SessionGrouping.Flat })).toBe(SessionGrouping.Flat)
+  })
+
+  it('keeps a tag list flat, also with no group in the URL', () => {
+    expect(sessionGrouping({ tag: 'release' })).toBe(SessionGrouping.Flat)
+    expect(sessionGrouping({ tag: 'release', group: SessionGrouping.Parent })).toBe(SessionGrouping.Flat)
+  })
 })
 
 describe(groupTotals.name, () => {

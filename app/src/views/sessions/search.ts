@@ -21,14 +21,15 @@ export const SESSION_RANGE_KEYS = [
 ] as const
 export type SessionRangeKey = (typeof SESSION_RANGE_KEYS)[number]
 
-/** How the Sessions list groups its rows (`group` param). Absent: {@link SessionGrouping.Flat}. */
+/** How the Sessions list groups its rows (`group` param). Absent: {@link SessionGrouping.Parent}. */
 export const SessionGrouping = {
-  /** One row per top-level session (`queries/sessions_list.sql`). The default. */
+  /** One row per top-level session (`queries/sessions_list.sql`). The reader opts in with "None" (`?group=flat`). */
   Flat: 'flat',
   /**
    * One row per group of linked sessions (`queries/sessions_groups.sql`): a session that another session started (T3 Code delegation) or continued nests under that session, several levels deep.
    * - The row of a group shows the totals of its sessions. Sort and paging work on the groups.
    * - A tag list (`tag`) has no grouping.
+   * - The default: an absent `group` param means this grouping (owner choice, 2026-11-28).
    */
   Parent: 'parent',
 } as const
@@ -50,7 +51,7 @@ export const sessionsSearchSchema = z.object({
   tag: z.string().min(1).optional().catch(undefined),
   /** Title, folder, branch, ticket, PR or session id text. */
   search: z.string().min(1).optional().catch(undefined),
-  /** {@link SessionGrouping.Parent} nests each session under the session that started or continued it. Absent: a flat list. */
+  /** {@link SessionGrouping.Flat} shows a flat list. Absent: grouped, each session under the session that started or continued it (see `sessionGrouping` in `sessions-model.ts`). */
   group: z
     .enum(Object.values(SessionGrouping) as [SessionGrouping, ...SessionGrouping[]])
     .optional()

@@ -54,6 +54,7 @@ import {
   railLayers,
   rangeNote,
   rangeParams,
+  sessionGrouping,
   SessionSort,
   SessionsQuery,
   SORT_TEXT,
@@ -518,7 +519,7 @@ function tableSearch(params: Readonly<Record<string, unknown>>): Record<string, 
 
 /**
  * The Sessions list as result rows (spec U20 sessions; the old `pageSessions`, `explorer/public/pages.js:158`).
- * - Server sort and paging through `sessions_list.sql`, with `?tag=` `sessions_by_tag.sql`, or with `?group=parent` `sessions_groups.sql` (`@sort`, `@paged 100`). The URL holds sort, order, page, search, `tag`, the range params, the grouping and the open groups (`open`, `closed`).
+ * - Server sort and paging through `sessions_list.sql`, with `?tag=` `sessions_by_tag.sql`, or, unless `?group=flat`, `sessions_groups.sql` (`@sort`, `@paged 100`). The URL holds sort, order, page, search, `tag`, the range params, the grouping and the open groups (`open`, `closed`).
  * - Grouped (owner, REQUEST.md follow-ups 14 and 17): one row per group of sessions linked by "started by" or "continued from", with the totals of its sessions. Sort, filters, count and paging work on the groups. A match below the first session of a group opens the group by itself ({@link autoOpenIds}).
  * - A `<table>` with a rich row header ({@link SessionResult}) and stat columns, so a screen reader hears the title, then each stat with its column name (modern-web-guidance "responsive-table", "sortable-table", "card").
  * - The rows render at once from the list query. The cards (`useSessionCards`, one call per page) fill the agent line, the snippet and the chips into reserved space.
@@ -540,9 +541,8 @@ export function SessionsPage() {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
 
   const tag = search.tag
-  /** The tag list has no grouping: `sessions_by_tag.sql` has no `members`. */
-  const grouped = !tag && search.group === SessionGrouping.Parent
-  const grouping = grouped ? SessionGrouping.Parent : SessionGrouping.Flat
+  const grouping = sessionGrouping(search)
+  const grouped = grouping === SessionGrouping.Parent
   const origin = useGlobalFilters().origin ?? FilterOrigin.Interactive
   /** The origin chip shows only when the list mixes origins: the "all origins" filter, or a tag (every origin). */
   const showOrigin = Boolean(tag) || origin === FilterOrigin.All
@@ -656,7 +656,7 @@ export function SessionsPage() {
   const groupTo = (next: SessionGrouping) => {
     pendingSort.current = null
     void setSearch({
-      group: next === SessionGrouping.Flat ? undefined : next,
+      group: next === SessionGrouping.Parent ? undefined : next,
       open: undefined,
       closed: undefined,
       page: undefined,
