@@ -14,6 +14,7 @@ import re
 import shlex
 import shutil
 import sys
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -2001,6 +2002,8 @@ class HookInventory(unittest.TestCase):
         self.assertEqual(status('$HOME/big.sh'), (S.TOO_LARGE, '~/big.sh'))
         big = idb.hook_script({'type': 'command', 'command': '$HOME/big.sh'}, reader)
         self.assertEqual((big['bytes'], big['text'], big['sha256']), (idb.HOOK_SCRIPT_MAX + 1, '', ''))
+        self.write('bigger.sh', 'x' * (200 * 1024), 0o755)
+        self.assertEqual(idb.hook_script({'type': 'command', 'command': '$HOME/bigger.sh'}, reader)['bytes'], 200 * 1024)
         self.assertEqual(status('node', args=['$HOME/s.py']), (S.STORED, '~/s.py'))
         self.assertEqual(status('echo hi'), (S.NONE, ''))
         self.assertEqual(status('/etc/hosts'), (S.PROTECTED, '/etc/hosts'))
@@ -2055,11 +2058,14 @@ class HookInventory(unittest.TestCase):
         os.mkfifo(self.home / '.claude/settings.json')
         (self.home / 'folder.json').mkdir()
         reader = idb.HookReader()
-        started = time.time()
-        self.assertIsNone(reader.load(self.home / '.claude/settings.json'))
-        self.assertIsNone(reader.load(self.home / 'folder.json'))
-        self.assertIsNone(reader.load(self.home / 'absent.json'))
-        self.assertLess(time.time() - started, 5)
+        results = []
+        def load_all():
+            results.extend(reader.load(self.home / name) for name in ('.claude/settings.json', 'folder.json', 'absent.json'))
+        worker = threading.Thread(target=load_all, daemon=True)
+        worker.start()
+        worker.join(5)
+        self.assertFalse(worker.is_alive(), 'the load of a FIFO waits')
+        self.assertEqual(results, [None, None, None])
         self.assertEqual(reader.bad, 2)
 
     def test_read_regular(self):
