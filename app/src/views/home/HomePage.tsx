@@ -47,7 +47,7 @@ import {
   HOME_QUERY_LIMIT,
   HOME_SLOTS,
   HomeSlot,
-  QueryQueue,
+  type QueryQueue,
   QueryQueueProvider,
   useFilterQueue,
   useQueuedQuery,
@@ -538,7 +538,7 @@ function UsageSection({ choice, costAvailable }: { choice: HomeChoice; costAvail
  * - Order: totals, the metric controls, "Usage per day", "Cache and context", the model, agent and project shares, "When you work", then "Top tools", "Tool errors" and "Sessions".
  * - The metric, the split, the sessions order and the tool errors view are in the URL (`?metric=`, `?split=`, `?sessions=`, `?errors=`, `search.ts`). The page filters apply to every card.
  * - The four token parts are never summed into one total. Fresh tokens leave cache reads out.
- * - Every query goes through one {@link QueryQueue}: at most `HOME_QUERY_LIMIT` run at one time, the top of the page first.
+ * - Every query goes through the {@link QueryQueue} of the current filters (`useFilterQueue`): at most `HOME_QUERY_LIMIT` run at one time, the top of the page first.
  *
  * <agent>
  * - Each slot of `HomeSlot` must keep one mounted `useQueuedQuery` user, also when its query is off, or the slots after it never run.

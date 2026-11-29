@@ -730,7 +730,7 @@ export function AgentList({
       popover="auto"
       className={`overlay-surface ${LIST_CLASS}`}
       role="group"
-      aria-label={title}
+      aria-labelledby={`${id}-title`}
       onToggle={(event) => {
         const opener = document.activeElement
         if (event.newState !== 'open' || !(opener instanceof HTMLElement)) return
@@ -744,7 +744,9 @@ export function AgentList({
           element.hidePopover()
       }}
     >
-      <p className="tl-list-title">{title}</p>
+      <p id={`${id}-title`} className="tl-list-title">
+        {title}
+      </p>
       <ul>
         {mark.events.map((event) => {
           const child = subagents.get(event.tool_call_id)
