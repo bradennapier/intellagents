@@ -484,8 +484,10 @@ export function SessionHooks({
       <ul className="hook-notes">
         <li>{runRuleNote(scope.harness)}</li>
         <li>The list shows the current hook config, not the config at the time of the session.</li>
-        {analyses.blocked ? <li role="status">{analyses.blocked}</li> : null}
       </ul>
+      <p className="hook-muted" role="status">
+        {analyses.blocked}
+      </p>
       {cards.ran.length === 0 && cards.active.length === 0 ? (
         <p className="hook-muted">No hooks ran in this session, and no active hook applies to it.</p>
       ) : null}
