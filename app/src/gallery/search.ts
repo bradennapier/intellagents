@@ -65,7 +65,7 @@ export const ShellCause = {
   NoExitCode: 'No exit code: blocked or stopped',
   /**
    * A zsh error with exit code 1.
-   * - An unquoted word that starts with `=`, for example `====`: zsh looks it up as a command and stops the whole command list.
+   * - An unquoted word that starts with `==`, for example the divider `====`: zsh looks up the rest as a command, prints `=== not found` and stops the whole command list.
    * - A glob with no match: zsh skips that command and runs the next one.
    */
   ShellQuoting: 'Shell quoting or glob',
