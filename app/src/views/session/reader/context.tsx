@@ -12,6 +12,8 @@ export interface ReaderContextValue {
   nodeId: string
   /** The node the route opens without `?node=`. Its permalinks omit `node`. */
   defaultNode: string
+  /** The top session of the tree: the `session` param of `session_previews.sql`, the same query key as the tree drawer's previews. */
+  treeTop: string
   /** Parts in this node. */
   total: number
   /** Subagent nodes by the id of the tool call that started them. */

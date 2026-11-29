@@ -12,8 +12,12 @@ export const nativeHighlights = typeof CSS !== 'undefined' && 'highlights' in CS
  * Text under these elements is not searched: hint popovers, buttons, copy bubbles, hidden labels and the preview line of injected text.
  * - The subagent index points to other transcripts.
  * - `.injected-preview` repeats the start of the body, and it is hidden while the body is open. The body always holds the text, so no match is lost (review M3).
+ * - `.agent-reply` is the clipped reply excerpt of a subagent card; the subagent's transcript holds the full reply.
+ * - `.trace-axis` is the time scale of a workflow run card. Its name and middle ticks hide in a narrow card.
+ * - `.nested[hidden]` is a closed inline subagent panel: hidden text that no fold can open.
  */
-const SKIP = '[popover], button, .visually-hidden, .copy-tip, .turn-head, .turn-agents, .injected-preview'
+const SKIP =
+  '[popover], button, .visually-hidden, .copy-tip, .turn-head, .turn-agents, .injected-preview, .agent-reply, .trace-axis, .nested[hidden]'
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 

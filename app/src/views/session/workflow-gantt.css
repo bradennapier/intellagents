@@ -343,3 +343,34 @@ section.gantt-host {
     }
   }
 }
+
+/*
+ * The view-only preview of a run in the transcript (WorkflowGantt.tsx WorkflowGanttPreview): no row is a link or a button.
+ * - Names wrap in full: find matches them, so no part of a name may be clipped.
+ * - The axis does not stick: the transcript's own turn head sticks at the same top.
+ * - Rows keep their resting look under the pointer, because they do nothing on click.
+ */
+.gantt-preview .gantt .tree-row-title .tree-row-name {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+  line-clamp: none;
+}
+
+.gantt-host.gantt-preview .gantt .trace-axis {
+  position: static;
+}
+
+.gantt-preview .gantt .gantt-phase-row {
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .gantt-preview .gantt .tree-row:hover {
+    background: var(--surface);
+  }
+
+  .gantt-preview .gantt .gantt-phase-row:hover {
+    background: var(--surface-2);
+  }
+}

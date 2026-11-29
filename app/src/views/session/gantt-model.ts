@@ -138,6 +138,25 @@ export function phaseLanes(runs: readonly WorkflowRun[], span: Span | null): Pha
   })
 }
 
+/** The agent rows that the view-only preview (the transcript's run card) opens at most. */
+export const PREVIEW_ROWS = 12
+
+/**
+ * The phases that the view-only preview opens: in start order, a phase opens when its agent rows fit the rows of `budget` that are still free.
+ * - A phase that does not fit stays closed and shows its density strip. Later phases still try, so a small last phase (a report agent) shows its row.
+ * - A run that grows can close a phase that no longer fits.
+ */
+export function previewOpen(lanes: readonly PhaseGroup[], budget: number = PREVIEW_ROWS): Set<string> {
+  const open = new Set<string>()
+  let free = budget
+  for (const lane of lanes) {
+    if (lane.runs.length > free) continue
+    open.add(lane.phase)
+    free -= lane.runs.length
+  }
+  return open
+}
+
 /** A phase starts open when it has at most {@link PHASE_OPEN_MAX} agents. */
 export const startsOpen = (lane: PhaseGroup): boolean => lane.runs.length <= PHASE_OPEN_MAX
 

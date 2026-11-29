@@ -270,15 +270,7 @@ export function HoverCardContent({
         ))}
       </header>
       {meta ? <p className="hc-meta">{meta}</p> : null}
-      {stats.length > 0 ? (
-        <ul className="hc-stats">
-          {stats.slice(0, MAX_STATS).map((stat) => (
-            <li key={stat.label} data-alert={stat.alert ? '' : undefined}>
-              <span className="hc-stat-value">{stat.value}</span> <span className="hc-stat-label">{stat.label}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <HoverStats stats={stats} />
       {body ? (
         <div className="hc-body" inert={inertBody}>
           {body()}
@@ -286,6 +278,23 @@ export function HoverCardContent({
       ) : null}
       {footer ? <footer className="hc-foot">{footer}</footer> : null}
     </article>
+  )
+}
+
+/**
+ * The stat row of a card: at most `limit` values ({@link MAX_STATS} by default) with their labels, red when `alert`. Nothing for no stats.
+ * - The transcript's subagent and task notification cards (`reader/parts.tsx`) show the same row outside a hover card. A notice shows every count.
+ */
+export function HoverStats({ stats, limit = MAX_STATS }: { stats: readonly HoverStat[]; limit?: number }) {
+  if (!stats.length) return null
+  return (
+    <ul className="hc-stats">
+      {stats.slice(0, limit).map((stat) => (
+        <li key={stat.label} data-alert={stat.alert ? '' : undefined}>
+          <span className="hc-stat-value">{stat.value}</span> <span className="hc-stat-label">{stat.label}</span>
+        </li>
+      ))}
+    </ul>
   )
 }
 
