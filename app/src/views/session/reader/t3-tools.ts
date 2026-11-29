@@ -221,6 +221,7 @@ const ACTION: Readonly<Record<string, string>> = {
   preview_resize: 'Resize page',
   t3_preview_close: 'Close page',
   t3_preview_list: 'List pages',
+  device_list: 'List devices',
   request_secret: 'Asked for a secret',
   schedule_task: 'Schedule task',
   list_scheduled_tasks: 'List scheduled tasks',
@@ -269,7 +270,7 @@ const SUBJECT_KEYS: Readonly<Record<T3Group, readonly string[]>> = {
   [T3Group.Issues]: [],
   [T3Group.MessageToUser]: ['message'],
   [T3Group.RenderedPages]: ['title', 'path'],
-  [T3Group.Preview]: ['url', 'expression', 'selector', 'text', 'action', 'title', 'tabId'],
+  [T3Group.Preview]: ['url', 'expression', 'selector', 'text', 'action', 'title'],
   [T3Group.Secrets]: ['label'],
   [T3Group.Schedules]: ['title', 'scheduledTaskId', 'projectId'],
   [T3Group.Setup]: ['title', 'workspaceRoot', 'environmentId', 'projectId', 'label', 'branch', 'search'],
@@ -285,7 +286,8 @@ export function t3Summary(
   if (call.group === T3Group.Secrets) return { action, subject: str(input?.label) }
   if (call.group === T3Group.PullRequests || call.group === T3Group.Issues)
     return { action, subject: referenceOf(input, json) }
-  return { action, subject: firstText(SUBJECT_KEYS[call.group], input, json) }
+  /** A preview call that names only its tab (a snapshot, a close) shows the page of the result first, then the tab. */
+  return { action, subject: firstText(SUBJECT_KEYS[call.group], input, json) || str(input?.tabId) }
 }
 
 /** The status of a T3 Code result: `status`, the last run's status, a pull request `state`, or "timed out". Empty when the result names none. */
