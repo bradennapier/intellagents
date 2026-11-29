@@ -15,6 +15,10 @@ export const AiTable = {
   DashboardPrefs: 'ai.dashboard_prefs',
   /** Project settings and ticket defaults (`stack/sql/097-projects.sql`). */
   Projects: 'ai.projects',
+  /** One model analysis per hook version (`stack/sql/098-hook-analyses.sql`, `app/server/hooks.ts`). */
+  HookAnalyses: 'ai.hook_analyses',
+  /** Install-wide hook analysis settings, such as `send_script_text`. */
+  HookSettings: 'ai.hook_settings',
 } as const
 export type AiTable = (typeof AiTable)[keyof typeof AiTable]
 

@@ -101,6 +101,8 @@ export class FakeDatabase {
       [AiTable.DashboardPins]: ['account', 'dashboard_id'],
       [AiTable.DashboardPrefs]: ['account', 'dashboard_id'],
       [AiTable.Projects]: ['project'],
+      [AiTable.HookAnalyses]: ['version_id'],
+      [AiTable.HookSettings]: ['setting'],
     } as const
     const current = [...(this.tables.get(table) ?? [])]
     for (const row of rows) {
