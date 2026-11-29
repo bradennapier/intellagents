@@ -31,6 +31,8 @@ Usage:
 - Continued and delegated sessions exist only as T3 Code links (bin/idb t3_links). A Codex child of a Claude session needs a
   delegate() call, which records the T3 Code rows that write_t3 writes.
 - pace (story key) multiplies model request times. Only the showcase sets it, so its subagent bars are long enough to see.
+- agent_team_story is built last by build_agent_team with its own random numbers, so adding it changed no other file. Give a new
+  story the same treatment when it must not move the IDs and times of the others.
 - collector_hook (story key): add_collector_hook_failure gives that session one failure of the collector's own Stop hook, after
   every seeded record and with fixed values. stack/sql/mv/parts.sql makes no part for it, so the Transcript does not show it.
 </agent>
@@ -61,6 +63,8 @@ WX = f'{HOME}/projects/weather-cli'
 BILL = f'{HOME}/projects/billing-api'
 DOCS = f'{HOME}/projects/docs-site'
 NOTICE = '<task-notification>'
+NOTICE_KEY = '<task-notification key='
+"""notice(key) gives a turn prompt with this start: the notice of the background task with that key (bg_bash, agent or workflow with key=)."""
 PRICES = {OPUS: (5.0, 25.0, 10.0, 0.50), SONNET: (3.0, 15.0, 6.0, 0.30)}
 """US dollars for each million tokens: (input, output, 1-hour cache write, cache read). Demo values, not a price list."""
 OTLP_SCOPE = 'com.anthropic.claude_code.events'
@@ -187,14 +191,44 @@ def fetch(url, prompt, result):
     return {'kind': 'fetch', 'name': 'WebFetch', 'input': {'url': url, 'prompt': prompt}, 'result': result}
 
 
-def agent(subagent_type, desc, prompt, steps, report, model=SONNET):
-    """A native subagent. The steps run in its own transcript file. The report is its final reply."""
-    return {'kind': 'agent', 'name': '', 'type': subagent_type, 'desc': desc, 'prompt': prompt, 'steps': steps, 'report': report, 'model': model}
+def agent(subagent_type, desc, prompt, steps, report, model=SONNET, key=None):
+    """A native subagent. The steps run in its own transcript file. The report is its final reply.
+    key: the agent runs in the background, the call returns at once, and a notice(key) turn reports its end."""
+    return {'kind': 'agent', 'name': '', 'type': subagent_type, 'desc': desc, 'prompt': prompt, 'steps': steps, 'report': report, 'model': model,
+            'key': key}
 
 
-def workflow(name, script, args, phases, summary):
-    """A Workflow run. phases: [(phase, [(label, prompt, steps, result)])]. The agents of one phase run at the same time."""
-    return {'kind': 'workflow', 'name': 'Workflow', 'wf_name': name, 'script': script, 'args': args, 'phases': phases, 'summary': summary}
+def teammate(name, desc, prompt, steps, report, legacy=False, model=SONNET):
+    """A named agent of an agent team: an Agent call with a name. It runs in the background, and its meta file has no toolUseId.
+    - The call's result names it: "agent_id: a<name>-<16 hex>", its session id. queries/session_tree.sql reads that line to link the call.
+    - legacy=True writes the older result, which names it "<name>@<team>" only. The tree query then matches the name."""
+    return {'kind': 'teammate', 'name': '', 'agent_name': name, 'desc': desc, 'prompt': prompt, 'steps': steps, 'report': report,
+            'legacy': legacy, 'model': model}
+
+
+def workflow(name, script, args, phases, summary, key=None):
+    """A Workflow run. phases: [(phase, [(label, prompt, steps, result)])]. The agents of one phase run at the same time.
+    - A result of failed('…') makes the agent fail: the journal gets a failed record, and the agent writes no final reply.
+    - key: a notice(key) turn reports the end in the current notice shape (result, diagnostics, usage). Without it, a NOTICE turn reports
+      the last run in the short shape."""
+    return {'kind': 'workflow', 'name': 'Workflow', 'wf_name': name, 'script': script, 'args': args, 'phases': phases, 'summary': summary,
+            'key': key}
+
+
+def failed(error):
+    """The result of a workflow agent that fails with this error."""
+    return {'failed': error}
+
+
+def bg_bash(cmd, desc, out='', code=0, secs=60, key=None):
+    """A shell command that runs in the background (run_in_background). The call returns at once. A notice(key) turn reports its end."""
+    return {'kind': 'bash_bg', 'name': 'Bash', 'input': {'command': cmd, 'description': desc, 'run_in_background': True}, 'desc': desc,
+            'out': out, 'code': code, 'secs': secs, 'key': key}
+
+
+def notice(key):
+    """The prompt of a turn that is the task notification of the background task with this key."""
+    return f'{NOTICE_KEY}{key}>'
 
 
 def sh(cmd, out='', code=0, secs=None, image=None):
@@ -318,6 +352,7 @@ class ClaudeLog:
         self.context = base_tokens or world.rng.randint(18000, 26000)
         self.pending, self.cold = 0, True
         self.tool_calls, self.last_usage, self.todos, self.notice = 0, {}, [], None
+        self.notices = {}
         self.prompt_id, self.parent_agent, self.workflow, self.query_source = '', '', None, 'repl_main_thread'
         self.pace = session.get('pace', 1.0)
 
@@ -365,6 +400,10 @@ class ClaudeLog:
                     f"<status>completed</status>\n<summary>Workflow \"{notice['name']}\" completed. {notice['agents']} agents finished.</summary>\n"
                     f"<note>The run results are in {notice['dir']}/journal.jsonl.</note>\n</task-notification>")
             origin = 'task-notification'
+        elif text.startswith(NOTICE_KEY):
+            notice = self.notices.pop(text[len(NOTICE_KEY):-1])
+            self.t = max(self.t, notice['end'] + seconds(self.w.pick(1.5, 4)))
+            text, origin = notice_text(notice), 'task-notification'
         if self.s.get('t3') is not None and not self.agent_id:
             self.s['t3']['ordinal'] += 1
         self.prompt(text, origin, turn.get('images', ()))
@@ -457,7 +496,7 @@ class ClaudeLog:
         return attrs
 
     def tool_name(self, call):
-        return self.s['agent_tool'] if call['kind'] == 'agent' else call['name']
+        return self.s['agent_tool'] if call['kind'] in ('agent', 'teammate') else call['name']
 
     def tool_input(self, call):
         kind = call['kind']
@@ -492,8 +531,10 @@ class ClaudeLog:
         if kind == 'agent':
             spec = {'description': call['desc'], 'prompt': call['prompt'], 'subagent_type': call['type']}
             if self.s['agent_tool'] == 'Agent':
-                spec['run_in_background'] = False
+                spec['run_in_background'] = bool(call['key'])
             return spec
+        if kind == 'teammate':
+            return {'description': call['desc'], 'subagent_type': 'general-purpose', 'name': call['agent_name'], 'prompt': call['prompt']}
         if kind == 'workflow':
             return {'scriptPath': call['script'], 'args': call['args']}
         return call['input']
@@ -580,6 +621,10 @@ class ClaudeLog:
             return call, call['result'], False, result, start + seconds(ms / 1000)
         if kind == 'agent':
             return self.run_agent(call, start)
+        if kind == 'teammate':
+            return self.run_teammate(call, start)
+        if kind == 'bash_bg':
+            return self.run_bg_bash(call, start)
         if kind == 'workflow':
             return self.run_workflow(call, start)
         raise ValueError(f'unknown tool kind {kind}')
@@ -604,12 +649,62 @@ class ClaudeLog:
         w.counts['subagents'] += 1
         w.counts['nested_subagents'] += int(bool(self.agent_id))
         u = child.last_usage
+        if call['key']:
+            file = f"{HOME}/.claude/tasks/{s['id']}/{aid}.output"
+            self.notices[call['key']] = {'kind': 'agent', 'task': aid, 'call': call['id'], 'end': child.t, 'file': file, 'status': 'completed',
+                                         'summary': f"Agent \"{call['desc']}\" finished", 'result': call['report'],
+                                         'usage': {'subagent_tokens': u['input_tokens'] + u['cache_creation_input_tokens'] + u['output_tokens'],
+                                                   'tool_uses': child.tool_calls, 'duration_ms': int((child.t - start).total_seconds() * 1000)}}
+            text = (f'Async agent launched successfully.\nagentId: {aid}\nThe agent works in the background. A notification arrives when it ends.\n'
+                    f'output_file: {file}')
+            result = {'status': 'async_launched', 'agentId': aid, 'description': call['desc'], 'prompt': call['prompt'], 'outputFile': file}
+            return call, text, False, result, start + seconds(w.pick(0.1, 0.3))
         result = {'status': 'completed', 'prompt': call['prompt'], 'agentId': aid, 'agentType': call['type'],
                   'content': [{'type': 'text', 'text': call['report']}],
                   'totalDurationMs': int((child.t - start).total_seconds() * 1000),
                   'totalTokens': u['input_tokens'] + u['cache_creation_input_tokens'] + u['cache_read_input_tokens'] + u['output_tokens'],
                   'totalToolUseCount': child.tool_calls, 'usage': u}
         return call, [{'type': 'text', 'text': call['report']}], False, result, child.t + seconds(w.pick(0.2, 0.6))
+
+    def run_teammate(self, call, start):
+        """Start a named agent in the background. Its meta file has no toolUseId, as Claude Code writes it for a named agent."""
+        w, s = self.w, self.s
+        name = call['agent_name']
+        aid = f'a{name}-{w.hex(16)}'
+        team = f"session-{s['id'][:8]}"
+        child = ClaudeLog(w, s, s['dir'] / s['id'] / 'subagents' / f'agent-{aid}.jsonl', start + seconds(w.pick(0.05, 0.3)), call['model'],
+                          agent_id=aid, depth=self.depth + 1, base_tokens=w.rng.randint(9000, 15000))
+        child.parent_agent, child.query_source = self.agent_id, f'agent:custom:{name}'
+        child.prompt(call['prompt'])
+        for step in call['steps']:
+            child.request(step)
+        child.request(R(None, call['report']))
+        meta = {'agentType': name, 'description': call['desc'], 'isBuiltIn': False, 'spawnDepth': self.depth + 1, 'model': call['model']}
+        if self.agent_id:
+            meta['parentAgentId'] = self.agent_id
+        w.write_jsonl(child.path, child.lines, child.t)
+        w.write_json(child.path.with_name(f'agent-{aid}.meta.json'), meta, child.t)
+        w.counts['subagents'] += 1
+        w.counts['nested_subagents'] += int(bool(self.agent_id))
+        ref = f'{name}@{team}' if call['legacy'] else aid
+        text = (f'Spawned successfully.\nagent_id: {ref}\nname: {name}\n'
+                'The agent runs in the background and reads its next instructions from its mailbox.')
+        result = {'status': 'teammate_spawned', 'name': name, 'team_name': team, 'teammate_id': f'{name}@{team}'}
+        if not call['legacy']:
+            result.update(agentId=aid, agent_id=aid)
+        return call, text, False, result, start + seconds(w.pick(0.05, 0.2))
+
+    def run_bg_bash(self, call, start):
+        """Start a shell command in the background. Its notice reports the exit code later."""
+        w, s = self.w, self.s
+        w.counts['claude_shell_commands'] += 1
+        task = 'b' + w.chars(B36, 8)
+        file = f"{HOME}/.claude/tasks/{s['id']}/{task}.output"
+        end = start + seconds(call['secs'])
+        self.notices[call['key']] = {'kind': 'command', 'task': task, 'call': call['id'], 'end': end, 'file': file, 'status': 'completed',
+                                     'summary': f"Background command \"{call['desc']}\" completed (exit code {call['code']})"}
+        text = f'Command running in background with ID: {task}. Output is being written to: {file}'
+        return call, text, False, {'backgroundTaskId': task, 'stdout': '', 'stderr': '', 'interrupted': False}, start + seconds(w.pick(0.1, 0.4))
 
     def run_delegate(self, call, start):
         """T3 Code starts the child Codex session a few seconds after the call. The call returns at once (mode async)."""
@@ -635,6 +730,7 @@ class ClaudeLog:
         transcript_dir = f"{HOME}/.claude/projects/{s['dir'].name}/{s['id']}/subagents/workflows/{run_id}"
         launch = start + seconds(w.pick(0.4, 1.1))
         journal, t, agents = [(launch, 0, {'type': 'launched'})], launch + seconds(w.pick(1.0, 2.5)), 0
+        done, errors, tool_uses, tokens, last = 0, 0, 0, 0, ''
         for phase, members in call['phases']:
             ends = []
             for label, prompt, steps, outcome in members:
@@ -646,10 +742,16 @@ class ClaudeLog:
                 log.prompt(prompt)
                 for step in steps:
                     log.request(step)
-                log.request(R(None, outcome))
+                fail = isinstance(outcome, dict)
+                if not fail:
+                    log.request(R(None, outcome))
                 key = 'v1:' + hashlib.sha256(f'{run_id}:{phase}:{label}'.encode()).hexdigest()
                 journal.append((begin, len(journal), {'type': 'started', 'key': key, 'agentId': aid, 'label': label, 'phase': phase}))
-                journal.append((log.t, len(journal), {'type': 'result', 'key': key, 'agentId': aid, 'result': outcome}))
+                journal.append((log.t, len(journal), {'type': 'failed', 'key': key, 'agentId': aid, 'error': outcome['failed']} if fail else
+                                {'type': 'result', 'key': key, 'agentId': aid, 'result': outcome}))
+                done, errors, last = done + (not fail), errors + fail, last if fail else outcome
+                tool_uses += log.tool_calls
+                tokens += sum(log.last_usage.get(k, 0) for k in ('input_tokens', 'cache_creation_input_tokens', 'output_tokens'))
                 meta = {'agentType': 'workflow-subagent', 'isBuiltIn': True, 'description': label, 'workflowPhase': phase, 'spawnDepth': 1,
                         'requestNonInteractive': True, 'model': SONNET, 'inWorkflowRun': True}
                 w.write_jsonl(log.path, log.lines, log.t)
@@ -662,6 +764,13 @@ class ClaudeLog:
         w.counts['workflow_runs'] += 1
         w.counts['workflow_agents'] += agents
         self.notice = {'task': task_id, 'call': call['id'], 'end': t, 'name': call['wf_name'], 'agents': agents, 'dir': transcript_dir}
+        if call['key']:
+            self.notices[call['key']] = {'kind': 'workflow', 'task': task_id, 'call': call['id'], 'end': t, 'status': 'completed',
+                                         'file': f"{HOME}/.claude/tasks/{s['id']}/{task_id}.output",
+                                         'summary': f"Dynamic workflow \"{call['summary'].split('.')[0]}\" completed",
+                                         'result': json.dumps({'report': last}, ensure_ascii=False), 'run': run_id, 'journal': f'{transcript_dir}/journal.jsonl',
+                                         'usage': {'agent_count': agents, 'agents_done': done, 'agents_error': errors, 'subagent_tokens': tokens,
+                                                   'tool_uses': tool_uses, 'duration_ms': int((t - launch).total_seconds() * 1000)}}
         result = {'status': 'async_launched', 'taskId': task_id, 'taskType': 'local_workflow', 'workflowName': call['wf_name'], 'runId': run_id,
                   'summary': call['summary'], 'transcriptDir': transcript_dir, 'scriptPath': call['script']}
         text = (f"Workflow \"{call['wf_name']}\" launched in the background.\nRun ID: {run_id}\nTask ID: {task_id}\n"
@@ -683,6 +792,24 @@ class ClaudeLog:
                           'exitCode': 127, 'command': f'{HOME}/.claude/hooks/notify-done.sh', 'durationMs': w.rng.randint(3, 12)}
         self._record('attachment', {'attachment': attachment}, when)
         w.counts['hook_records'] += 1
+
+
+def notice_text(notice):
+    """The <task-notification> text of a keyed notice, in the tag order of Claude Code: ids, file, status, summary, then the result,
+    the diagnostics of a run and the usage."""
+    lines = ['<task-notification>', f"<task-id>{notice['task']}</task-id>", f"<tool-use-id>{notice['call']}</tool-use-id>",
+             f"<output-file>{notice['file']}</output-file>", f"<status>{notice['status']}</status>", f"<summary>{notice['summary']}</summary>"]
+    if notice['kind'] == 'agent':
+        lines.append('<note>A notice arrives each time this agent stops. A new message can resume it.</note>')
+    if notice.get('result'):
+        lines.append(f"<result>{notice['result']}</result>")
+    if notice['kind'] == 'workflow':
+        lines.append(f"<diagnostics>Per-agent results: {notice['journal']}. Read this file when the result above is empty. "
+                     f"To run it again with changed post-processing, pass resumeFromRunId: '{notice['run']}'.</diagnostics>")
+    if notice.get('usage'):
+        lines.append('<usage>' + ''.join(f'<{k}>{v}</{k}>' for k, v in notice['usage'].items()) + '</usage>')
+    lines.append('</task-notification>')
+    return '\n'.join(lines)
 
 
 def claude_version(days_ago):
@@ -3652,6 +3779,145 @@ def write_t3(world):
     world.counts['t3_threads'] = len(threads)
 
 
+def agent_team_story(org):
+    """One storefront session that runs much work in parallel (spec transcript-agent-cards): 3 Workflow runs launched within minutes,
+    2 classic subagents (one in the background), 5 named agents of an agent team and 2 background commands, each with its notice.
+    - The transcript cards of runs, subagents and notices, and the merged icon of the rail ("3"), need this shape.
+    - One named agent has the older spawn result (legacy=True), so the tree query's name rule has a case.
+    - build_agent_team builds it with its own random numbers, after the other stories: the other demo files do not change."""
+    bench = 'size    p50     p95\n10      38ms    61ms\n100     74ms    140ms\n1000    410ms   1290ms\n'
+    plan = ('Seq Scan on products  (cost=0.00..9120.40 rows=412 width=96) (actual time=0.031..118.6 rows=388 loops=1)\n'
+            "  Filter: (lower(name) ~~ '%lamp%'::text)\n  Rows Removed by Filter: 47823\nPlanning Time: 0.21 ms\nExecution Time: 118.9 ms\n")
+    audit = [
+        ('Measure', [
+            ('measure:api', 'Measure the p95 time of GET /api/search for catalogs of 10, 100 and 1,000 products.',
+             [R(None, None, bash('pnpm bench:search --sizes 10,100,1000', bench, secs=46))],
+             'The p95 time grows from 61 ms (10 products) to 1,290 ms (1,000 products). It grows faster than the catalog.'),
+            ('measure:plan', 'Read the query plan of the search query on the seeded database.',
+             [R(None, None, bash("psql storefront -c \"EXPLAIN ANALYZE SELECT * FROM products WHERE lower(name) LIKE '%lamp%'\"", plan, secs=2))],
+             'The search query scans the whole products table. No index covers lower(name).'),
+            ('measure:client', 'Measure the time from a key press to the first results in the search box.',
+             [R(None, None, bash('pnpm e2e search-timing', 'Error: browserType.launch: Executable does not exist', code=1, secs=4),
+                bash('pnpm exec playwright install chromium && pnpm e2e search-timing', 'search-timing  median 520ms  p95 1410ms', secs=38))],
+             'The box sends one request for each key press. A 6-letter word sends 6 requests, and the last one wins only by luck.'),
+        ]),
+        ('Diagnose', [
+            ('diagnose:index', 'Propose an index for the search query and check it on a copy of the database.',
+             [R(None, None, bash('psql storefront_copy -f db/experiments/search-trgm.sql', 'CREATE EXTENSION\nCREATE INDEX\nExecution Time: 4.2 ms', secs=9))],
+             'A trigram index on lower(name) brings the query from 118.9 ms to 4.2 ms on the copy.'),
+            ('diagnose:debounce', 'Check whether the search box can wait for a pause in typing before it sends a request.',
+             [R(None, None, bash('pnpm e2e search-debounce', 'Error: page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:3000/search', code=1, secs=3))],
+             failed('The agent stopped: the preview server did not start, so the debounce check did not run.')),
+        ]),
+        ('Report', [
+            ('report', 'Merge the findings into one ranked list with an owner for each item.',
+             [R(None, None, read('docs/perf/search-budget.md', '# Search budget\n\nThe p95 time of a search stays under 300 ms for 1,000 products.\n'))],
+             '1. Add a trigram index on lower(name): 118.9 ms to 4.2 ms.\n2. Wait for a 250 ms pause before the search box sends a request.\n'
+             '3. Cache the empty-query result for 60 seconds.\nThe debounce check did not run: start the preview server first.'),
+        ]),
+    ]
+    research = [('Research', [
+        ('research:postgres', 'Compare pg_trgm and full-text search for product names of 1 to 6 words.', [],
+         'pg_trgm matches parts of words ("lam" finds "lamp"). Full-text search needs whole words. Use pg_trgm.'),
+        ('research:hosted', 'List what a hosted search service would cost for 50,000 products and 2 million searches a month.', [],
+         'About 120 US dollars a month. Not needed now: the index is enough for the budget.'),
+    ])]
+    ux = [('Review', [
+        ('ux:empty', 'Review what the search page shows when nothing matches.', [], 'The page shows an empty list. Show the words that were searched and 3 popular products.'),
+        ('ux:keyboard', 'Review the keyboard use of the search box and its results.', [], 'Arrow keys do not move through the results. Add a listbox pattern.'),
+        ('ux:loading', 'Review what the search box shows while results load.', [], 'Nothing shows for up to 1.4 seconds. Show a small busy mark after 300 ms.'),
+    ])]
+    return {
+        'harness': 'claude', 'cwd': STORE, 'branch': 'perf/SHOP-214-search-speed', 'hooks': {},
+        'turns': [
+            T('Search is slow on large catalogs (SHOP-214). Run the work in parallel: the search speed audit, the search engine research and a '
+              'UX review of the search page. Start them now and report as each one ends.',
+              R('Three independent pieces. I will launch the three workflows one after the other, so they run at the same time.',
+                'I start with the speed audit.',
+                workflow('search-speed-audit', f'{STORE}/.claude/workflows/search-speed-audit.mjs', {'sizes': [10, 100, 1000]}, audit,
+                         'Audit the search speed: measure the API, the query plan and the client, diagnose the causes and rank the fixes.', key='audit')),
+              R(None, 'Now the research workflow.',
+                workflow('search-engine-research', f'{STORE}/.claude/workflows/search-engine-research.mjs', {'catalog': 50000}, research,
+                         'Research the search engine options for product names and their cost.', key='research')),
+              R(None, 'And the UX review.',
+                workflow('search-ux-review', f'{STORE}/.claude/workflows/search-ux-review.mjs', {'page': '/search'}, ux,
+                         'Review the search page: empty results, keyboard use and the loading state.', key='ux')),
+              R(None, 'All three run in the background. I will report as each one ends.')),
+            T(notice('research'),
+              R(None, 'The research run ended: pg_trgm matches parts of words, and a hosted service is not needed for the budget.')),
+            T(notice('ux'),
+              R(None, 'The UX review ended with three findings: the empty page, the arrow keys and a busy mark while results load.')),
+            T(notice('audit'),
+              R('Five agents finished and one failed: the debounce check could not reach the preview server. The ranked list is clear enough to start.',
+                'The audit ended. One agent failed because the preview server did not start, so I will check the debounce myself later. '
+                'First a quick look at the search code.',
+                agent('Explore', 'Find the search code paths',
+                      'List the files that build the search query and the search box, with one line about each.',
+                      [R(None, None, grep('search', ['src/app/api/search/route.ts:12:  const rows = await db.searchProducts(q)',
+                                                     'src/lib/db/search.ts:4:export async function searchProducts(q: string) {',
+                                                     'src/components/SearchBox.tsx:18:  onChange={(e) => fetchResults(e.target.value)}'], path='src'))],
+                      'Three files: src/lib/db/search.ts builds the query, src/app/api/search/route.ts serves it, and src/components/SearchBox.tsx '
+                      'sends one request per key press.'))),
+            T('Good. Split the fixes across a small team, one person per fix. Run the full test suite in the background while they work.',
+              R(None, 'I will start five named agents, one per fix, and the tests in the background.',
+                teammate('index-migration', 'Add the trigram index migration',
+                         'Write a migration that adds a pg_trgm index on lower(products.name). Run it on the copy database.',
+                         [R(None, None, write('db/migrations/0042_search_trgm.sql',
+                                              'CREATE EXTENSION IF NOT EXISTS pg_trgm;\nCREATE INDEX CONCURRENTLY products_name_trgm ON products USING gin (lower(name) gin_trgm_ops);\n'))],
+                         'Migration 0042 adds the index. On the copy, the search query takes 4.2 ms.'),
+                teammate('debounce', 'Wait for a pause before searching',
+                         'Make the search box wait for a 250 ms pause in typing before it sends a request. Cancel the older request.',
+                         [R(None, None, edit('src/components/SearchBox.tsx', 'onChange={(e) => fetchResults(e.target.value)}',
+                                             'onChange={(e) => scheduleSearch(e.target.value)}'))],
+                         'The box now waits for a 250 ms pause and cancels the older request with an AbortController.'),
+                teammate('empty-state', 'Show a useful empty result',
+                         'Show the searched words and 3 popular products when a search finds nothing.',
+                         [R(None, None, write('src/components/SearchEmpty.tsx',
+                                              'export function SearchEmpty({ q }: { q: string }) {\n  return <p>No products match "{q}".</p>;\n}\n'))],
+                         'SearchEmpty shows the words and 3 popular products from the cache.'),
+                teammate('keyboard-nav', 'Move through results with arrow keys',
+                         'Make the results a listbox: arrow keys move, Enter opens the product.', [],
+                         'The results are a listbox now. Arrow keys move the active option and Enter opens it.'),
+                teammate('busy-mark', 'Show a busy mark while results load',
+                         'Show a small busy mark when results take longer than 300 ms.', [],
+                         'A busy mark shows after 300 ms and has the label "Loading results".', legacy=True),
+                bg_bash('pnpm test --run', 'Run the full test suite', secs=210, key='tests'),
+                agent('general-purpose', 'Check the search copy',
+                      'Read the texts of the search page and list any text that does not match the style guide.', [],
+                      'Two texts break the style guide: "Oops, nothing here!" and "Searching…". Use "No products match" and "Loading results".',
+                      key='copy')),
+              R(None, 'Five agents work on the fixes, a sixth checks the copy, and the tests run in the background.')),
+            T(notice('copy'),
+              R(None, 'The copy check ended: two texts break the style guide. The empty-state agent can use the new words.')),
+            T(notice('tests'),
+              R(None, 'The full test suite passed (exit code 0). I will run the search benchmark when the index migration agent reports.',
+                bg_bash('pnpm bench:search --sizes 1000', 'Run the search benchmark for 1,000 products', secs=50, key='bench'))),
+            T(notice('bench'),
+              R(None, 'The benchmark ended: p95 is 212 ms for 1,000 products, under the 300 ms budget. SHOP-214 can go to review.')),
+        ],
+    }
+
+
+def build_agent_team(world, seed):
+    """Build agent_team_story at 13:20 local time, two weekdays before the day of --now, with its own random numbers.
+    The shared generator is not used, so every other demo file is the same as without this story."""
+    saved = world.rng
+    world.rng = random.Random(f'agent-team:{seed}')
+    try:
+        day = world.now.astimezone(world.tz).date() - datetime.timedelta(days=1)
+        weekdays = 0
+        while True:
+            if day.weekday() < 5:
+                weekdays += 1
+                if weekdays == 2:
+                    break
+            day -= datetime.timedelta(days=1)
+        start = datetime.datetime(day.year, day.month, day.day, 13, 20, tzinfo=world.tz)
+        return build_claude(world, agent_team_story(world.org), start)
+    finally:
+        world.rng = saved
+
+
 def all_stories(org):
     """The 30 main sessions in time order. Each story is a dict: harness, cwd, branch, turns, and schedule flags."""
     store = storefront_stories(org)
@@ -3692,6 +3958,7 @@ def main(argv=None):
             build_claude(world, story, start)
         else:
             build_codex(world, story, start)
+    build_agent_team(world, args.seed)
     write_t3(world)
     add_collector_hook_failure(world)
     c = world.counts
