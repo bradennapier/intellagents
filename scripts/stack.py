@@ -73,6 +73,72 @@ LINK_CASE_ROWS = [
 ]
 
 
+def escaped(text):
+    """A --param_ value in the escaped form that clickhouse-client reads: a raw newline or backslash would end the value."""
+    return text.replace('\\', '\\\\').replace('\n', '\\n').replace('\r', '\\r')
+
+
+# Hand-made rows for the named spawns block of queries/session_tree.sql (spec transcript-agent-cards): subagent links under parent m,
+# and the tool results in m. Each case names the rule that it checks.
+# (child_id, kind, source, spawn_ref, link time) and (tool_call_id, result time, result text).
+NAMED_LINK_ROWS = [
+    ('anew-0123456789abcdef', 'subagent', 'claude-code', '', '2026-11-16 10:00:01'),       # current shape: the exact id
+    ('aasync01', 'subagent', 'claude-code', '', '2026-11-16 10:00:31'),                    # an async agent result: the exact id
+    ('adot.name-0123456789abcdef', 'subagent', 'claude-code', '', '2026-11-16 10:01:01'),  # older shape: a name with a dot
+    ('adotxname-0123456789abcdef', 'subagent', 'claude-code', '', '2026-11-16 10:01:02'),  # only a regex of "dot.name" matches: no row
+    ('atwin-1111111111111111', 'subagent', 'claude-code', '', '2026-11-16 10:02:01'),      # two older-shape agents, one name: each its call
+    ('atwin-2222222222222222', 'subagent', 'claude-code', '', '2026-11-16 10:05:01'),
+    ('apair-1111111111111111', 'subagent', 'claude-code', '', '2026-11-16 10:03:01'),      # older shape, own result
+    ('apair-2222222222222222', 'subagent', 'claude-code', '', '2026-11-16 10:03:40'),      # older shape, no own result: no row
+    ('alone-0123456789abcdef', 'subagent', 'claude-code', '', '2026-11-16 10:06:01'),      # no spawn result: no row
+    ('asib-1111111111111111', 'subagent', 'claude-code', '', '2026-11-16 10:07:01'),       # no result; a sibling has a current-shape one
+    ('asib-2222222222222222', 'subagent', 'claude-code', '', '2026-11-16 10:07:02'),
+    ('aref-0123456789abcdef', 'subagent', 'claude-code', 'toolu_known', '2026-11-16 10:09:01'),  # the link has a spawn_ref: no row
+    ('acodex-0123456789abcdef', 'subagent', 'codex', '', '2026-11-16 10:10:01'),            # a codex link: no row
+    ('aboth-0123456789abcdef', 'subagent', 'claude-code', '', '2026-11-16 10:11:01'),       # an exact-id result wins over a nearer name result
+]
+NAMED_PART_ROWS = [
+    ('toolu_new', '2026-11-16 10:00:00', 'Spawned successfully.\nagent_id: anew-0123456789abcdef\nname: new\n'),
+    ('toolu_async', '2026-11-16 10:00:30', 'Async agent launched successfully.\nagentId: aasync01 (an internal id)\n'),
+    ('toolu_dot', '2026-11-16 10:01:00', 'Spawned successfully.\nagent_id: dot.name@team-1\nname: dot.name\n'),
+    ('toolu_twin1', '2026-11-16 10:02:00', 'Spawned successfully.\nagent_id: twin@team-1\nname: twin\n'),
+    ('toolu_twin2', '2026-11-16 10:05:00', 'Spawned successfully.\nagent_id: twin@team-1\nname: twin\n'),
+    ('toolu_pair1', '2026-11-16 10:03:00', 'Spawned successfully.\nagent_id: pair@team-1\nname: pair\n'),
+    ('toolu_sib2', '2026-11-16 10:07:01', 'Spawned successfully.\nagent_id: asib-2222222222222222\nname: sib\n'),
+    ('toolu_ref', '2026-11-16 10:09:00', 'Spawned successfully.\nagent_id: aref-0123456789abcdef\nname: ref\n'),
+    ('toolu_codex', '2026-11-16 10:10:00', 'Spawned successfully.\nagent_id: acodex-0123456789abcdef\nname: codex\n'),
+    ('toolu_other', '2026-11-16 10:06:00', 'Done. The id is below.\nagent_id: alone-0123456789abcdef\n'),  # not a spawn result: ignored
+    ('toolu_both_exact', '2026-11-16 10:00:05', 'Spawned successfully.\nagent_id: aboth-0123456789abcdef\nname: both\n'),
+    ('toolu_both_name', '2026-11-16 10:11:00', 'Spawned successfully.\nagent_id: both@team-1\nname: both\n'),
+]
+NAMED_SPAWNS_WANT = ','.join(sorted([
+    'aasync01>toolu_async', 'adot.name-0123456789abcdef>toolu_dot', 'anew-0123456789abcdef>toolu_new', 'apair-1111111111111111>toolu_pair1',
+    'asib-2222222222222222>toolu_sib2', 'aboth-0123456789abcdef>toolu_both_exact', 'atwin-1111111111111111>toolu_twin1', 'atwin-2222222222222222>toolu_twin2']))
+
+
+def named_spawns_check():
+    """(name, SELECT, params, expected TSV): the named spawns block of queries/session_tree.sql on NAMED_LINK_ROWS and NAMED_PART_ROWS.
+    - idb.links and idb.parts become values() subqueries with a time on each row. walk_members is every case child.
+    - Each value goes as a query parameter, never into the SQL. A text goes in the escaped form of clickhouse-client (escaped)."""
+    params, links, parts = {}, [], []
+    for i, (child, kind, source, ref, ts) in enumerate(NAMED_LINK_ROWS):
+        links.append(f"({{nc{i}:String}}, 'm', {{nk{i}:String}}, {{ns{i}:String}}, {{nr{i}:String}}, toDateTime64({{nt{i}:String}}, 3, 'UTC'))")
+        params.update({f'nc{i}': child, f'nk{i}': kind, f'ns{i}': source, f'nr{i}': ref, f'nt{i}': ts})
+    for i, (call, ts, text) in enumerate(NAMED_PART_ROWS):
+        parts.append(f"('m', 'tool_result', {{pc{i}:String}}, toDateTime64({{pt{i}:String}}, 3, 'UTC'), {{px{i}:String}})")
+        params.update({f'pc{i}': call, f'pt{i}': ts, f'px{i}': escaped(text)})
+    link_rows = ("(SELECT * FROM values('child_id String, parent_id String, kind String, source String, spawn_ref String, ts DateTime64(3, \\'UTC\\')', "
+                 + ', '.join(links) + '))')
+    part_rows = ("(SELECT * FROM values('session_id String, part_type String, tool_call_id String, ts DateTime64(3, \\'UTC\\'), text String', "
+                 + ', '.join(parts) + '))')
+    tree = (ROOT / 'queries/session_tree.sql').read_text()
+    block = tree[tree.index('  -- named spawns: start'):tree.index('  -- named spawns: end')].rstrip().rstrip(',')
+    block = block.replace('idb.links', link_rows).replace('idb.parts', part_rows)
+    query = (f"WITH\n  (SELECT groupArray(child_id) FROM {link_rows}) AS walk_members,\n{block}\n"
+             "SELECT arrayStringConcat(arraySort(groupArray(concat(child, '>', call))), ',') FROM named_spawns")
+    return ('the named spawns of a tree', query, params, NAMED_SPAWNS_WANT)
+
+
 def link_case_source():
     """The LINK_CASE_ROWS as a raw_lines-shaped subquery, and its query parameters (each line goes as a parameter, never into the SQL)."""
     rows, params = [], {}
@@ -91,7 +157,8 @@ def link_model_checks():
     """(name, SELECT, params, expected TSV) for migrate: the links and workflow_events MV bodies and the session tree walk on LINK_CASE_ROWS.
     - Both link rows of one run (the Workflow call and the journal fallback) have their own idb.links key, so FINAL keeps both.
     - Two journals of one run id keep their own idb.workflow_events keys (file_key is in the key).
-    - The walk (the block of queries/session_tree.sql) from the agent finds the main session, the run, the agent and the delegated session."""
+    - The walk (the block of queries/session_tree.sql) from the agent finds the main session, the run, the agent and the delegated session.
+    - The named spawns block of the same file links each named agent to its Agent call (named_spawns_check)."""
     source, params = link_case_source()
     links = f'({mv_body("links", source)})'
     events = f'({mv_body("workflow_events", source)})'
@@ -105,6 +172,7 @@ def link_model_checks():
          params, 'a1>m,d>d,wf_t1>m'),
         ('two journals of one run keep their rows', f"SELECT count() FROM (SELECT DISTINCT workflow_id, host, file_key, offset FROM {events})", params, '3'),
         ('the walk from an agent', f"WITH\n{walk}\nSELECT arrayStringConcat(arraySort(arrayMap(w -> w.1, walked)), ',')", {**params, 'session': 'a1'}, 'a1,d,m,wf_t1'),
+        named_spawns_check(),
     ]
 
 
@@ -260,8 +328,6 @@ def migrate(_args):
       AND idb_pr_refs(concat('see https://github', '.com/acme-test/repo-test/pull/4321 and again github', '.com/acme-test/repo-test/pull/4321')) = ['acme-test/repo-test#4321']""", 'TSV').strip()
     if derived != '1':
         raise SystemExit('idb_worktree_of / idb_tickets / idb_pr_refs assertion failed')
-    # clickhouse-client reads --param_ values in escaped form: a raw newline or backslash would end the value.
-    escaped = lambda text: text.replace('\\', '\\\\').replace('\n', '\\n').replace('\r', '\\r')
     for function, cases in TEXT_FUNCTION_CASES:
         checks = ' UNION ALL '.join(f"SELECT {i} AS n, toString({function}({{m{i}:String}})) AS got, {{w{i}:String}} AS want" for i in range(len(cases)))
         params = {**{f'm{i}': escaped(text) for i, (text, _) in enumerate(cases)}, **{f'w{i}': escaped(want) for i, (_, want) in enumerate(cases)}}
@@ -332,7 +398,7 @@ def migrate(_args):
         got = sql(query, 'TSV', params).strip()
         if got != want:
             raise SystemExit(f'Link model assertion failed ({name}): got {got!r}, want {want!r}')
-    print(f'Link model: {len(link_model_checks())} checks passed (links key, roots, journal key, tree walk).')
+    print(f'Link model: {len(link_model_checks())} checks passed (links key, roots, journal key, tree walk, named spawns).')
     print(f'Schema applied: 001-schema.sql, MVs {", ".join(MVS)} (MODIFY QUERY), views. idb_project_of passed {len(PROJECT_OF_CASES)} cases. idb_worktree_name passed {len(WORKTREE_NAME_CASES)} cases.')
 
 

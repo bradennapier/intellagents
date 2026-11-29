@@ -1,6 +1,6 @@
 -- @title Session tree
 -- @description The session tree that holds a session: the session, its subagents, the sessions that it delegated and its workflow runs.
--- Detail: Uses the application title when available. Every node of the linked tree that holds the given session (spec unified-explorer U15): the top session, its subagents, the sessions that T3 Code delegated or continued from it, and one row per Workflow run, with times and totals from its agents. node_kind: session, subagent or workflow. link_kind and link_source: the idb.links row that places the node under tree_parent ('' for the top). A Workflow run's agents are not rows here (workflow_runs.sql lists them); a native subagent that one of them started hangs under the run. A node with no stored lines (a provider that is not captured, a run with no agent content yet) still has a row, with zero totals and the time of its link. agents, done_agents and failed_agents count a run's agents; phases lists its journal phases in start order; spawn_calls lists all its Workflow calls; workflow_status is the status of its newest completion notice over those calls ('' while it runs).
+-- Detail: Uses the application title when available. Every node of the linked tree that holds the given session (spec unified-explorer U15): the top session, its subagents, the sessions that T3 Code delegated or continued from it, and one row per Workflow run, with times and totals from its agents. node_kind: session, subagent or workflow. link_kind and link_source: the idb.links row that places the node under tree_parent ('' for the top). A Workflow run's agents are not rows here (workflow_runs.sql lists them); a native subagent that one of them started hangs under the run. A node with no stored lines (a provider that is not captured, a run with no agent content yet) still has a row, with zero totals and the time of its link. agents, done_agents and failed_agents count a run's agents; phases lists its journal phases in start order; spawn_calls lists all its Workflow calls; spawn_tool_call_id of a named Claude agent (an agent team member, whose files name no call) comes from the spawn result of its parent that names it; workflow_status is the status of its newest completion notice over those calls ('' while it runs).
 -- @param session | Session ID
 -- @hidden
 -- - The walk (between the walk markers) is read once into a scalar. session_previews.sql holds the same block; a parameterized view
@@ -62,6 +62,41 @@ WITH
     SELECT w.1 AS node, w.3 AS parent, w.4 AS kind, w.5 AS source, w.6 AS spawn_ref, w.7 AS detail, w.8 AS spawn_calls, w.9 AS link_ts, w.10 AS tree_parent
     FROM (SELECT arrayJoin(walked) AS w)
   ),
+  -- named spawns: start. scripts/stack.py named_spawns_check runs this block on hand-made rows at migrate.
+  -- A named Claude Code agent (an agent team member) has no toolUseId in its meta file, so its link has no spawn_ref and idb.agents no
+  -- spawn_tool_call_id. The result of its Agent call names it:
+  -- - current shape "agent_id: <session id>": the exact id matches.
+  -- - older shape "agent_id: <name>@<team>" with "name: <name>": the session id is a<name>-<16 hex>, so the name matches, and the
+  --   result nearest the agent's start wins.
+  -- - Each call goes to the one agent nearest to it in time. So of agents with one name and the older shape, an agent whose
+  --   nearest result goes to another agent gets no call.
+  -- Only the results of the parents of such agents are read, and only the ids are kept (the text of all results does not fit the
+  -- memory limit, stack/sql/091-shell.sql). The links come by walk_members, never by walked: walked is the costly scalar, named once.
+  named_links AS (
+    SELECT child_id AS child, parent_id AS parent, min(ts) AS ts FROM idb.links
+    WHERE child_id IN (SELECT arrayJoin(walk_members)) AND kind = 'subagent' AND source = 'claude-code' AND spawn_ref = ''
+    GROUP BY child, parent
+  ),
+  named_spawns AS (
+    SELECT argMin(child, pick.2) AS child, pick.1 AS call
+    FROM (
+      SELECT l.child AS child,
+        argMin((s.call, abs(toUnixTimestamp64Milli(s.t) - toUnixTimestamp64Milli(l.ts))),
+               (s.agent != l.child, abs(toUnixTimestamp64Milli(s.t) - toUnixTimestamp64Milli(l.ts)))) AS pick
+      FROM named_links AS l
+      INNER JOIN (
+        SELECT session_id AS parent, tool_call_id AS call, min(ts) AS t,
+          any(extract(text, '(?m)^agent_?[iI]d: ([\\w.@-]+)')) AS agent, any(extract(text, '(?m)^name: ([\\w.-]+)')) AS name
+        FROM idb.parts
+        WHERE session_id IN (SELECT parent FROM named_links) AND part_type = 'tool_result' AND match(text, '^(Spawned successfully|Async agent launched)')
+        GROUP BY parent, call
+      ) AS s ON s.parent = l.parent
+      WHERE s.agent = l.child OR (position(s.agent, '@') > 0 AND s.name != '' AND extract(l.child, '^a(.+)-[0-9a-f]{16}$') = s.name)
+      GROUP BY l.child
+    )
+    GROUP BY call
+  ),
+  -- named spawns: end
   stats AS (
     SELECT session_id, any(root_session_id) AS root_session_id, min(ts) AS first_ts, max(ts) AS last_ts,
       any(host) AS host, any(harness) AS harness, anyIf(client, client != '') AS client, any(provider) AS provider, any(profile) AS profile,
@@ -150,7 +185,7 @@ WITH
    WHERE session_id IN (SELECT arrayJoin(walk_launchers)) AND role = 'user' AND part_type = 'text' AND startsWith(text, '<task-notification>')) AS notices
 SELECT g.id AS session_id, g.parent_session_id AS parent_session_id, if(g.run, '', g.parent_agent_id) AS parent_agent_id,
   g.tree_parent AS tree_parent, g.root_session_id AS root_session_id,
-  if(g.link_spawn != '' AND g.link_source != 't3-code', g.link_spawn, if(g.run, '', g.spawn_tool_call_id)) AS spawn_tool_call_id, g.spawn_calls AS spawn_calls,
+  if(g.link_spawn != '' AND g.link_source != 't3-code', g.link_spawn, if(g.run, '', if(g.spawn_tool_call_id != '', g.spawn_tool_call_id, ns.call))) AS spawn_tool_call_id, g.spawn_calls AS spawn_calls,
   multiIf(g.run, 'workflow', g.link_kind IN ('', 'delegated', 'continuation'), 'session', 'subagent') AS node_kind, g.link_kind AS link_kind, g.link_source AS link_source,
   multiIf(g.run, 'workflow', g.link_kind IN ('', 'delegated', 'continuation'), '', g.agent_type) AS agent_type,
   if(g.run, leftUTF8(trim(replaceRegexpAll(JSONExtractString(g.detail, 'summary'), '\\s+', ' ')), 200), g.agent_description) AS agent_description,
@@ -176,5 +211,6 @@ SELECT g.id AS session_id, g.parent_session_id AS parent_session_id, if(g.run, '
   if(g.run, arrayReverseSort(n -> n.3, arrayFilter(n -> has(g.spawn_calls, n.1), notices))[1].2, '') AS workflow_status
 FROM (SELECT *, startsWith(id, 'wf_') AS run FROM groups) AS g
 LEFT JOIN events AS ev ON ev.workflow_id = g.id
+LEFT JOIN named_spawns AS ns ON ns.child = g.id
 WHERE g.stored OR g.link_kind != '' OR length(walked_ids) > 1
 ORDER BY tree_parent != '', first_ts

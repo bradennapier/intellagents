@@ -124,14 +124,23 @@ class LinkModelChecksTest(unittest.TestCase):
     def test_checks_read_only_the_case_rows(self):
         checks = stack.link_model_checks()
         self.assertEqual([name for name, *_ in checks], ['both link rows of a run survive the links key', 'the root of each link',
-                                                         'two journals of one run keep their rows', 'the walk from an agent'])
+                                                         'two journals of one run keep their rows', 'the walk from an agent',
+                                                         'the named spawns of a tree'])
         for name, query, params, want in checks:
             code = re.sub(r'--[^\n]*', '', query)
             self.assertNotIn('idb.links', code, name)
             self.assertNotIn('idb.raw_lines', code, name)
+            self.assertNotIn('idb.parts', code, name)
             self.assertNotIn('wf_t1/journal', query, name)
             self.assertTrue(all(f'{{{key}:String}}' in query for key in params if key.startswith('l')), name)
-        self.assertEqual(checks[-1][2]['session'], 'a1')
+        self.assertEqual(dict((name, params) for name, _, params, _ in checks)['the walk from an agent']['session'], 'a1')
+
+    def test_named_spawns_check_escapes_each_text(self):
+        _, query, params, want = stack.named_spawns_check()
+        self.assertTrue(all('\n' not in value for value in params.values()))
+        self.assertIn('-- named spawns: start', query)
+        self.assertIn('aboth-0123456789abcdef>toolu_both_exact', want)
+        self.assertNotIn('adotxname', want)
 
 
 class CollectorPaths(unittest.TestCase):
