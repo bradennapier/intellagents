@@ -27,6 +27,7 @@ import {
   segmentName,
   shortModel,
   unusualProvider,
+  workflowsText,
   workflowsTitle,
 } from './agent-line-model'
 import { HarnessMark, WorkflowMark } from './AgentMarks'
@@ -406,9 +407,7 @@ function SegmentText({ segment }: { segment: AgentSegment }) {
   return (
     <>
       <WorkflowMark />
-      <span>
-        {formatNumber(segment.runs.length)} {segment.runs.length === 1 ? 'workflow' : 'workflows'}
-      </span>
+      <span>{workflowsText(segment.runs.length)}</span>
     </>
   )
 }

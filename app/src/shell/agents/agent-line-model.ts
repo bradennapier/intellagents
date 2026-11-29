@@ -106,6 +106,13 @@ export const agentsTitle = (segment: AgentsSegment): string =>
 export const workflowsTitle = (runs: number): string =>
   `${runs.toLocaleString('en-US')} ${runs === 1 ? 'workflow run' : 'workflow runs'}`
 
+/**
+ * The text of a workflow segment: "3 workflows". The segment trigger uses it as its visible text and its accessible name.
+ * - The card title says "workflow runs" ({@link workflowsTitle}). The name of the trigger must hold its visible text (Lighthouse label-content-name-mismatch).
+ */
+export const workflowsText = (runs: number): string =>
+  `${runs.toLocaleString('en-US')} ${runs === 1 ? 'workflow' : 'workflows'}`
+
 /** The accessible name of a segment trigger: what the segment shows, in words. */
 export function segmentName(segment: AgentSegment): string {
   if (segment.kind === SegmentKind.Main) {
@@ -116,7 +123,7 @@ export function segmentName(segment: AgentSegment): string {
     return `Main agent: ${programName(segment.harness)}${models}`
   }
   if (segment.kind === SegmentKind.Agents) return agentsTitle(segment)
-  return workflowsTitle(segment.runs.length)
+  return workflowsText(segment.runs.length)
 }
 
 /** The seconds between the first and the last stored line of a run. 0 when a time is missing. */
