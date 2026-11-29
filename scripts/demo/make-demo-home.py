@@ -10,7 +10,8 @@ Usage:
   `POST /v1/logs`. It holds an api_request event for each Claude Code model request and a tool_result event for each Claude Code
   tool call, with the transcript times, request IDs and tool_use IDs. The cost and shell duration screens read these events.
 - It also writes OUTPUT_DIR/.t3/userdata/statev2.sqlite: an invented T3 Code database. bin/idb reads it for the titles and the
-  continued and delegated session links of the showcase family (one long storefront run, SHOP-180).
+  continued and delegated session links of the showcase family (one long storefront run, SHOP-180), and the launch link of the T3 Code
+  family (SHOP-214: T3 Code tool calls, a launched thread, a Codex session with T3 Code calls).
 - scripts/demo/assets holds the invented screenshots that prompts and tool results embed (Media tab). They are screenshots of
   invented HTML mockups, at most 120 KB each.
 - Every name, path, ID and text is invented. The person is Alex Rivera. The paths in the records use /home/alex.
@@ -29,7 +30,9 @@ Usage:
 - Workflow agents are never rows of the session tree: queries/session_tree.sql folds kind workflow_agent into its run, as for real
   Claude Code files. Do not give a workflow agent a parentAgentId or a native helper subagent to make it a row (owner decision A).
 - Continued and delegated sessions exist only as T3 Code links (bin/idb t3_links). A Codex child of a Claude session needs a
-  delegate() call, which records the T3 Code rows that write_t3 writes.
+  delegate() call, which records the T3 Code rows that write_t3 writes. A launched Claude Code session needs a t3_launch() call in a
+  session with a T3 Code thread: it records the thread, its first message (with the sender) and the caller's message and run.
+- build_t3_tools runs after every other story, so its random values change no earlier file.
 - pace (story key) multiplies model request times. Only the showcase sets it, so its subagent bars are long enough to see.
 - agent_team_story is built last by build_agent_team with its own random numbers, so adding it changed no other file. Give a new
   story the same treatment when it must not move the IDs and times of the others.
@@ -165,6 +168,19 @@ def delegate(title, task, steps, final, cwd, repo, branch, role='implementation'
     return {'kind': 'delegate', 'name': 'mcp__t3-code__delegate_task', 'title': title, 'task': task, 'role': role, 'story': story}
 
 
+def t3(tool, spec, result, error=False):
+    """A call of a T3 Code MCP tool (mcp__t3-code__<tool>). result: the JSON object that T3 Code returns as the text of the result."""
+    return {'kind': 't3', 'name': f'mcp__t3-code__{tool}', 'input': spec, 'result': result, 'error': error}
+
+
+def t3_launch(title, message, steps, final, cwd, repo, branch):
+    """A T3 Code t3_thread_launch call. T3 Code starts a new Claude Code session in a new thread (id mcp:launch:<hash>). Its first prompt
+    carries the sender prefix. bin/idb links it to the caller from the sender of its first message (origin sender)."""
+    story = {'harness': 'claude', 'cwd': cwd, 'repo': repo, 'branch': branch, 'entrypoint': 't3-code', 'final': final, 'steps': steps}
+    spec = {'title': title, 'message': message, 'workspaceStrategy': {'type': 'worktree', 'baseRef': 'origin/main', 'startFromOrigin': True, 'branch': branch}}
+    return {'kind': 't3_launch', 'name': 'mcp__t3-code__t3_thread_launch', 'input': spec, 'title': title, 'message': message, 'story': story}
+
+
 def read_missing(path):
     return {'kind': 'read_missing', 'name': 'Read', 'path': path}
 
@@ -272,7 +288,7 @@ class World:
         self.counts = collections.Counter()
         self.first_ts, self.last_ts = None, None
         self.events = []
-        self.t3 = {'projects': {}, 'threads': [], 'natives': [], 'delegations': []}
+        self.t3 = {'projects': {}, 'threads': [], 'natives': [], 'delegations': [], 'messages': [], 'runs': [], 'launched': None}
         self.showcase = None
         self.collector_hook_file = None
 
@@ -541,7 +557,13 @@ class ClaudeLog:
             return {'description': call['desc'], 'subagent_type': 'general-purpose', 'name': call['agent_name'], 'prompt': call['prompt']}
         if kind == 'workflow':
             return {'scriptPath': call['script'], 'args': call['args']}
+        if kind == 't3':
+            return self.t3_value(call['input'])
         return call['input']
+
+    def t3_value(self, value):
+        """A T3 Code call value with @LAUNCHED@ replaced by the thread that this family's t3_thread_launch call started."""
+        return json.loads(json.dumps(value, ensure_ascii=False).replace('@LAUNCHED@', self.w.t3['launched'] or ''))
 
     def run(self, call, start):
         """Run one tool call. Returns (call, tool_result content, is_error, toolUseResult, end time)."""
@@ -573,6 +595,11 @@ class ClaudeLog:
             return call, [claude_image(call['asset'])], False, result, start + quick
         if kind == 'delegate':
             return self.run_delegate(call, start)
+        if kind == 't3_launch':
+            return self.run_launch(call, start)
+        if kind == 't3':
+            content = [{'type': 'text', 'text': json.dumps(self.t3_value(call['result']), ensure_ascii=False)}]
+            return call, content, call['error'], content, start + seconds(w.pick(0.2, 1.4))
         if kind == 'read_missing':
             text = f"File does not exist. Note: your current working directory is {self.s['cwd']}."
             return call, text, True, 'Error: ' + text, start + quick
@@ -724,6 +751,31 @@ class ClaudeLog:
         text = json.dumps({'taskId': task_id, 'threadId': child_thread, 'title': call['title'], 'status': 'running', 'mode': 'async',
                            'driverKind': 'codex'}, ensure_ascii=False)
         return call, [{'type': 'text', 'text': text}], False, [{'type': 'text', 'text': text}], start + seconds(w.pick(0.8, 1.6))
+
+    def run_launch(self, call, start):
+        """T3 Code starts the launched session a few seconds after the call, in a new thread. The state rows let bin/idb find the parent:
+        the caller's message of this run (with its run id) and the run's provider session (write_t3)."""
+        w, t3 = self.w, self.s['t3']
+        child_thread = 'mcp:launch:' + w.hex(64)
+        run_id = f"run:thread:{t3['thread']}:ordinal:{t3['ordinal']}"
+        w.t3['messages'].append({'id': 'message:provider:claudeAgent:' + w.hex(24), 'thread': t3['thread'], 'run': run_id, 'role': 'assistant',
+                                 'created': start - seconds(0.4), 'text': 'Launching a thread for the follow-up.', 'sender': None})
+        w.t3['runs'].append({'run': run_id, 'thread': t3['thread'], 'ordinal': t3['ordinal'], 'provider': f"provider-thread:claudeAgent:{self.s['id']}",
+                             'requested': start - seconds(30)})
+        begin = start + seconds(w.pick(2.0, 4.0))
+        prefix = f'[T3 Code: the agent in T3 thread "{t3["thread"]}" sent this message, not the user.]\n'
+        story = dict(call['story'], turns=[T(prefix + call['message'], *call['story']['steps'], R(None, call['story']['final']))])
+        child = {'thread': child_thread, 'ordinal': 0}
+        native, end = build_claude(w, story, begin, child)
+        w.t3['threads'].append({'thread': child_thread, 'repo': story['repo'], 'title': call['title'], 'driver': 'claudeAgent', 'model': OPUS,
+                                'branch': story['branch'], 'worktree': story['cwd'], 'parent': None, 'source': 'mcp', 'created': begin, 'updated': end, 'prs': []})
+        w.t3['natives'].append({'thread': child_thread, 'native': native, 'driver': 'claudeAgent', 'first': 1, 'last': child['ordinal'], 'created': begin, 'updated': end})
+        w.t3['messages'].append({'id': child_thread, 'thread': child_thread, 'run': None, 'role': 'user', 'created': begin, 'text': call['message'], 'sender': t3['thread']})
+        w.t3['launched'] = child_thread
+        result = {'threadId': child_thread, 'runId': f'run:thread:{child_thread}:ordinal:1', 'status': 'starting', 'projectId': 'prj:storefront',
+                  'modelSelection': {'instanceId': 'claudeAgent', 'model': OPUS}, 'link': f"[{call['title']}](t3-thread://v2/env-local/{child_thread})"}
+        content = [{'type': 'text', 'text': json.dumps(result, ensure_ascii=False)}]
+        return call, content, False, content, start + seconds(w.pick(0.8, 1.6))
 
     def run_workflow(self, call, start):
         """Launch a Workflow run: agent files and journal.jsonl in subagents/workflows/<run id>/. The call returns at once.
@@ -1078,6 +1130,16 @@ class CodexLog:
 
     def emit_call(self, call):
         w, kind = self.w, call['kind']
+        if kind == 't3_exec':
+            text = '\n'.join(f"text(JSON.stringify(await tools.t3_code.{c['tool']}({json.dumps(c['input'], ensure_ascii=False)})));" for c in call['calls'])
+            self.add('response_item', {'type': 'custom_tool_call', 'id': 'ctc_' + w.hex(48), 'status': 'completed', 'call_id': call['call_id'],
+                                       'name': 'exec', 'input': text}, self.t)
+            return text
+        if kind == 't3_direct':
+            args = json.dumps(call['input'], ensure_ascii=False)
+            self.add('response_item', {'type': 'function_call', 'id': 'fc_' + w.hex(48), 'name': call['tool'], 'namespace': 'mcp__t3_code_direct',
+                                       'arguments': args, 'call_id': call['call_id']}, self.t)
+            return args
         if kind == 'exec':
             command = json.dumps(call['cmd'], ensure_ascii=False)
             text = f"const d={json.dumps(self.story['cwd'])};\ntext(await tools.exec_command({{cmd:{command},workdir:d,max_output_tokens:6000}}));"
@@ -1092,8 +1154,34 @@ class CodexLog:
                                    'arguments': args, 'call_id': call['call_id']}, self.t)
         return args
 
+    def mcp_item(self, server, tool, spec, result, error=False):
+        """The item_completed event of one MCP tool call: the only record of a call from an exec script (stack/sql/mv/parts.sql)."""
+        w, started = self.w, self.t
+        self.t += seconds(w.pick(0.05, 0.9))
+        text = json.dumps(result, ensure_ascii=False)
+        item = {'type': 'McpToolCall', 'id': 'mcp_' + w.hex(24), 'server': server, 'tool': tool, 'arguments': spec, 'readOnlyHint': False,
+                'status': 'failed' if error else 'completed', 'result': {'content': [{'type': 'text', 'text': text}], 'structuredContent': result, 'isError': error},
+                'duration': {'secs': int((self.t - started).total_seconds()), 'nanos': 0}}
+        self.add('event_msg', {'type': 'item_completed', 'thread_id': self.id, 'turn_id': self.turn_id, 'item': item,
+                               'started_at_ms': int(started.timestamp() * 1000), 'completed_at_ms': int(self.t.timestamp() * 1000)}, self.t)
+        return text
+
     def run_call(self, call):
         w, kind = self.w, call['kind']
+        if kind == 't3_exec':
+            texts = [self.mcp_item('t3-code', c['tool'], c['input'], c['result'], c.get('error', False)) for c in call['calls']]
+            output = [{'type': 'input_text', 'text': 'Script completed\nOutput:\n'}] + [{'type': 'input_text', 'text': t} for t in texts]
+            self.add('response_item', {'type': 'custom_tool_call_output', 'id': 'ctco_' + w.hex(40), 'call_id': call['call_id'], 'output': output}, self.t)
+            self.pending += sum(tok(t) for t in texts) + 40
+            w.counts['codex_tool_calls'] += 1 + len(call['calls'])
+            return
+        if kind == 't3_direct':
+            text = self.mcp_item('t3-code-direct', call['tool'], call['input'], call['result'])
+            out = f"Wall time: {w.pick(0.2, 0.9):.4f} seconds\nOutput:\n{text}"
+            self.add('response_item', {'type': 'function_call_output', 'call_id': call['call_id'], 'output': out}, self.t)
+            self.pending += tok(out) + 30
+            w.counts['codex_tool_calls'] += 1
+            return
         if kind == 'exec':
             secs = call['secs'] if call['secs'] is not None else w.pick(0.2, 2.8)
             self.t += seconds(secs + w.pick(0.05, 0.3))
@@ -3786,6 +3874,97 @@ def build_showcase(world, story, start):
     return main_id, cont_end
 
 
+def t3_tools_stories(org):
+    """The T3 Code family (docs/specs/t3-tools): a Claude Code session that calls T3 Code tools of each group with calls (Appendix A),
+    launches a thread and sends it a message, and a Codex session that calls T3 Code tools from an exec script and directly."""
+    wt = f'{HOME}/.t3/worktrees/storefront/t3-8b2d4e61'
+    tests_wt = f'{HOME}/.t3/worktrees/storefront/t3-3f7a9c05'
+    branch = 'feat/SHOP-214-saved-carts'
+    pr = f'https://github.com/{org}/storefront/pull/141'
+    tests = [R(None, None, read('tests/api/carts.test.ts', "import { describe, it, expect } from 'vitest'\nimport { app } from '../../src/server'\n")),
+             R(None, None, write('tests/api/saved-carts.test.ts', "import { describe, it, expect } from 'vitest'\n\ndescribe('saved carts', () => {\n"
+                                                                  "  it('saves a cart for a signed-in user', async () => {})\n"
+                                                                  "  it('returns 401 for a signed-out user', async () => {})\n})\n")),
+             R(None, None, bash('pnpm vitest run tests/api/saved-carts.test.ts', ' ✓ tests/api/saved-carts.test.ts (6 tests) 41ms\n\n Test Files  1 passed (1)\n      Tests  6 passed (6)',
+                                desc='Run the saved cart API tests', secs=4.2))]
+    launcher = {'harness': 'claude', 'cwd': wt, 'repo': 'storefront', 'branch': branch, 'entrypoint': 't3-code', 'turns': [
+        T('SHOP-214: saved carts. Check the open PR, move the API tests to their own thread, and show me the empty state of the saved carts page.',
+          R('I need the PR state first, and what this thread can start.', None,
+            t3('orchestrator_capabilities', {}, {'providers': [{'instanceId': 'claudeAgent', 'models': [OPUS, SONNET]}, {'instanceId': 'codex', 'models': [CODEX_MODEL]}],
+                                                 'inheritedModel': OPUS, 'runtimeMode': 'full-access', 'interactionMode': 'default', 'features': ['delegation', 'preview']}),
+            t3('pull_request_read', {'repository': f'{org}/storefront', 'number': 141},
+               {'repository': f'{org}/storefront', 'number': 141, 'title': 'Save carts for signed-in users (SHOP-214)', 'state': 'open', 'isDraft': False,
+                'headBranch': branch, 'baseBranch': 'main', 'url': pr, 'checks': {'state': 'failing', 'failed': 1, 'passed': 7}})),
+          R(None, 'The PR is open with one failing check: the API tests are missing. I start a thread for them.',
+            t3_launch('SHOP-214: API tests for saved carts', 'Write the API tests for POST /api/carts/saved and GET /api/carts/saved. '
+                      'Use the fixtures in tests/fixtures/carts.ts.', tests, 'Added 6 API tests for saved carts. All pass.', tests_wt, 'storefront',
+                      'test/SHOP-214-saved-cart-api')),
+          R(None, None, t3('t3_thread_send', {'threadId': '@LAUNCHED@', 'message': 'Also cover the 401 answer for a signed-out user.', 'mode': 'queue'},
+                           {'threadId': '@LAUNCHED@', 'messageId': 'message:mcp:2f4c9a10-7d3e-4b8a-9e21-5c6d7f8a9b01:thread-send:saved-cart-401',
+                            'status': 'running', 'delivery': 'queued', 'link': '[SHOP-214: API tests for saved carts](t3-thread://v2/env-local/@LAUNCHED@)'})),
+          R(None, None, t3('t3_thread_wait', {'threadId': '@LAUNCHED@', 'timeoutMs': 600000},
+                           {'threadId': '@LAUNCHED@', 'runId': 'run:thread:@LAUNCHED@:ordinal:1', 'status': 'completed', 'timedOut': False}),
+            t3('t3_thread_read', {'threadId': '@LAUNCHED@', 'limit': 5},
+               {'thread': {'id': '@LAUNCHED@', 'title': 'SHOP-214: API tests for saved carts', 'status': 'idle'}, 'items': [], 'hasMore': False})),
+          R('The tests are in. Now the empty state: I render the design and open the page.', None,
+            t3('html_render', {'title': 'Saved carts: empty state', 'html': '<main><h1>No saved carts</h1><p>Save a cart to buy it later.</p></main>', 'height': 480},
+               {'htmlRender': {'title': 'Saved carts: empty state', 'width': 1280, 'height': 480}, 'message': 'Rendered in the thread.'}),
+            t3('preview_open', {'url': 'http://localhost:5173/account/saved-carts'},
+               {'tabId': 'tab-1', 'url': 'http://localhost:5173/account/saved-carts', 'title': 'Saved carts · Storefront', 'loading': False, 'visible': True}),
+            t3('preview_snapshot', {'tabId': 'tab-1'},
+               {'title': 'Saved carts · Storefront', 'url': 'http://localhost:5173/account/saved-carts', 'visibleText': 'No saved carts\nSave a cart to buy it later.',
+                'interactiveElements': [{'role': 'link', 'name': 'Continue shopping'}]})),
+          R(None, None, t3('link_pull_request', {'url': pr}, {'repository': f'{org}/storefront', 'number': 141, 'url': pr, 'alreadyLinked': False}),
+            t3('send_to_user', {'message': '**Saved carts:** the API tests pass, and the empty state matches the design. PR #141 is ready for review.'},
+               {'sentMessage': True})),
+          R(None, 'The API tests pass in their own thread, the empty state matches the design, and PR #141 is linked to this thread.')),
+        T('Run a nightly check of the saved cart API on staging. Keep the staging key out of the transcript.',
+          R(None, None, t3('request_secret', {'label': 'Staging API key', 'reason': 'The nightly check calls the staging API.', 'delivery': 'file'},
+                           {'status': 'saved', 'note': 'The value is in a file that only the next command reads.'}),
+            t3('schedule_task', {'title': 'Nightly saved cart API check', 'schedule': '0 3 * * *', 'prompt': 'Run pnpm test:api:staging and report failures.'},
+               {'scheduledTaskId': 'sched-7d21', 'title': 'Nightly saved cart API check', 'schedule': '0 3 * * *', 'enabled': True,
+                'nextRunAt': '2026-11-29T08:00:00.000Z'})),
+          R(None, None, t3('t3_thread_list', {'limit': 10}, {'threads': [{'id': '@LAUNCHED@', 'title': 'SHOP-214: API tests for saved carts', 'status': 'idle'}],
+                                                             'total': 1}),
+            t3('read_issue', {'url': f'https://github.com/{org}/storefront/issues/88'}, {'number': 88, 'title': 'Saved carts lose items after a price change',
+                                                                                          'state': 'open'}),
+            t3('task_status', {'taskId': 'task:5b8e0c2f71'}, {'_tag': 'OrchestratorMcpFailure', 'code': 'not_found', 'message': 'No task has this id.'}, error=True)),
+          R(None, 'The nightly check runs at 03:00 UTC with the staging key from a file. Issue #88 stays open: it is a separate bug.')),
+    ]}
+    codex = {'harness': 'codex', 'cwd': wt, 'repo': 'storefront', 'branch': branch, 'originator': 'T3 Code', 'source': 'vscode', 'turns': [
+        T('Check which threads work on SHOP-214, then hand the copy review of the saved carts page to another agent.',
+          R('One script can read the thread list and the PR.', None,
+            {'kind': 't3_exec', 'calls': [
+                {'tool': 't3_thread_list', 'input': {'limit': 10, 'titleContains': 'SHOP-214'},
+                 'result': {'threads': [{'id': 'mcp:launch:0d9e', 'title': 'SHOP-214: API tests for saved carts', 'status': 'idle'}], 'total': 1}},
+                {'tool': 'pull_request_read', 'input': {'repository': f'{org}/storefront', 'number': 141},
+                 'result': {'number': 141, 'title': 'Save carts for signed-in users (SHOP-214)', 'state': 'open', 'url': pr}},
+                {'tool': 't3_thread_read', 'input': {'threadId': 'thread:missing'},
+                 'result': {'_tag': 'OrchestratorMcpFailure', 'code': 'not_found', 'message': 'No thread has this id.'}, 'error': True}]}),
+          R(None, None, {'kind': 't3_direct', 'tool': 'delegate_task',
+                         'input': {'title': 'Copy review: saved carts page', 'task': 'Review the copy of the saved carts page against the style guide.',
+                                   'mode': 'async', 'role': 'review'},
+                         'result': {'taskId': 'task:8c1f3e', 'childThreadId': 'thread:delegated-task:copy-review', 'status': 'running'}}),
+          R(None, 'One thread works on SHOP-214: the API tests. The copy review runs as a new task.')),
+    ]}
+    return {'launcher': launcher, 'codex': codex, 'pr': pr}
+
+
+def build_t3_tools(world, org):
+    """Build the T3 Code family two days before --now, after every other story, so the earlier files keep their random values.
+    The launcher runs in a T3 Code thread. Its t3_thread_launch call builds the launched session (ClaudeLog.run_launch)."""
+    story = t3_tools_stories(org)
+    start = world.now - datetime.timedelta(days=2)
+    t3 = {'thread': world.uuid4(), 'ordinal': 0}
+    main_id, main_end = build_claude(world, story['launcher'], start, t3)
+    world.t3['threads'].append({'thread': t3['thread'], 'repo': 'storefront', 'title': 'SHOP-214: saved carts', 'driver': 'claudeAgent', 'model': OPUS,
+                                'branch': story['launcher']['branch'], 'worktree': story['launcher']['cwd'], 'parent': None, 'created': start,
+                                'updated': main_end, 'prs': [story['pr']]})
+    world.t3['natives'].append({'thread': t3['thread'], 'native': main_id, 'driver': 'claudeAgent', 'first': 1, 'last': t3['ordinal'], 'created': start,
+                                'updated': main_end})
+    build_codex(world, story['codex'], main_end + datetime.timedelta(minutes=20))
+
+
 T3_TABLES = {
     'projection_projects': ('project_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL, scripts_json TEXT NOT NULL, '
                             'created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT'),
@@ -3797,6 +3976,10 @@ T3_TABLES = {
                                                      'updated_at TEXT NOT NULL, payload_json TEXT NOT NULL, driver TEXT'),
     'provider_session_runtime': ('thread_id TEXT PRIMARY KEY, provider_name TEXT NOT NULL, adapter_key TEXT NOT NULL, runtime_mode TEXT NOT NULL DEFAULT '
                                  "'full-access', status TEXT NOT NULL, last_seen_at TEXT NOT NULL, resume_cursor_json TEXT, runtime_payload_json TEXT"),
+    'orchestration_v2_projection_messages': ('message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, node_id TEXT, role TEXT NOT NULL, '
+                                             'streaming INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL'),
+    'orchestration_v2_projection_runs': ('run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, provider TEXT NOT NULL, provider_thread_id TEXT, '
+                                         'status TEXT NOT NULL, requested_at TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL'),
     'orchestration_v2_projection_subagents': ('subagent_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, parent_node_id TEXT NOT NULL, '
                                               'provider TEXT NOT NULL, provider_thread_id TEXT, child_thread_id TEXT, origin TEXT NOT NULL, status TEXT NOT NULL, '
                                               'started_at TEXT, completed_at TEXT, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL, driver TEXT, '
@@ -3806,8 +3989,10 @@ T3_TABLES = {
 
 
 def write_t3(world):
-    """Write HOME/.t3/userdata/statev2.sqlite with the showcase thread, its two native sessions and the delegated Codex threads.
+    """Write HOME/.t3/userdata/statev2.sqlite with the showcase thread, its two native sessions, the delegated Codex threads, and the T3 Code
+    family's launcher thread and launched thread with their messages and runs.
     - bin/idb ships titles from it (harness meta) and links (harness link): kind continuation and kind delegated (stack/sql/mv/links.sql).
+    - The launched thread has no lineage parent. bin/idb links it from the sender of its first message and the run of the sender's message.
     - Every value is invented. IDs that need no randomness come from hashes, so the rows do not change the other files."""
     t3 = world.t3
     if not t3['threads']:
@@ -3836,8 +4021,9 @@ def write_t3(world):
     for t in threads:
         active = [n for n in natives if n['thread'] == t['thread']][-1]
         root = t['parent'] or t['thread']
-        payload = {'id': t['thread'], 'projectId': project_of[t['repo']], 'title': t['title'], 'createdBy': 'agent' if t['parent'] else 'user',
-                   'creationSource': 'mcp' if t['parent'] else 'web', 'modelSelection': {'instanceId': t['driver'], 'model': t['model']},
+        source = t.get('source') or ('mcp' if t['parent'] else 'web')
+        payload = {'id': t['thread'], 'projectId': project_of[t['repo']], 'title': t['title'], 'createdBy': 'agent' if source == 'mcp' else 'user',
+                   'creationSource': source, 'modelSelection': {'instanceId': t['driver'], 'model': t['model']},
                    'runtimeMode': 'full-access', 'interactionMode': 'default', 'branch': t['branch'], 'worktreePath': t['worktree'], 'pullRequests': t['prs'],
                    'activeProviderThreadId': provider_id(active),
                    'lineage': {'parentThreadId': t['parent'], 'relationshipToParent': 'subagent' if t['parent'] else None, 'rootThreadId': root},
@@ -3868,6 +4054,18 @@ def write_t3(world):
         db.execute('INSERT INTO orchestration_v2_projection_subagents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                    (d['task_id'], d['parent_thread'], run_id, f'node:{run_id}', 'codex', child_provider, d['child_thread'], 'app_owned', 'completed',
                     iso(d['started']), iso(d['completed']), iso(d['completed']), json.dumps(payload), 'codex', 'delivered'))
+    for m in t3['messages']:
+        payload = {'id': m['id'], 'threadId': m['thread'], 'runId': m['run'], 'nodeId': None, 'role': m['role'], 'text': m['text'], 'streaming': False,
+                   'createdBy': 'agent', 'creationSource': 'mcp' if m['sender'] else 'provider', 'createdAt': iso(m['created']), 'updatedAt': iso(m['created'])}
+        if m['sender']:
+            payload['senderThreadId'] = m['sender']
+        db.execute('INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, NULL, ?, 0, ?, ?, ?)',
+                   (m['id'], m['thread'], m['run'], m['role'], iso(m['created']), iso(m['created']), json.dumps(payload)))
+    for r in t3['runs']:
+        payload = {'id': r['run'], 'threadId': r['thread'], 'ordinal': r['ordinal'], 'providerThreadId': r['provider'], 'status': 'completed',
+                   'requestedAt': iso(r['requested'])}
+        db.execute('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)',
+                   (r['run'], r['thread'], r['ordinal'], 'claudeAgent', r['provider'], 'completed', iso(r['requested']), json.dumps(payload)))
     db.commit()
     db.close()
     world.set_mtime(path, max(t['updated'] for t in threads))
@@ -4054,6 +4252,7 @@ def main(argv=None):
         else:
             build_codex(world, story, start)
     build_agent_team(world, args.seed)
+    build_t3_tools(world, args.org)
     write_t3(world)
     add_collector_hook_failure(world)
     add_hook_inventory(world)
