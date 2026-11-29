@@ -270,7 +270,13 @@
   background: var(--surface-3);
 }
 
+/*
+ * The project link is one 13 px text line (about 19 px high). The block padding makes the target 24 px high (WCAG 2.5.8, Lighthouse `target-size`).
+ * The negative margin of the same size keeps the footer row height. Its `dd` clips 12 px outside its box (`shell/results/results.css`), so the padding stays a target.
+ */
 .sr-project {
+  padding-block: 3px;
+  margin-block: -3px;
   color: inherit;
   font-weight: var(--weight-medium);
   text-decoration: none;
