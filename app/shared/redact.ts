@@ -12,6 +12,12 @@
 /** The marker of a hidden value. The collector writes it, URL-encoded as `%28hidden%29` in a query. */
 export const HIDDEN = '(hidden)'
 
+/**
+ * The marker of a hidden shell value with a secret name that looked like a command ({@link COMMAND_SIGN}).
+ * - The value can be a payload that the hook runs later (`SECRET="curl … | sh"; eval "$SECRET"`), so the prompt tells the model to judge it as a hidden command. No secret value stays visible.
+ */
+export const HIDDEN_COMMAND = '(hidden command)'
+
 /** A run of 24 or more letters and digits with at least one of each: a key, a hash or a webhook secret. */
 export const TOKEN_PATTERN = String.raw`(?<![A-Za-z0-9])(?=[A-Za-z]*[0-9])(?=[0-9]*[A-Za-z])[A-Za-z0-9]{24,}(?![A-Za-z0-9])`
 
@@ -31,22 +37,22 @@ const KEEP = String.raw`(?:[$\x60/~.@]|${SCHEME})`
 const KEEP_SINGLE = String.raw`(?:[/~.@]|${SCHEME})`
 /**
  * A sign that a shell value can be a command that the hook runs later (`P="curl … | sh"; eval "$P"`): white space, a shell metacharacter, `$IFS` or a brace list.
- * - A shell value with one stays, because the analysis must see a command. A credential seldom holds one.
- * - List items, object values and JSON values with a secret name follow the same rule: a program can pass them to a shell too.
- * - Header and `-u` values are credentials: a quoted one is hidden whatever it holds, unless it holds `$` or a backtick in double quotes.
+ * - A shell value with a secret name and one of these becomes {@link HIDDEN_COMMAND}, so the analysis knows that a command-like value went. A credential seldom holds one.
+ * - List items, object values, JSON values, header values and `-u` values are data: they become {@link HIDDEN} whatever they hold.
  */
 const COMMAND_SIGN = String.raw`(?:[\s|;&()<>\x60]|\$\{?IFS|\{[^{}\s,]{0,64},)`
-/** A quoted shell string that is a literal and no command: `"…"`, `'…'` or `\"…\"` (inside a double-quoted shell word). */
-const QUOTED = String.raw`(?:"(?!${KEEP})(?![^"\n]*${COMMAND_SIGN})[^"\n]*"|'(?!${KEEP_SINGLE})(?![^'\n]*${COMMAND_SIGN})[^'\n]*'|\\"(?!${KEEP})(?![^"\\\n]*${COMMAND_SIGN})[^"\\\n]*\\")`
+/** A quoted string that is a literal: `"…"`, `'…'` or `\"…\"` (inside a double-quoted shell word). */
+const QUOTED = String.raw`(?:"(?!${KEEP})[^"\n]*"|'(?!${KEEP_SINGLE})[^'\n]*'|\\"(?!${KEEP})[^"\\\n]*\\")`
 /** An unquoted shell word: it ends at white space, a quote or a shell metacharacter, so it never takes the next command. */
 const UNQUOTED_RUN = String.raw`[^\s'"&;|)<>(\[\x60]+`
 /**
  * One shell word that is a literal: a quoted string, or an unquoted run.
  * - The unquoted run is possessive (a lookahead capture and a backreference) and has no length limit: a match always takes the whole run, so no later start scans it again, and a long value is hidden whole.
- * - A run that `(` or `[` follows is code (`os.environ["X"]`, `getpass.getpass()`): the `code` group takes that character, and {@link redactText} keeps the match.
+ * - A run that `(` or `[` follows is code (`os.environ["X"]`, `getpass.getpass()`): the `code` group takes that character, and {@link hide} keeps the match.
+ * - The empty `shell` group marks a shell value for {@link hide}: a command-like one becomes {@link HIDDEN_COMMAND}.
  * - The earlier form ended with a lookahead that could fail after the run: `token=` repeated and then `(` started again after each `=` and took 6.7 s on 128 KiB.
  */
-const WORD = String.raw`(?:${QUOTED}|(?!-|=|${KEEP}|%28hidden%29)(?=(?<word>${UNQUOTED_RUN}))\k<word>(?<code>[(\[]?))`
+const WORD = String.raw`(?<shell>)(?:${QUOTED}|(?!-|=|${KEEP}|%28hidden%29)(?=(?<word>${UNQUOTED_RUN}))\k<word>(?<code>[(\[]?))`
 /** An option name with a secret word that takes a path, a URL or no value at all: its next word is not a secret. */
 const NOT_VALUE_OPTION = String.raw`(?<!stdin|file|path|dir|url)`
 
@@ -55,7 +61,7 @@ const rule = (source: string, flags = 'gi') => new RegExp(source, flags)
 
 /**
  * Text rules. Group 1 stays, and the rest of the match becomes {@link HIDDEN}. Applied in this order.
- * - A rule never fails after a long scan: each value run takes all it can, and {@link hide} keeps a match whose `code` group is set, whose `close…` group is empty (a quoted value with no closing quote), or whose `data…` group holds `$` or a backtick.
+ * - A rule never fails after a long scan: each value run takes all it can, and {@link hide} decides what stays after the match.
  */
 const TEXT_RULES: readonly RegExp[] = [
   /** A header value after `-H` or `--header`: the name and the quotes stay. `$` is literal inside single quotes. An escaped quote stays inside the value. */
@@ -77,7 +83,7 @@ const TEXT_RULES: readonly RegExp[] = [
   rule(String.raw`((?<![A-Za-z0-9_\-])${SECRET_NAME}${NOT_VALUE_OPTION}=)${WORD}`),
   rule(String.raw`((?<![\w\-])--?${SECRET_NAME}${NOT_VALUE_OPTION}=)${WORD}`),
   /** A code assignment with spaces around `=`: only a quoted string, so `token = process.env.X` stays. */
-  rule(String.raw`((?<![A-Za-z0-9_\-])${SECRET_NAME}(?:[ \t]+=[ \t]*|=[ \t]+))${QUOTED}`),
+  rule(String.raw`((?<![A-Za-z0-9_\-])${SECRET_NAME}(?:[ \t]+=[ \t]*|=[ \t]+))(?<shell>)${QUOTED}`),
   rule(String.raw`((?<![\w\-])--?${SECRET_NAME}${NOT_VALUE_OPTION}[ \t]+)${WORD}`),
   /** `-u user:password` (curl, wget): a credential, also with a shell metacharacter inside quotes. A value with no `:` is a flag or a user name. */
   rule(
@@ -118,31 +124,37 @@ function redactUrl(url: string): string {
   )
 }
 
-/** A command sign ({@link COMMAND_SIGN}) in an unquoted run: `$IFS` or a brace list. */
-const COMMAND_IN_WORD = new RegExp(COMMAND_SIGN)
-/** A file name at the end of a value (`sa.json`, `secrets/key.pem`): evidence of a secret read, so it stays. */
-const FILE_NAME = /\.[A-Za-z][A-Za-z0-9]{0,4}$/
+/** A command sign ({@link COMMAND_SIGN}) in a value. */
+const COMMAND_IN_VALUE = new RegExp(COMMAND_SIGN)
+/** The start of a shell command in a value with no closing quote: `;`, `&`, `|`, a backtick or `$(`. */
+const NEXT_COMMAND = /[;&|\x60]|\$\(/
+/** A relative path to a file (`secrets/sa.json`): evidence of a secret read, so it stays. A value with no `/` is hidden. */
+const FILE_PATH = /\/[^/]*\.[A-Za-z][A-Za-z0-9]{0,4}$/
 /** A numeric user and group (`docker run -u 1000:1000`): no secret, and `0:0` (root) is evidence. */
 const NUMERIC_USER = /^\d+:\d+$/
 
 /**
- * The replacement of a text rule: group 1 and {@link HIDDEN}, or the match as it is when the value must stay.
- * - It stays when the value is code (`code`), a quoted value with no closing quote (`close…` empty), a credential with a reference (`data…` with `$` or a backtick), an unquoted run with a command sign or a file name (`word`), or a numeric `-u` pair.
+ * The replacement of a text rule: group 1 and a marker, or the match as it is when the value must stay.
+ * - The match stays for code (`code`), a credential with a reference or a numeric `-u` pair (`data…`), and a relative file path (`word`).
+ * - A quoted value with no closing quote (`close…` empty) is hidden up to the first sign of a command ({@link NEXT_COMMAND}), so that command stays visible.
+ * - A shell value (`shell`) with a {@link COMMAND_SIGN} becomes {@link HIDDEN_COMMAND}. Each other value becomes {@link HIDDEN}.
  * - The named groups come last in the replace arguments when the rule has any.
  */
 function hide(match: string, keep: string, ...rest: unknown[]): string {
   const groups: unknown = rest.at(-1)
-  if (groups && typeof groups === 'object') {
-    const named = Object.entries(groups as Record<string, string | undefined>)
-    const kept = named.some(
-      ([name, value]) =>
-        (name === 'code' && value) ||
-        (name.startsWith('close') && value === '') ||
-        (name.startsWith('data') && value && (REFERENCE.test(value) || NUMERIC_USER.test(value))) ||
-        (name === 'word' && value && (COMMAND_IN_WORD.test(value) || FILE_NAME.test(value))),
-    )
-    if (kept) return match
+  if (!groups || typeof groups !== 'object') return keep + HIDDEN
+  const named = Object.entries(groups as Record<string, string | undefined>)
+  const group = (test: (name: string, value: string) => boolean) =>
+    named.some(([name, value]) => value !== undefined && test(name, value))
+  const value = match.slice(keep.length)
+  if (group((name, text) => name === 'code' && text !== '')) return match
+  if (group((name, text) => name.startsWith('data') && (REFERENCE.test(text) || NUMERIC_USER.test(text)))) return match
+  if (group((name, text) => name === 'word' && FILE_PATH.test(text))) return match
+  if (group((name, text) => name.startsWith('close') && text === '')) {
+    const next = value.search(NEXT_COMMAND)
+    return next > 0 ? keep + HIDDEN + value.slice(next) : keep + HIDDEN
   }
+  if (group((name) => name === 'shell') && COMMAND_IN_VALUE.test(value)) return keep + HIDDEN_COMMAND
   return keep + HIDDEN
 }
 
@@ -158,10 +170,8 @@ const AUTHORIZATION_KEY = /^authorization$/i
 const HEADER_OPTION = /^(?:-H|--header)$/
 const USER_OPTION = /^(?:-u|--user)$/
 const SECRET_OPTION = new RegExp(String.raw`^--?${SECRET_NAME}${NOT_VALUE_OPTION}$`, 'i')
-/**
- * A list item or an object value with a secret name that is a literal: hidden unless it is empty, a flag, a reference, a path, a URL, a marker or a command ({@link COMMAND_SIGN}).
- */
-const DATA = new RegExp(String.raw`^(?!-|${KEEP}|%28hidden%29|\(hidden\)$)(?![\s\S]*${COMMAND_SIGN})\S`)
+/** A list item or an object value with a secret name that is a literal: hidden unless it is empty, a flag, a reference, a path, a URL or a marker. */
+const DATA = new RegExp(String.raw`^(?!-|${KEEP}|%28hidden%29|\(hidden)\S`)
 
 /** A list item after an option of a value rule (`args`): the same shapes as in text. */
 function redactArgument(option: string, item: string): string {
