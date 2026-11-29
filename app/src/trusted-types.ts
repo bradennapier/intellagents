@@ -4,10 +4,10 @@ import DOMPurify, { type Config } from 'dompurify'
  * DOMPurify settings for the Trusted Types `default` policy.
  *
  * - The SVG profiles match the explorer's vendored DOMPurify use.
- * - The HTML and MathML profiles cover KaTeX: `rehype-katex` parses KaTeX's HTML and MathML string through `template.innerHTML`. With SVG only, DOMPurify removed every `span` and `math`, and no formula showed.
+ * - The HTML and MathML profiles were added for KaTeX, when `rehype-katex` parsed each formula through `template.innerHTML`. KaTeX markup no longer comes here: `rehypeMath` (`shell/markdown/rehype-math.ts`) parses it with no DOM sink. The profiles stay until each other caller is checked without them.
  * - `role` is added because the SVG profile drops it, and TanStack Charts puts `role="img"` on each chart root.
- * - The MathML profile removes `semantics` and `annotation` on purpose. `annotation` holds the TeX source, so its text goes too: kept, a screen reader could read the raw TeX after each formula.
- * - `FORBID_TAGS`: the HTML profile allows forms and their controls, and no caller (charts, KaTeX, Mermaid) needs them. Forbidden, so no rendered string can show a fake input box.
+ * - The MathML profile removes `semantics` and `annotation`, and `annotation` loses its text too. `rehypeMath` removes the same two for KaTeX, so a screen reader cannot read the raw TeX after a formula.
+ * - `FORBID_TAGS`: the HTML profile allows forms and their controls, and no caller (charts, Mermaid) needs them. Forbidden, so no rendered string can show a fake input box.
  * - `style` stays allowed on purpose: Mermaid puts its theme in a `<style>` inside each SVG. Diagram text cannot change that theme (`MERMAID_SECURE` in `shell/markdown/streamdown-setup.ts` locks `themeCSS`).
  */
 const SANITIZE_CONFIG: Config & { RETURN_TRUSTED_TYPE: false } = {
@@ -55,10 +55,9 @@ function remember(input: string, clean: string): void {
  * Registers the Trusted Types `default` policy. Import this module before React mounts.
  *
  * <agent>
- * - The production CSP has `require-trusted-types-for 'script'`. TanStack Charts 1.5.0 assigns a plain string to `template.innerHTML` (`dist/reconcile.js`) and creates no policy, so the browser routes that string through this `default` policy. `rehype-katex` does the same with each formula's KaTeX markup.
+ * - The production CSP has `require-trusted-types-for 'script'`. TanStack Charts 1.5.0 assigns a plain string to `template.innerHTML` (`dist/reconcile.js`) and creates no policy, so the browser routes that string through this `default` policy.
  * - The policy name `default` and DOMPurify's own `dompurify` policy must both be in the CSP `trusted-types` list. `scripts/serve-csp.mjs` holds the working CSP.
  * - A console warning lists each node or attribute that DOMPurify removed. A chart that loses an attribute it needs shows up there first. A cache hit repeats no warning.
- *   - Each new formula warns `semantics, annotation`: expected, see {@link SANITIZE_CONFIG}. The formula and its MathML still show.
  * - Every chart redraw passes through here in production (the Vite dev server sends no CSP, so dev never runs this policy). Sanitizing dominates a redraw: profile before changing the config or the cache.
  * </agent>
  */

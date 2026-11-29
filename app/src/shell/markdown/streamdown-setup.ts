@@ -3,10 +3,10 @@ import { cjk } from '@streamdown/cjk'
 import { code } from '@streamdown/code'
 import type { MathPlugin } from '@streamdown/math'
 import { createMermaidPlugin, type MermaidConfig } from '@streamdown/mermaid'
-import type { Options as KatexOptions } from 'rehype-katex'
-import rehypeKatex from 'rehype-katex'
+import type { KatexOptions } from 'katex'
 import remarkMath from 'remark-math'
 import type { StreamdownProps } from 'streamdown'
+import { rehypeMath } from './rehype-math'
 
 /**
  * The safe Markdown parts live in `safe-markdown.ts`, a module with no heavy plugin, so a light view (the Sessions description) can import them without Mermaid, KaTeX or the code highlighter.
@@ -93,14 +93,15 @@ export const MERMAID_CONFIG = {
 const mermaid = createMermaidPlugin({ config: MERMAID_CONFIG })
 
 /**
- * `@streamdown/math` with the same shape and steps, but with {@link KATEX_OPTIONS}.
- * <agent>`remark-math` and `rehype-katex` are direct dependencies at the exact versions that `@streamdown/math` 1.0.3 uses. Upgrade them together with it.</agent>
+ * The math plugin of Streamdown, in the shape of `@streamdown/math`, with {@link KATEX_OPTIONS}.
+ * - The rehype step is {@link rehypeMath}, not `rehype-katex`: `rehype-katex` parses each formula with `innerHTML`, so in production each formula went through the Trusted Types policy and logged a warning.
+ * <agent>`remark-math` is a direct dependency at the version that `@streamdown/math` 1.0.4 uses. Upgrade them together.</agent>
  */
 const math: MathPlugin = {
   name: 'katex',
   type: 'math',
   remarkPlugin: [remarkMath, { singleDollarTextMath: false }],
-  rehypePlugin: [rehypeKatex, KATEX_OPTIONS],
+  rehypePlugin: [rehypeMath, KATEX_OPTIONS],
   getStyles() {
     return 'katex/dist/katex.min.css'
   },
