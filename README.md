@@ -39,6 +39,7 @@ Your browser opens. Choose a password, and your history starts to appear. Nothin
 - **Want to look first?** Run `./intellagents demo` to open a separate copy with invented sessions.
 - **Prefer an agent?** Tell Claude Code or Codex: _"Read AGENTS.md and set up intellagents for me."_
 - **Needs:** Docker (Docker Desktop or OrbStack on a Mac), Python 3.9 or later, and Git.
+- **Disk:** The first import needs free space of about three quarters of your agent history size for some minutes. The database is smaller after that. See [Requirements](docs/setup.md#requirements).
 
 ## ✨ What you get
 

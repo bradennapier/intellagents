@@ -11,6 +11,9 @@
 
 Apple Silicon and Intel Macs, and x86-64 and ARM Linux, all work. The images exist for both CPU types.
 
+> [!IMPORTANT]
+> **The first import needs free disk space.** For some minutes, ClickHouse keeps old copies of the data while it merges it. Example: on a Mac with 16.5 GB of agent history, the database used about 12 GB at its peak and 4.7 GiB after the merges. Before the first `up`, have free space of about three quarters of your history size, plus the 2 GB for the images. `du -sh ~/.claude ~/.codex` shows an upper limit of the history size.
+
 ## Start
 
 ```sh
