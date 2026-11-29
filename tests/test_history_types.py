@@ -11,7 +11,7 @@ import json
 import os
 from pathlib import Path
 import unittest
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
@@ -97,6 +97,8 @@ class InstallHasNoUnknownType(unittest.TestCase):
         query = http_query(endpoint, timeout=120)
         try:
             query('SELECT 1')
+        except HTTPError:
+            raise  # the install answers but refuses the query (for example a stale password): a failure, not a skip
         except (URLError, OSError) as failure:
             self.skipTest(f'The local install does not answer: {failure}')
         unknown = history.unknown_types(query)
@@ -133,7 +135,7 @@ class HistoryParts(unittest.TestCase):
         image = {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': PNG_B64}}
         q = lambda prompt, **a: {'type': 'queued_command', 'prompt': prompt, **a}
         rows = [raw_row(0, attachment_line('u-0', q('Check the build.', origin={'kind': 'human'}, commandMode='prompt'))),
-                raw_row(1, attachment_line('u-1', q('   ', commandMode='prompt'))),
+                raw_row(1, attachment_line('u-1', q(' \n\t ', commandMode='prompt'))),
                 raw_row(2, attachment_line('u-2', q([{'type': 'text', 'text': ''}, image], commandMode='prompt'))),
                 raw_row(3, attachment_line('u-3', q('<task-notification>done</task-notification>', origin={'kind': 'task-notification'}, commandMode='task-notification'))),
                 raw_row(4, attachment_line('u-4', q('<task-notification>done</task-notification>', commandMode='task-notification'))),
@@ -154,9 +156,13 @@ class HistoryParts(unittest.TestCase):
             (7, 0, 'agent', 'text', 'From a later sender.', 'queued:a-later-kind', '', 'u-7:0'),
             (8, 0, 'user', 'text', 'A line with no uuid.', 'queued:human', '', 'line-8:8:0'),
         ])
-        media = self.run_body('media', rows + [raw_row(9, attachment_line('u-9', q([image], origin={'kind': 'peer'})))])
+        origins = [({'origin': {'kind': 'human'}}, 'user'), ({'origin': {'kind': 'task-notification'}}, 'user'), ({'commandMode': 'task-notification'}, 'user'),
+                   ({'origin': {'kind': 'coordinator'}}, 'agent'), ({'origin': {'kind': 'peer'}}, 'agent'), ({'origin': {'kind': 'a-later-kind'}}, 'agent')]
+        images = [raw_row(10 + i, attachment_line(f'm-{i}', q([image], **a))) for i, (a, _) in enumerate(origins)]
+        media = self.run_body('media', rows + images)
         self.assertEqual([(int(m['offset']), int(m['part_index']), int(m['item_index']), m['part_uid'], m['role'], m['kind'], m['mime'])
-                          for m in media], [(2, 1, 0, 'u-2:1', 'user', 'image', 'image/png'), (9, 0, 0, 'u-9:0', 'agent', 'image', 'image/png')])
+                          for m in media], [(2, 1, 0, 'u-2:1', 'user', 'image', 'image/png')]
+                         + [(10 + i, 0, 0, f'm-{i}:0', role, 'image', 'image/png') for i, (_, role) in enumerate(origins)])
 
     def test_claude_code_notes(self):
         rendered = [{'content': '<system-reminder>\nThe user changed notes.md.\n</system-reminder>'}]
@@ -232,11 +238,94 @@ class AfterViews(unittest.TestCase):
         history.after_views(query, out=printed.append)
         self.assertTrue(printed and 'did not run' in printed[0])
 
+    def test_a_runtime_error_prints_a_note_and_does_not_raise(self):
+        def query(sql, params=None):
+            raise RuntimeError('invented failure')
+        printed = []
+        history.after_views(query, out=printed.append)
+        self.assertEqual(len(printed), 2)
+
     def test_the_test_call_has_no_limit(self):
         query, calls = self.fake()
         history.unknown_types(query)
         self.assertNotIn('max_execution_time', calls[0][0])
         self.assertNotIn('INTERVAL', calls[0][0])
+
+
+
+class BackfillSteps(unittest.TestCase):
+    """The one-time backfill of migrate with a fake query (docs/specs/app-shots D6)."""
+
+    def fake(self, done='0', hosts='host-a\nhost-b\n', fail=None):
+        calls = []
+
+        def query(sql, params=None):
+            calls.append((sql, params))  # the fake records each call
+            if fail and fail(sql):
+                raise SystemExit('ClickHouse error: invented failure')
+            if sql.startswith('SELECT count() FROM idb.backfills'):
+                return done + '\n'
+            if sql.startswith('DESCRIBE TABLE'):
+                return 'ts\tDateTime64(3)\nsession_id\tString\n'
+            if sql.startswith('SELECT DISTINCT host'):
+                return hosts
+            return ''
+        return query, calls
+
+    def test_the_backfill_types_are_part_rows_of_the_registry(self):
+        parts = {(r['harness'], r['line_type'], r['subtype']) for r in history.history_types() if r['handling'] == history.Handling.PART}
+        names = [(harness, line_type, subtype) for (harness, line_type), subtypes in history.BACKFILL_TYPES.items() for subtype in subtypes]
+        self.assertEqual(len(names), 30)
+        self.assertEqual([n for n in names if n not in parts], [])
+
+    def test_with_the_marker_nothing_runs(self):
+        query, calls = self.fake(done='1')
+        self.assertFalse(history.backfill(query, out=lambda text: None))
+        self.assertEqual(len(calls), 1)
+
+    def test_one_call_per_host_and_bucket_then_the_marker(self):
+        query, calls = self.fake()
+        self.assertTrue(history.backfill(query, out=lambda text: None))
+        batches = [(sql, params) for sql, params in calls if 'history_batch' in sql]
+        self.assertEqual(len(batches), 64)
+        self.assertEqual({(p['host'], p['bucket']) for _, p in batches}, {(h, b) for h in ('host-a', 'host-b') for b in range(32)})
+        self.assertNotIn('host-a', batches[0][0])
+        self.assertIn('host = {host:String}', batches[0][0])
+        self.assertIn('NOT IN', batches[0][0])
+        self.assertTrue(calls[-1][0].startswith('INSERT INTO idb.backfills'))
+
+    def test_a_failed_batch_writes_no_marker_and_migrate_goes_on(self):
+        query, calls = self.fake(fail=lambda sql: 'history_batch' in sql)
+        printed = []
+        history.after_views(query, out=printed.append)
+        self.assertFalse(any(sql.startswith('INSERT INTO idb.backfills') for sql, _ in calls))
+        self.assertTrue(any('next ./intellagents up tries again' in text for text in printed))
+
+
+@unittest.skipUnless(ENDPOINT, 'IDB_TEST_CLICKHOUSE_URL is unset')
+class BackfillRunsOnce(unittest.TestCase):
+    def test_a_second_run_adds_no_row(self):
+        query = http_query(str(ENDPOINT), 'idb-history-backfill-' + uuid4().hex)
+        query("CREATE TEMPORARY TABLE history_raw AS idb.raw_lines ENGINE = ReplacingMergeTree(ingested_at) ORDER BY (host, file_key, offset)")
+        query('CREATE TEMPORARY TABLE history_parts AS idb.parts ENGINE = Memory')
+        query('CREATE TEMPORARY TABLE history_media AS idb.media ENGINE = Memory')
+        image = {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': PNG_B64}}
+        rows = [raw_row(0, attachment_line('b-0', {'type': 'queued_command', 'prompt': [image, {'type': 'text', 'text': 'Look.'}], 'commandMode': 'prompt'})),
+                raw_row(1, {'type': 'system', 'uuid': 'b-1', 'subtype': 'local_command', 'content': '/model'}),
+                raw_row(2, {'type': 'user', 'uuid': 'b-2', 'message': {'role': 'user', 'content': 'Not a backfill type.'}}),
+                raw_row(3, {'type': 'compacted', 'payload': {'message': ''}}, 'codex')]
+        rows = [{**row, 'host': 'fixture-host'} for row in rows]
+        query('INSERT INTO history_raw FORMAT JSONEachRow\n' + '\n'.join(json.dumps(row) for row in rows))
+        statements = history.backfill_queries(history.view_columns(query, 'parts'), history.view_columns(query, 'media'),
+                                              raw='history_raw', parts='history_parts', media='history_media')
+        counts = []
+        for _ in range(2):
+            for bucket in range(32):
+                for statement in statements:
+                    query(statement, params={'host': 'fixture-host', 'bucket': bucket})
+            counts.append((query('SELECT count() FROM history_parts').strip(), query('SELECT count() FROM history_media').strip()))
+        self.assertEqual(counts[0], ('4', '1'))
+        self.assertEqual(counts[1], counts[0])
 
 
 if __name__ == '__main__':

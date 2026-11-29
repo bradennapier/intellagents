@@ -70,7 +70,7 @@ ARRAY JOIN arrayMap((x, i) -> (i - 1, x.1, x.2, x.3, x.4, x.5, x.6, x.7, x.8, x.
         toUInt8(attachment_type IN ('hook_non_blocking_error', 'hook_error', 'hook_blocking_error') OR
           ifNull(toInt64OrNull(JSONExtractRaw(attachment, 'exitCode')) != 0, false)))],
     -- Mid-turn messages (docs/specs/app-shots D1, D2): a queued_command attachment holds a message that reached the agent during its turn.
-    -- A string prompt is one text part (none when blank). An array prompt makes one part per block, so the part index is the block index,
+    -- A string prompt is one text part (none when it is empty or only white space). An array prompt makes one part per block, so the part index is the block index,
     -- as media.sql, explorer/lib/media.mjs blockOf and bin/idb line_media count it. tool_input = queued:<origin>. Role user for a human or
     -- task-notification origin, agent for any other origin. media.sql and bin/idb queued_origin hold the same origin rule.
     harness = 'claude-code' AND JSONExtractString(line, 'type') = 'attachment' AND attachment_type = 'queued_command',
@@ -83,7 +83,7 @@ ARRAY JOIN arrayMap((x, i) -> (i - 1, x.1, x.2, x.3, x.4, x.5, x.6, x.7, x.8, x.
           concat('queued:', multiIf(JSONExtractString(attachment, 'origin', 'kind') != '', JSONExtractString(attachment, 'origin', 'kind'),
                                     JSONExtractString(attachment, 'commandMode') = 'task-notification', 'task-notification', 'human')), 0),
         if(JSONType(attachment, 'prompt') = 'Array', JSONExtractArrayRaw(attachment, 'prompt'),
-           if(trim(JSONExtractString(attachment, 'prompt')) = '', CAST([], 'Array(String)'),
+           if(match(JSONExtractString(attachment, 'prompt'), '^\\s*$'), CAST([], 'Array(String)'),
               [toJSONString(map('type', 'text', 'text', JSONExtractString(attachment, 'prompt')))]))),
     -- History notes of Claude Code (docs/specs/app-shots D3, stack/history-types.tsv): one note part for each line of these types.
     -- Text: what Claude Code gave the agent (rendered[].content), else the fields of the type. tool_input holds the type.

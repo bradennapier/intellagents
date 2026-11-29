@@ -103,6 +103,10 @@ This starts a separate install with invented sessions on other ports. It does no
 | Remove the collector and containers (data stays in Docker volumes) | `./intellagents uninstall`               |
 | Remove everything, including all stored sessions                   | `./intellagents uninstall --delete-data` |
 
+The first `up` after an update can fill the transcript parts of stored lines once. It prints a line for each machine. Messages that you sent while the agent worked show after this step. To also store the T3 Code files of those messages, run `python3 bin/idb media-backfill` once on each machine that ran T3 Code.
+
+To undo that fill, run `./intellagents sql "DELETE FROM idb.backfills WHERE name = 'history-parts-1'"`, then `./intellagents rebuild`.
+
 ## Troubleshooting
 
 | What you see                                                  | What to do                                                                                                                                                                          |

@@ -1,6 +1,6 @@
 # Each Claude Code and Codex line type in history, and how the transcript treats it (docs/specs/app-shots).
-# handling: part = a transcript part shows it (stack/sql/mv/parts.sql); other = another table or query reads it; skip = not history, see the reason.
-# A cut line (longer than the collector limit, truncated = 1) has the line type (cut). scripts/history.py reads this file; tests/test_history_types.py checks it.
+# handling: part = a transcript part shows it (stack/sql/mv/parts.sql). other = another table or query reads it. skip = not history, see the reason.
+# A cut line (longer than the collector limit, truncated = 1) has the line type (cut). scripts/history.py reads this file, and tests/test_history_types.py checks it.
 harness	line_type	subtype	handling	reason
 claude-code	(cut)		skip	A line longer than 4 MiB that the collector cut (none in the installs that docs/specs/app-shots measured). It is not valid JSON, so it makes no part. The collector stores its images as cut-line blobs.
 claude-code	agent-name		skip	Session metadata or client state. It holds no message, and the agent did not see it.
@@ -142,20 +142,20 @@ codex	event_msg	turn_aborted	skip	Codex also writes a <turn_aborted> user messag
 codex	event_msg	user_message	skip	An event copy of a response_item line, which shows the same content.
 codex	event_msg	web_search_end	skip	An event copy of a response_item line, which shows the same content.
 codex	inter_agent_communication_metadata		skip	Thread metadata, token usage or context state. Other tables read session_meta, turn_context and token_usage_record.
-codex	response_item	additional_tools	part	An "other" part with no text (parts.sql Codex block, last branch). Unchanged here.
+codex	response_item	additional_tools	part	An "other" part with no text (parts.sql Codex block, last branch).
 codex	response_item	agent_message	part	Messages between Codex agents. (parts.sql Codex block).
-codex	response_item	compaction	part	An "other" part with no text (parts.sql Codex block, last branch). Unchanged here.
-codex	response_item	configuration_update	part	An "other" part with no text (parts.sql Codex block, last branch). Unchanged here.
+codex	response_item	compaction	part	An "other" part with no text (parts.sql Codex block, last branch).
+codex	response_item	configuration_update	part	An "other" part with no text (parts.sql Codex block, last branch).
 codex	response_item	custom_tool_call	part	Tool calls. (parts.sql Codex block).
 codex	response_item	custom_tool_call_output	part	Tool results. (parts.sql Codex block).
 codex	response_item	function_call	part	Tool calls. (parts.sql Codex block).
 codex	response_item	function_call_output	part	Tool results. (parts.sql Codex block).
-codex	response_item	ghost_snapshot	part	An "other" part with no text (parts.sql Codex block, last branch). Unchanged here.
-codex	response_item	image_generation_call	part	An "other" part with no text (parts.sql Codex block, last branch). Unchanged here.
+codex	response_item	ghost_snapshot	part	An "other" part with no text (parts.sql Codex block, last branch).
+codex	response_item	image_generation_call	part	An "other" part with no text (parts.sql Codex block, last branch).
 codex	response_item	local_shell_call	part	Tool calls. (parts.sql Codex block).
 codex	response_item	message	part	Prompts, replies and images. (parts.sql Codex block).
 codex	response_item	reasoning	part	Thinking. (parts.sql Codex block).
-codex	response_item	tool_search_call	part	An "other" part with no text (parts.sql Codex block, last branch). Unchanged here.
+codex	response_item	tool_search_call	part	An "other" part with no text (parts.sql Codex block, last branch).
 codex	response_item	tool_search_output	part	Tool results. (parts.sql Codex block).
 codex	response_item	web_search_call	part	Tool calls. (parts.sql Codex block).
 codex	session_meta		skip	Thread metadata, token usage or context state. Other tables read session_meta, turn_context and token_usage_record.

@@ -2,7 +2,7 @@
 """Apply the schema and maintain the ClickHouse data of a local install.
 
 `./intellagents` imports this module. You can also run it directly from the project folder:
-  python3 scripts/stack.py migrate | rebuild | backfill-media | backfill-hooks | check-access | status | sql "SELECT 1"
+  python3 scripts/stack.py migrate | rebuild | backfill-media | backfill-hooks | backfill-history | check-access | status | sql "SELECT 1"
 It finds the containers of the compose project in compose.yaml. Set INTELLIGENTS_ENV_FILE to use another env file (the demo uses .env.demo).
 """
 import argparse
@@ -443,6 +443,15 @@ def rebuild(_args):
                 sql(f'INSERT INTO idb.{name} ({columns[name]}) {mv_body(name, source)} SETTINGS max_threads = 4', params={'host': host, 'bucket': bucket})
         print('rebuilt', host)
     print(sql(' UNION ALL '.join(f"SELECT '{name}', count() FROM idb.{name} FINAL" for name in MVS), 'TSV'))
+    try:
+        history.mark_backfill_done(sql)
+    except SystemExit as failure:
+        print(f'The history backfill marker is not written ({str(failure)[:200]}). Run ./intellagents migrate first.')
+
+
+def backfill_history(_args):
+    """Fill the parts and media of the history line types of stored lines again (scripts/history.py backfill). Safe to repeat."""
+    history.backfill(sql, force=True)
 
 
 def backfill_hooks(_args):
@@ -547,6 +556,7 @@ def main():
     sub.add_parser('rebuild', help='refill the tables of the MVs (parts, usage, agents, links, workflow_events, media and the hook tables) from raw_lines in batches').set_defaults(func=rebuild)
     sub.add_parser('backfill-media', help='index the images and documents of stored transcripts in idb.media (safe to repeat)').set_defaults(func=backfill_media)
     sub.add_parser('backfill-hooks', help='show hook records from stored transcripts without rebuilding the transcript tables').set_defaults(func=backfill_hooks)
+    sub.add_parser('backfill-history', help='fill the parts of mid-turn messages and history notes of stored lines again (safe to repeat)').set_defaults(func=backfill_history)
     sub.add_parser('status', help='the state and health of each container').set_defaults(func=lambda a: sys.exit(0 if status(a) else 1))
     q = sub.add_parser('sql', help='run SQL as the localhost default user')
     q.add_argument('query')

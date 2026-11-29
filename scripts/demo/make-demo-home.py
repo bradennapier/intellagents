@@ -41,6 +41,7 @@ Usage:
 - add_hook_inventory writes the hook config of the demo home (settings, scripts, a plugin, a Codex hooks.json) and 3 hook records with
   fixed values, after every seeded record is written (spec hook-inventory). Keep its paths under the output folder: the collector reads only
   files under HOME when HOME is not the account home.
+- collector_hook (story key): add_mid_turn_history adds mid-turn messages and history notes to that session (docs/specs/app-shots).
 </agent>
 """
 import argparse
@@ -1009,6 +1010,48 @@ def add_hook_inventory(world):
     path.write_text(''.join(lines), encoding='utf-8')
     os.utime(path, ns=(mtime_ns, mtime_ns))
     world.counts['hook_records'] += 3
+
+
+MID_TURN_UUIDS = ('3b6f1d2e-8a4c-4f7b-9e21-5c0d7a9b1e01', '3b6f1d2e-8a4c-4f7b-9e21-5c0d7a9b1e02', '3b6f1d2e-8a4c-4f7b-9e21-5c0d7a9b1e03',
+                  '3b6f1d2e-8a4c-4f7b-9e21-5c0d7a9b1e04', '3b6f1d2e-8a4c-4f7b-9e21-5c0d7a9b1e05')
+
+
+def add_mid_turn_history(world):
+    """Add history records that the reader shows since docs/specs/app-shots to the collector_hook story, after its first mid-turn tool result:
+    a message that the user sent while the agent worked (with an image), a background task notification, a message from a peer agent,
+    an edited file note and a local command. Like add_collector_hook_failure, it runs after every seeded record, draws nothing from
+    world.rng, and keeps the time of the record before it, so every other record and session time stays the same for one --seed."""
+    path = world.collector_hook_file
+    lines = path.read_text(encoding='utf-8').splitlines(keepends=True)
+    records = [json.loads(raw) for raw in lines]
+    index = next(i for i, rec in enumerate(records) if rec.get('type') == 'user' and isinstance(rec['message'].get('content'), list)
+                 and any(block.get('type') == 'tool_result' for block in rec['message']['content']))
+    before = records[index]
+    base = {key: before[key] for key in ('isSidechain', 'userType', 'cwd', 'sessionId', 'version', 'gitBranch', 'timestamp') if key in before}
+    queued = lambda prompt, **extra: {'type': 'queued_command', 'prompt': prompt, **extra}
+    added = [
+        {'type': 'attachment', 'attachment': queued([claude_image('terminal-keyerror.png'),
+                                                     {'type': 'text', 'text': 'Also check that `--json` prints the same error. Here is what I see now.'}],
+                                                    commandMode='prompt', origin={'kind': 'human'})},
+        {'type': 'attachment', 'attachment': queued('<task-notification>\n<task-id>bg-tests</task-id>\n<status>completed</status>\n'
+                                                    '<summary>The background test run ended: 14 passed.</summary>\n</task-notification>',
+                                                    commandMode='task-notification', origin={'kind': 'task-notification'})},
+        {'type': 'attachment', 'attachment': queued('<teammate-message teammate_id="reviewer">The KeyError fix looks right. Keep the exit code 1.'
+                                                    '</teammate-message>', commandMode='prompt', origin={'kind': 'peer'}, isMeta=True)},
+        {'type': 'attachment', 'attachment': {'type': 'edited_text_file', 'filename': f'{WX}/weather/format.py', 'snippet': 'temp = data.get("main", {}).get("temp")'},
+         'rendered': [{'content': '<system-reminder>\nThe user changed weather/format.py while you worked. Read it again before you edit it.\n'
+                                  '</system-reminder>'}]},
+        {'type': 'system', 'subtype': 'local_command', 'content': '<command-name>/cost</command-name>', 'level': 'info', 'isMeta': False},
+    ]
+    parent = before['uuid']
+    for offset, (uid, record) in enumerate(zip(MID_TURN_UUIDS, added)):
+        record = {'parentUuid': parent, **base, **record, 'uuid': uid}
+        lines.insert(index + 1 + offset, json.dumps(record, ensure_ascii=False, separators=(',', ':')) + '\n')
+        parent = uid
+    mtime = path.stat().st_mtime_ns
+    path.write_text(''.join(lines), encoding='utf-8')
+    os.utime(path, ns=(mtime, mtime))
+    world.counts['mid_turn_records'] += len(added)
 
 
 # ---------- Codex transcripts ----------
@@ -4256,6 +4299,7 @@ def main(argv=None):
     write_t3(world)
     add_collector_hook_failure(world)
     add_hook_inventory(world)
+    add_mid_turn_history(world)
     c = world.counts
     summary = {
         'output': str(out), 'now': iso(now), 'first_record': iso(world.first_ts), 'last_record': iso(world.last_ts),
