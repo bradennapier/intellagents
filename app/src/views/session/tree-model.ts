@@ -39,7 +39,11 @@ export const LinkKind = {
   Workflow: 'workflow',
   /** An agent under its Workflow run. */
   WorkflowAgent: 'workflow_agent',
-  /** A new native session that a T3 Code task (delegate_task) started, on any provider. */
+  /**
+   * A new native session of a T3 Code thread that another thread started, on any provider.
+   * - `detail.origin` of the `idb.links` row names the evidence: `app_owned` (`delegate_task`), `lineage`, or `sender` (the first message came from the other thread, as `t3_thread_launch` does).
+   * @see `bin/idb` `t3_links`
+   */
   Delegated: 'delegated',
   /** A later native session of the same T3 Code thread, after a provider switch or a new session. */
   Continuation: 'continuation',

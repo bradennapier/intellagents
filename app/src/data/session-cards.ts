@@ -54,7 +54,7 @@ export type AgentKind = (typeof AgentKind)[keyof typeof AgentKind]
 
 /** How {@link SessionCard.started_by} started this session (`idb.links` kind). */
 export const StarterKind = {
-  /** T3 Code delegated a task to a new thread. */
+  /** Another T3 Code thread started this session's thread: a `delegate_task` task or a `t3_thread_launch` thread. */
   Delegated: 'delegated',
   /** T3 Code continued a thread in a new session. */
   Continuation: 'continuation',
