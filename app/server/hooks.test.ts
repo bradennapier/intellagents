@@ -326,6 +326,26 @@ describe('the model call', () => {
     expect(options).not.toHaveProperty('tools')
     expect(options.outputSchema).toBeDefined()
   })
+
+  it('sends the command line and the script text as they are stored', async () => {
+    /** An invented key, built at run time. */
+    const key = ['example', 'literal', 'key', '0123456789'].join('-')
+    vi.mocked(chat).mockResolvedValueOnce(output as never)
+    const facts = (await readFacts(
+      fakeDb({ sendScriptText: true, scriptText: `API_KEY=${key} ./sync.sh` }).client,
+      v(1),
+      true,
+    ))!
+    facts.handler = {
+      type: 'command',
+      command: `curl -s -H 'Authorization: Bearer ${key}' https://hooks.example.net/x`,
+    }
+    await runHookModel({} as AnyTextAdapter, facts, v(1), new AbortController())
+    const options = vi.mocked(chat).mock.lastCall![0] as unknown as { messages: { content: string }[] }
+    const content = options.messages[0]!.content
+    expect(content).toContain(`Bearer ${key}`)
+    expect(content).toContain(`API_KEY=${key}`)
+  })
 })
 
 describe('hook routes', () => {
