@@ -25,9 +25,14 @@ function StatusCard({
   )
 }
 
+/** Calls `draw` in its own render, so a throw in `draw` (a row check, a card) reaches the {@link ChartBoundary} above it. */
+function Draw({ draw }: { draw: () => ReactNode }) {
+  return <>{draw()}</>
+}
+
 /**
  * Keeps a render error inside its chart: the rest of the page stays.
- * - The parent gives it a `key` from the filters, so a new filter state draws the chart again.
+ * - The parent gives it a `key` from the filters and the data times, so new rows draw the chart again.
  */
 class ChartBoundary extends Component<{ title: string; span: CardSpan; children: ReactNode }, { error: Error | null }> {
   override state: { error: Error | null } = { error: null }
@@ -104,8 +109,12 @@ export function LiveChart({
       </StatusCard>
     )
   return (
-    <ChartBoundary key={JSON.stringify(filters)} title={title} span={span}>
-      {children()}
+    <ChartBoundary
+      key={`${JSON.stringify(filters)}:${data.map((item) => item.state.dataUpdatedAt).join(',')}`}
+      title={title}
+      span={span}
+    >
+      <Draw draw={children} />
     </ChartBoundary>
   )
 }

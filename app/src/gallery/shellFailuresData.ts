@@ -81,6 +81,18 @@ function group(row: Readonly<Record<string, unknown>>): FailureGroup {
   return value as FailureGroup
 }
 
+/** Card data per result rows array, so a page render does not build it again and the card keeps its memos. */
+const built = new WeakMap<object, ShellFailureData>()
+
+/** {@link buildShellFailures} with one result per rows array. */
+export function shellFailuresOf(rows: readonly Readonly<Record<string, unknown>>[]): ShellFailureData {
+  const cached = built.get(rows)
+  if (cached) return cached
+  const data = buildShellFailures(rows)
+  built.set(rows, data)
+  return data
+}
+
 /**
  * The card data from the `shell_failures` rows (one row per group, cause and head).
  * - Throws on a field of the wrong kind or an unknown group, so a changed query fails inside the card's error boundary.
