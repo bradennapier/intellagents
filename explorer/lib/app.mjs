@@ -42,7 +42,7 @@ const SECURITY_HEADERS = {
 }
 
 /**
- * CSP for the React app at `/` (docs/specs/ask-agent M3 step 7, unified-explorer U5).
+ * CSP for the React app at `/` (ask-agent spec M3 step 7, unified-explorer spec U5: not published, see docs/specs/README.md).
  * - `style-src 'unsafe-inline'`: Mermaid 11 puts a `<style>` element inside each diagram SVG; without it diagrams render as black boxes.
  * - `style-src-attr 'unsafe-inline'`: TanStack Charts puts a `style` attribute on its root `<svg>`.
  * - Scripts stay `'self'` with Trusted Types; the `default` policy (app/src/trusted-types.ts) runs DOMPurify and defines `createHTML` only.

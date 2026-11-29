@@ -48,7 +48,7 @@ import { TrendsPage } from './views/trends/TrendsPage'
  * - An explicit filter key in a link REPLACES the retained value. Links never set a filter key unless they mean to change the filter.
  * - Each view owns its own `views/<name>/search.ts`. Later lanes edit those files and their components, never this file.
  * </agent>
- * @see [unified-explorer spec, U1](../../docs/specs/unified-explorer/04-SPEC.md)
+ * @see the unified-explorer spec, step U1 (not published, see `docs/specs/README.md`)
  */
 const rootRoute = createRootRoute({
   validateSearch: rootSearchSchema,
@@ -145,7 +145,7 @@ export const chartsRoute = createRoute({
 /**
  * Old Ask page links from outside the app (a pasted URL, a new tab): `/ask?thread=<id>` redirects to `/?ask=<id>`, which opens that thread expanded over Home.
  * - Inside the app, Ask opens over the current page through `?ask=` (`withAsk`); nothing links here.
- * @see [unified-explorer spec, U4 "Expanded Ask"](../../docs/specs/unified-explorer/04-SPEC.md)
+ * @see the unified-explorer spec, step U4 "Expanded Ask" (not published, see `docs/specs/README.md`)
  */
 export const askRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -162,7 +162,7 @@ export const askRoute = createRoute({
 
 /**
  * The Saved page: notes, tags and dashboard panels that the Ask agent wrote. It loads lazily, so other pages never download assistant-ui, Streamdown, Shiki or Mermaid.
- * @see [ask-agent spec, M4](../../docs/specs/ask-agent/04-SPEC.md)
+ * @see the ask-agent spec, milestone M4 (not published, see `docs/specs/README.md`)
  */
 /**
  * The dashboard list (spec `combined-explorer` WS5). Search, scope, owner, pinned and sort are search params, so a link keeps the view.

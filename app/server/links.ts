@@ -14,7 +14,8 @@ import { AiTable } from './constants'
  * - The default is the local explorer server (`explorer/server.mjs` listens on port 8080).
  * @see `SITE_ORIGIN` in `app/src/site-origin.ts`: the client reads `VITE_EXPLORER_PUBLIC_ORIGIN` for the same value.
  */
-export const EXPLORER_ORIGIN: string = process.env.EXPLORER_PUBLIC_ORIGIN?.replace(/\/+$/, '') || 'http://localhost:8080'
+export const EXPLORER_ORIGIN: string =
+  process.env.EXPLORER_PUBLIC_ORIGIN?.replace(/\/+$/, '') || 'http://localhost:8080'
 
 /** URL layouts of the explorer. */
 export const LinkStyle = {
@@ -28,7 +29,7 @@ export type LinkStyle = (typeof LinkStyle)[keyof typeof LinkStyle]
 /**
  * The link style that `link_to` uses on the live server: {@link LinkStyle.Unified} since the unified-explorer U5 cut-over.
  * - Rollback of U5 (the old explorer back at `/`) must switch this back to {@link LinkStyle.Classic}.
- * @see [unified-explorer spec, U5](../../docs/specs/unified-explorer/04-SPEC.md)
+ * @see the unified-explorer spec, step U5 (not published, see `docs/specs/README.md`)
  */
 export const CURRENT_LINK_STYLE: LinkStyle = LinkStyle.Unified
 

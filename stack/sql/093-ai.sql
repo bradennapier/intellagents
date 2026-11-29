@@ -1,4 +1,4 @@
--- Ask agent data (docs/specs/ask-agent). The agent writes here as the `agent` user; the explorer reads as `reader`.
+-- Ask agent data (the ask-agent spec, not published). The agent writes here as the `agent` user; the explorer reads as `reader`.
 -- All tables: ReplacingMergeTree(updated_at). Read with FINAL and deleted = 0. Times are UTC.
 CREATE DATABASE IF NOT EXISTS ai;
 

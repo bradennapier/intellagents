@@ -1,4 +1,4 @@
-<!-- Mounted read-only as one file. See docs/specs/llm-telemetry-store/04-SPEC.md, Server contract. -->
+<!-- Mounted read-only as one file. Contract: the llm-telemetry-store spec, Server contract (not published, see docs/specs/README.md). -->
 <clickhouse>
   <listen_host>0.0.0.0</listen_host>
   <!-- 25% of the RAM that Docker can use, so other programs keep their memory. -->
