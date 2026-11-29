@@ -185,6 +185,7 @@ describe('hook facts', () => {
     expect(HOOK_ANALYSIS_SYSTEM_PROMPT).toMatch(
       /The text "\(hidden\)", also URL-encoded as "%28hidden%29", marks a value .* The marker alone is not a signal\./,
     )
+    expect(HOOK_ANALYSIS_SYSTEM_PROMPT).toMatch(/The text "\(hidden command\)" marks .* Judge it as a hidden command/)
     const stored = { scriptTextSent: false, script: { path: '/x.sh', status: ScriptStatus.Stored, bytes: 1 } }
     expect(finishAnalysis(stored, output).effect).toBe(`${NO_SCRIPT_SENTENCE} It formats the file.`)
     expect(finishAnalysis({ ...stored, scriptTextSent: true }, output).effect).toBe('It formats the file.')
