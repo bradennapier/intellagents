@@ -2,7 +2,7 @@ import './home.css'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { ArrowRightIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { QueryPeriod, useGlobalFilters } from '../../data/client'
+import { QueryPeriod, type QueryResult, useGlobalFilters } from '../../data/client'
 import { formatCompact, formatNumber, toNumber } from '../../data/format'
 import { Dimension, Metric } from '../../data/metrics'
 import { Segmented } from '../../gallery/components/Segmented'
@@ -31,11 +31,13 @@ import { Block, morphTo, QueryBody, TableBlocks, TableTwin, TWIN_LINE } from './
 import {
   type CostTotals,
   hiddenSessions,
+  HomeErrors,
   HomeSessions,
   homeTotals,
   sessionsParams,
   sessionsSummary,
   sessionsTitle,
+  shellErrorRows,
   type TotalCell,
   totalCells,
   topRows,
@@ -63,6 +65,8 @@ const HomeQuery = {
   Origins: 'session_origins',
   Tools: 'tools',
   Sessions: 'sessions_list',
+  /** The "Shell commands" view of the "Tool errors" card. Charts reads the same query, so the two pages share one result for the same filters. */
+  ShellFailures: 'shell_failures',
 } as const
 
 /**
@@ -80,6 +84,23 @@ const COST_PARAMS = { group: Dimension.Harness, split: 'none', metric: Metric.Co
 const TOOLS_PARAMS = { group: Dimension.Tool } as const
 
 const TOOLS_HINT = { kind: ChartForm.HBar, x: ['key'], y: ['calls', 'errors', 'error_rate', 'median_ms'] } as const
+
+/** "By tool": errors first, so the bars rank tools by errors. */
+const TOOL_ERRORS_HINT = { kind: ChartForm.HBar, x: ['key'], y: ['errors', 'error_rate', 'calls'] } as const
+/** "Shell commands": failures first, with the failure rate and all runs of the command. */
+const SHELL_ERRORS_HINT = { kind: ChartForm.HBar, x: ['key'], y: ['failed', 'fail_rate', 'commands'] } as const
+/** The columns of the rows that {@link shellErrorRows} builds. The names match `shell_programs`, so the labels are the same. */
+const SHELL_ERROR_COLUMNS: QueryResult['columns'] = [
+  { name: 'key', type: 'String' },
+  { name: 'failed', type: 'UInt64' },
+  { name: 'commands', type: 'UInt64' },
+  { name: 'fail_rate', type: 'Float64' },
+]
+
+const ERRORS_OPTIONS = [
+  { value: HomeErrors.Tool, label: 'By tool' },
+  { value: HomeErrors.Command, label: 'Shell commands' },
+] as const
 
 const SESSION_ROWS = 5
 
@@ -285,12 +306,126 @@ function TopToolsCard() {
 }
 
 /**
+ * "Tool errors": which tools fail, and on "Split: Shell commands" which shell commands fail (program and subcommand, such as `git push`).
+ * - "By tool" reads the `tools` run of "Top tools" (same slot, params and options), so it adds no query. Codex marks no tool errors.
+ * - "Shell commands" reads `shell_failures` only on that choice ({@link HomeSlot.ShellErrors}). It leaves out the group "Not real errors" ({@link shellErrorRows}).
+ * - The choice is the URL key `errors`. A change replaces the history entry, as "Show" does.
+ */
+function ToolErrorsCard({ view }: { view: HomeErrors }) {
+  const navigate = useNavigate({ from: '/' })
+  const tools = useQueuedQuery(HomeSlot.Tools, HomeQuery.Tools, { params: TOOLS_PARAMS })
+  const shell = useQueuedQuery(HomeSlot.ShellErrors, HomeQuery.ShellFailures, { enabled: view === HomeErrors.Command })
+  const explain = useExplain()
+  const when = filterSummary(useGlobalFilters())
+  const byTool = useMemo(
+    () =>
+      tools.data
+        ? { ...tools.data, rows: tools.data.rows.filter((row) => (toNumber(row.errors) ?? 0) > 0) }
+        : undefined,
+    [tools.data],
+  )
+  const shellView = useMemo(() => (shell.data ? shellErrorRows(shell.data.rows) : null), [shell.data])
+  const byCommand = useMemo(
+    () => (shell.data && shellView ? { ...shell.data, columns: SHELL_ERROR_COLUMNS, rows: shellView.rows } : undefined),
+    [shell.data, shellView],
+  )
+  const onView = (next: HomeErrors) =>
+    navigate({
+      search: (previous) => ({ ...previous, errors: next === HomeErrors.Tool ? undefined : next }),
+      replace: true,
+      resetScroll: false,
+      viewTransition: false,
+    })
+  const commands = view === HomeErrors.Command
+  const state = commands ? { ...shell, data: byCommand } : { ...tools, data: byTool }
+  const summary = commands
+    ? shellView
+      ? `${formatNumber(shellView.rows.length)} commands failed. Most failures: ${topRows(shellView.rows, 'failed', 5)}. Left out: ${formatNumber(shellView.noMatch)} searches with no match, ${formatNumber(shellView.noExitCode)} calls with no exit code.`
+      : undefined
+    : byTool
+      ? `${formatNumber(byTool.rows.length)} tools had errors. Most errors: ${topRows(byTool.rows, 'errors', 5)}.`
+      : undefined
+  return (
+    <Card
+      className="home-card home-tool-errors"
+      title="Tool errors"
+      actions={
+        <>
+          <Segmented legend="Split" options={ERRORS_OPTIONS} value={view} onChange={onView} />
+          <Link to="/charts" hash="charts-tools" className="home-link">
+            Failure causes
+            <ArrowRightIcon aria-hidden />
+          </Link>
+          <AskAboutButton
+            kind={AgentFocusKind.Chart}
+            title={commands ? 'Shell command failures' : 'Tool errors'}
+            query={state.query}
+            {...(commands ? {} : { params: TOOLS_PARAMS })}
+            summary={summary}
+          />
+        </>
+      }
+    >
+      <IgnoresNote filters={state.ignored} />
+      <QueryBody
+        state={state}
+        what={commands ? 'shell failures' : 'tool errors'}
+        placeholder={
+          <>
+            <Block height={420} />
+            <Block height={TWIN_LINE} />
+          </>
+        }
+      >
+        {(data) =>
+          data.rows.length ? (
+            <>
+              <QueryChart
+                result={data}
+                hint={commands ? SHELL_ERRORS_HINT : TOOL_ERRORS_HINT}
+                group={commands ? Dimension.Program : Dimension.Tool}
+                onPick={(pick) =>
+                  explain({
+                    dim: commands ? Dimension.Program : Dimension.Tool,
+                    value: pickedValue(pick, 'key'),
+                    when,
+                  })
+                }
+              />
+              <TableTwin>
+                <ResultTable
+                  result={data}
+                  caption={commands ? 'Shell command failures' : 'Tool errors'}
+                  group={commands ? Dimension.Program : Dimension.Tool}
+                  onRow={(row) =>
+                    explain({ dim: commands ? Dimension.Program : Dimension.Tool, value: String(row.key ?? ''), when })
+                  }
+                />
+              </TableTwin>
+            </>
+          ) : (
+            <p className="chart-empty">
+              {commands ? 'No shell command failed in these filters.' : 'No tool errors in these filters.'}
+            </p>
+          )
+        }
+      </QueryBody>
+      <p className="home-card-note">
+        {commands
+          ? `Claude Code and Codex shell commands that failed: an error result or an exit code other than 0. Leaves out ${formatNumber(shellView?.noMatch ?? 0)} searches with no match or difference and ${formatNumber(shellView?.noExitCode ?? 0)} Claude Code calls that stopped with no exit code. A chain of commands counts under its main program. A model filter keeps every command of the sessions that used the model.`
+          : 'Tool results that the agent marked as failed. Codex marks no tool errors, so only Claude Code counts. Choose "Shell commands" to see which commands fail.'}
+      </p>
+    </Card>
+  )
+}
+
+/**
  * The first 5 session trees of `sessions_list` in the "Order" choice: the newest activity or the most fresh tokens ({@link sessionsParams}). They show as the result rows of the Sessions page with no stat columns.
  * - A change of order replaces the history entry, as "Show" does.
  * - While new rows load (a new order or new filters), the Ask button is off: the old rows do not match the new title or params.
  * - The list label and the fresh-tokens chip follow the order of the rows on screen (`rowsOrder`), so old rows never get the new name or the chip.
  *
- * <agent>Both orders use `HomeSlot.Sessions`, so one run happens at a time. Do not add a slot (`HOME_QUERY_LIMIT`, `query-queue.ts`).</agent>
+ * <agent>Both orders use `HomeSlot.Sessions`, so one run happens at a time. Do not add a slot for an order (`HOME_QUERY_LIMIT`, `query-queue.ts`).</agent>
  */
 function SessionsCard({ order }: { order: HomeSessions }) {
   const navigate = useNavigate({ from: '/' })
@@ -387,8 +522,8 @@ function UsageSection({ choice, costAvailable }: { choice: HomeChoice; costAvail
 
 /**
  * Home: a usage overview that answers how much, when, with what and on what (U20 HOME.md).
- * - Order: totals, the metric controls, "Usage per day", "Cache and context", the model, agent and project shares, "When you work", then "Top tools" and "Sessions".
- * - The metric, the split and the sessions order are in the URL (`?metric=`, `?split=`, `?sessions=`, `search.ts`). The page filters apply to every card.
+ * - Order: totals, the metric controls, "Usage per day", "Cache and context", the model, agent and project shares, "When you work", then "Top tools", "Tool errors" and "Sessions".
+ * - The metric, the split, the sessions order and the tool errors view are in the URL (`?metric=`, `?split=`, `?sessions=`, `?errors=`, `search.ts`). The page filters apply to every card.
  * - The four token parts are never summed into one total. Fresh tokens leave cache reads out.
  * - Every query goes through one {@link QueryQueue}: at most `HOME_QUERY_LIMIT` run at one time, the top of the page first.
  *
@@ -402,7 +537,12 @@ export function HomePage() {
   const search = homeRoute.useSearch()
   return (
     <QueryQueueProvider value={queue}>
-      <HomeContent metric={search.metric} split={search.split} sessions={search.sessions ?? HomeSessions.Newest} />
+      <HomeContent
+        metric={search.metric}
+        split={search.split}
+        sessions={search.sessions ?? HomeSessions.Newest}
+        errors={search.errors ?? HomeErrors.Tool}
+      />
     </QueryQueueProvider>
   )
 }
@@ -411,10 +551,12 @@ function HomeContent({
   metric,
   split,
   sessions,
+  errors,
 }: {
   metric: HomeMetric | undefined
   split: HomeSplit | undefined
   sessions: HomeSessions
+  errors: HomeErrors
 }) {
   const cost = useCostTotals()
   const costAvailable = (cost?.now ?? 0) > 0
@@ -431,6 +573,7 @@ function HomeContent({
       <TotalsTiles cost={cost} />
       <UsageSection choice={choice} costAvailable={costAvailable} />
       <TopToolsCard />
+      <ToolErrorsCard view={errors} />
       <SessionsCard order={sessions} />
     </div>
   )

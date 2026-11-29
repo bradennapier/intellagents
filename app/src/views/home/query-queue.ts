@@ -16,6 +16,11 @@ export const HomeSlot = {
   CostBefore: 'cost-before',
   Tools: 'tools',
   Sessions: 'sessions',
+  /**
+   * `shell_failures` for the "Shell commands" view of the "Tool errors" card. Off in the default view.
+   * - Last, so the other cards never wait for it: it reads every tool result of the history (about 0.5 GiB and 3 to 6 s on a large install).
+   */
+  ShellErrors: 'shell-errors',
 } as const
 export type HomeSlot = (typeof HomeSlot)[keyof typeof HomeSlot]
 

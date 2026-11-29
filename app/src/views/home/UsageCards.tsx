@@ -49,13 +49,13 @@ import {
   modelPlan,
   OTHER_KEY,
   projectPlan,
+  rankRowLabel,
   type SeriesPlan,
   shareExact,
   type Shares,
   shares,
   shareShort,
   sharesSummary,
-  shareWithUnit,
   sliceRows,
   SPLIT_LABELS,
   STACK_SERIES,
@@ -645,8 +645,8 @@ export function ProjectsCard({ choice }: { choice: HomeChoice }) {
             {result.parts.map((part) => {
               const content = (
                 <>
-                  <span className="home-rank-name">{part.label}</span>
-                  <span className="home-rank-value">{shareShort(choice.metric, part)}</span>
+                  <span className="home-rank-name">{part.label}</span>{' '}
+                  <span className="home-rank-value">{shareShort(choice.metric, part)}</span>{' '}
                   <span className="home-rank-share">{formatShare(part.share)}</span>
                   <span className="home-rank-bar" style={barStyle(max > 0 ? part.share / max : 0)} aria-hidden="true" />
                 </>
@@ -664,7 +664,7 @@ export function ProjectsCard({ choice }: { choice: HomeChoice }) {
                           project: part.key === '' ? NO_PROJECT_VALUE : part.key,
                         }) as never
                       }
-                      aria-label={`${part.label}: ${shareWithUnit(choice.metric, part)}, ${formatShare(part.share)}. Open its sessions.`}
+                      aria-label={rankRowLabel(choice.metric, part)}
                     >
                       {content}
                     </Link>

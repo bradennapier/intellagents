@@ -1,6 +1,7 @@
 import { formatCompact, formatNumber, formatRate, formatUsd, projectName, toNumber } from '../../data/format'
 import { GlossaryTerm } from '../../data/glossary'
 import { cachedInputShare, sumTokenParts, TOKEN_PARTS, type TokenParts } from '../../data/token-parts'
+import { FailureGroup, ShellCause } from '../../gallery/search'
 import { FilterOrigin } from '../../shell/filters'
 import { SessionOrigin } from '../../shell/tokens/tokens'
 import { SessionSort } from '../sessions/sessions-model'
@@ -152,6 +153,65 @@ export function sessionsSummary(rows: readonly Row[], order: HomeSessions): stri
       return `${String(row.title ?? '') || '(no prompt)'} (${facts.join(', ')})`
     })
     .join('; ')
+}
+
+/**
+ * The view of the Home "Tool errors" card: the URL key `errors` (`search.ts`).
+ * - An absent key means {@link HomeErrors.Tool}.
+ */
+export const HomeErrors = {
+  /**
+   * Tool errors by tool, from the `tools` run of "Top tools". No new query.
+   * - Codex marks no tool errors, so this view counts Claude Code only.
+   */
+  Tool: 'tool',
+  /**
+   * Real shell failures by command head (program and subcommand), from `shell_failures`.
+   * - Home runs `shell_failures` only on this choice: it reads every tool result of the history, about 0.5 GiB and 3 to 6 s on a large install.
+   */
+  Command: 'command',
+} as const
+export type HomeErrors = (typeof HomeErrors)[keyof typeof HomeErrors]
+
+/** The Home "Shell commands" view of `shell_failures`, from {@link shellErrorRows}. */
+export interface ShellErrorView {
+  /**
+   * One row per command head, most failures first: `key` (the head), `failed`, `commands` (all runs of the head in the filters) and `fail_rate`.
+   * - The column names match `shell_programs` and `compare_shell`, so the chart and table labels are the same.
+   */
+  rows: Row[]
+  /** Failures in {@link ShellCause.NoMatch} that the view leaves out. */
+  noMatch: number
+  /** Failures in {@link ShellCause.NoExitCode} that the view leaves out. */
+  noExitCode: number
+}
+
+/**
+ * Real shell failures per command head from the `shell_failures` rows (one row per group, cause and head).
+ * - Leaves out the group {@link FailureGroup.NotErrors} and counts its two causes.
+ * - Each row of a head holds the same `runs` (all runs of the head), so the runs come from one row, never a sum.
+ */
+export function shellErrorRows(rows: readonly Row[]): ShellErrorView {
+  const heads = new Map<string, { failed: number; runs: number }>()
+  let noMatch = 0
+  let noExitCode = 0
+  for (const row of rows) {
+    const failures = num(row, 'failures')
+    if (row.grp === FailureGroup.NotErrors) {
+      if (row.cause === ShellCause.NoMatch) noMatch += failures
+      if (row.cause === ShellCause.NoExitCode) noExitCode += failures
+      continue
+    }
+    const head = String(row.head ?? '')
+    const entry = heads.get(head) ?? { failed: 0, runs: 0 }
+    entry.failed += failures
+    entry.runs = Math.max(entry.runs, num(row, 'runs'))
+    heads.set(head, entry)
+  }
+  const out = [...heads.entries()]
+    .map(([key, { failed, runs }]) => ({ key, failed, commands: runs, fail_rate: runs > 0 ? failed / runs : 0 }))
+    .sort((a, b) => b.failed - a.failed || a.key.localeCompare(b.key))
+  return { rows: out, noMatch, noExitCode }
 }
 
 /** A glossary entry name. */

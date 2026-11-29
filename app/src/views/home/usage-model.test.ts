@@ -11,6 +11,7 @@ import {
   modelPlan,
   OTHER_KEY,
   projectPlan,
+  rankRowLabel,
   shareExact,
   shares,
   shareShort,
@@ -232,6 +233,17 @@ describe('share values', () => {
     expect(shareShort(HomeMetric.ToolErrors, { value: 15, calls: 176 })).toBe('15 of 176')
     expect(shareWithUnit(HomeMetric.ToolErrors, { value: 15, calls: 176 })).toBe('15 of 176 tool calls')
     expect(shareExact(HomeMetric.ToolErrors, { value: 1234, calls: 5678 })).toBe('1,234 of 5,678 tool calls')
+  })
+
+  it('names a rank row with its visible text first, then the unit', () => {
+    const part = { label: 'storefront', value: 1_200_000, calls: 0, share: 0.34 }
+    const name = rankRowLabel(HomeMetric.FreshTokens, part)
+    expect(name.startsWith('storefront 1.2M 34%')).toBe(true)
+    expect(name).toContain('1.2M fresh tokens')
+    const errors = rankRowLabel(HomeMetric.ToolErrors, { label: 'billing-api', value: 15, calls: 176, share: 0.03 })
+    expect(errors.startsWith('billing-api 15 of 176 3.0%')).toBe(true)
+    expect(errors).toContain('15 of 176 tool calls')
+    expect(rankRowLabel(HomeMetric.Cost, { label: 'docs', value: 41.2, calls: 0, share: 0.5 })).toContain('of the cost')
   })
 
   it('writes the other metrics with no tool calls', () => {
