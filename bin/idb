@@ -565,7 +565,10 @@ def t3_links(path):
       same link, and the native link wins in the tree. A Workflow task becomes kind workflow, child = workflow.runHandles.runId.
       Another Claude task id (a background task, not a node) gives no link.
     - Any other origin (app_owned is delegate_task): kind delegated, child = the first native session of the child thread.
-    - The parent of both: the native session of the parent thread whose run ordinals hold the row's run, else its first one.
+    - The parent of both: the session that the runs table names for the row's run (run_session). at_run (the session whose run ordinals
+      hold the run, else the first one) is the fallback when the table, the row or the native id is missing. When the two differ, the
+      record carries key_parent (the at_run parent): ship_metadata keys the record with it, so a corrected parent keeps the offset of the
+      stored raw line and replaces it, and `./intellagents rebuild` drops the old idb.links row.
     - A thread with more than one native session: kind continuation, from its first native session to each later one.
     - A thread lineage parent that no subagents row covers: kind delegated, between the first native sessions.
     - A thread that an agent made through MCP (creationSource mcp, as t3_thread_launch does) with no lineage parent and no subagents row,
@@ -643,7 +646,8 @@ def t3_links(path):
         found, pairs = [], set()
         for row in rows('orchestration_v2_projection_subagents'):
             data = payload(row)
-            parent, child_thread = at_run(row.get('thread_id'), row.get('run_id')), row.get('child_thread_id') or ''
+            keyed = at_run(row.get('thread_id'), row.get('run_id'))
+            parent, child_thread = run_session(row.get('thread_id'), row.get('run_id')) or keyed, row.get('child_thread_id') or ''
             pairs.add((row.get('thread_id'), child_thread))
             driver = row.get('driver') or data.get('driver') or ''
             detail = dict(parent_thread=row.get('thread_id') or '', child_thread=child_thread, origin=row.get('origin') or '', status=row.get('status') or '',
@@ -666,7 +670,10 @@ def t3_links(path):
                     detail.update(driver=session[3], provider=T3_PROVIDERS.get(session[3], session[3]))
                 detail['title'] = titles.get(child_thread, '')
                 kind = LinkKind.DELEGATED
-            found.append(link(child, parent[2] if parent else '', kind, row.get('subagent_id'), row.get('started_at'), **detail))
+            record = link(child, parent[2] if parent else '', kind, row.get('subagent_id'), row.get('started_at'), **detail)
+            if record and keyed and keyed[2] != record['parent_id']:
+                record['key_parent'] = keyed[2]
+            found.append(record)
         for thread, sessions in threads.items():
             natives = list(dict.fromkeys(s[2] for s in sessions))
             for later in natives[1:]:
@@ -729,7 +736,9 @@ def ship_metadata(state, host, password, post=None):
     for record in t3_metadata(path):
         records[(record['source'], record['session_id'])] = ('meta', path, record)
     for record in t3_links(path):
-        records[('link', record['source'], record['kind'], record['child_id'], record['parent_id'])] = ('link', path, record)
+        # key_parent (t3_links): the parent of the shipped key, so a corrected parent keeps the offset of the stored line. It is not shipped.
+        key_parent = record.pop('key_parent', None) or record['parent_id']
+        records[('link', record['source'], record['kind'], record['child_id'], key_parent)] = ('link', path, record)
     if platform.system() == 'Darwin':
         root = HOME / 'Library/Application Support/Claude/claude-code-sessions'
         for path, record in desktop_metadata(root):

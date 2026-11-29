@@ -1746,6 +1746,36 @@ class T3Links(Base):
         self.assertEqual(len(links), 6)
         self.assertFalse([r for r in links if r['detail'].get('origin') == 'sender'])
 
+    def test_delegated_task_parent_comes_from_the_runs_table(self):
+        link = next(r for r in self.launch_links() if r['child_id'] == 'codex-d')
+        self.assertEqual((link['parent_id'], link['key_parent']), ('claude-s3', 'codex-s2'))
+
+    def test_delegated_task_parent_falls_back_to_the_run_ranges(self):
+        fallback = next(r for r in self.launch_links("UPDATE orchestration_v2_projection_runs SET provider_thread_id = 'pt-unknown' "
+                                                     "WHERE run_id = 'run:thread:S:ordinal:30'") if r['child_id'] == 'codex-d')
+        self.assertEqual(fallback['parent_id'], 'codex-s2')
+        self.assertNotIn('key_parent', fallback)
+
+    def test_corrected_parent_replaces_the_stored_link_line(self):
+        """A parent from the runs table ships with the offset of the at_run parent, so the new raw line replaces the old one."""
+        path, db = self.launch_fixture()
+        post = FakePost()
+        try:
+            with patch.object(idb, 'HOME', self.tmp), patch.object(idb.platform, 'system', return_value='Linux'):
+                db.execute("UPDATE orchestration_v2_projection_runs SET provider_thread_id = 'pt-unknown' WHERE run_id = 'run:thread:S:ordinal:30'")
+                db.commit()
+                idb.ship_metadata(self.state, 'test', 'pw', post)
+                db.execute("UPDATE orchestration_v2_projection_runs SET provider_thread_id = 'pt-claude-s3' WHERE run_id = 'run:thread:S:ordinal:30'")
+                db.commit()
+                # The corrected codex-d record and the launch link of mcp:launch:k, which needs run 30 to map to a native session.
+                self.assertEqual(idb.ship_metadata(self.state, 'test', 'pw', post), 2)
+        finally:
+            db.close()
+        rows = [r for r in post.rows if r['harness'] == 'link' and r['session_id'] == 'codex-d']
+        self.assertEqual([r['parent_session_id'] for r in rows], ['codex-s2', 'claude-s3'])
+        self.assertEqual(len({r['offset'] for r in rows}), 1)
+        self.assertNotIn('key_parent', json.loads(rows[1]['line']))
+
     def test_launch_link_ships_once(self):
         path, db = self.launch_fixture()
         post = FakePost()
