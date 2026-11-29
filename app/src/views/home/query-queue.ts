@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useSyncExternalStore } from 'react'
-import { type SavedQueryOptions, useSavedQuery } from '../../data/client'
+import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from 'react'
+import { type SavedQueryOptions, useGlobalFilters, useSavedQuery } from '../../data/client'
 
 /**
  * The saved-query runs of Home in load order: the cards at the top of the page first.
@@ -95,10 +95,23 @@ export interface SlotState {
   fetching: boolean
 }
 
-/** True while a slot holds a place in its queue: it waits or runs. A failed, missing or settled query holds no place. */
+/**
+ * True while a slot holds a place in its queue: it waits or runs. A failed, missing or settled query holds no place.
+ * - A wanted slot that the queue does not allow yet waits, also with cached data: when it is allowed, stale data refetches. Before this rule, gated slots with stale cache counted as settled, and they all started at once on a revisit of Home (spec follow-ups-and-hook-hardening, item D).
+ */
 export function slotPending(slot: SlotState): boolean {
   const settled = slot.failed || slot.missing || (slot.data && !slot.placeholder && !slot.fetching)
-  return slot.wanted && !settled
+  return slot.wanted && (!slot.allowed || !settled)
+}
+
+/**
+ * A {@link QueryQueue} for each state of the global filters (the URL filters), for a page provider.
+ * - A filter change changes the keys of the queries. A new queue counts each slot as waiting again, so the page starts at most `limit` queries, as on a first load. One queue for the page life kept the old "settled" reports, and each slot started at once.
+ * - The key is the JSON of the filters, not the minute-rounded bounds, so the queue stays the same while the URL stays the same.
+ */
+export function useFilterQueue<Slot extends string>(order: readonly Slot[], limit: number): QueryQueue<Slot> {
+  const filterState = JSON.stringify(useGlobalFilters())
+  return useMemo(() => new QueryQueue(order, limit), [filterState, order, limit])
 }
 
 const QueueContext = createContext<QueryQueue | null>(null)

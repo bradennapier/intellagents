@@ -1,7 +1,7 @@
 import { getRouteApi, Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ViewHeader } from '../shell/View'
-import { QueryQueue, QueryQueueProvider } from '../views/home/query-queue'
+import { type QueryQueue, QueryQueueProvider, useFilterQueue } from '../views/home/query-queue'
 import { ContextGrowthCard } from './charts/ContextGrowthCard'
 import { FlowCard } from './charts/FlowCard'
 import { HeatmapCard } from './charts/HeatmapCard'
@@ -144,7 +144,7 @@ function useSummary(data: PageData): Stat[] {
  * - Every query runs behind one {@link QueryQueue}. Each chart has its own loading, error and empty state ({@link LiveChart}).
  */
 export function GalleryPage() {
-  const [queue] = useState(() => new QueryQueue(CHART_QUERIES, CHART_QUERY_LIMIT))
+  const queue = useFilterQueue(CHART_QUERIES, CHART_QUERY_LIMIT)
   return (
     <QueryQueueProvider value={queue}>
       <GalleryContent />

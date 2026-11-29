@@ -50,7 +50,8 @@ describe('slotPending', () => {
     expect(slotPending({ ...slot, wanted: false })).toBe(false)
   })
 
-  it('counts a gated slot with cached data as settled', () => {
-    expect(slotPending({ ...slot, allowed: false, data: true })).toBe(false)
+  it('counts a gated slot as waiting, also with cached data', () => {
+    expect(slotPending({ ...slot, allowed: false, data: true })).toBe(true)
+    expect(slotPending({ ...slot, allowed: false, wanted: false, data: true })).toBe(false)
   })
 })
