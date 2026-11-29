@@ -69,6 +69,59 @@ ARRAY JOIN arrayMap((x, i) -> (i - 1, x.1, x.2, x.3, x.4, x.5, x.6, x.7, x.8, x.
           'durationMs', JSONExtractRaw(attachment, 'durationMs'), 'exitCode', JSONExtractRaw(attachment, 'exitCode'))),
         toUInt8(attachment_type IN ('hook_non_blocking_error', 'hook_error', 'hook_blocking_error') OR
           ifNull(toInt64OrNull(JSONExtractRaw(attachment, 'exitCode')) != 0, false)))],
+    -- Mid-turn messages (docs/specs/app-shots D1, D2): a queued_command attachment holds a message that reached the agent during its turn.
+    -- A string prompt is one text part (none when blank). An array prompt makes one part per block, so the part index is the block index,
+    -- as media.sql, explorer/lib/media.mjs blockOf and bin/idb line_media count it. tool_input = queued:<origin>. Role user for a human or
+    -- task-notification origin, agent for any other origin. media.sql and bin/idb queued_origin hold the same origin rule.
+    harness = 'claude-code' AND JSONExtractString(line, 'type') = 'attachment' AND attachment_type = 'queued_command',
+      arrayMap(b -> (
+          if(multiIf(JSONExtractString(attachment, 'origin', 'kind') != '', JSONExtractString(attachment, 'origin', 'kind'),
+                     JSONExtractString(attachment, 'commandMode') = 'task-notification', 'task-notification', 'human') IN ('human', 'task-notification'),
+             'user', 'agent'),
+          multiIf(JSONExtractString(b, 'type') = 'text', 'text', JSONExtractString(b, 'type') = 'image', 'image', 'other'),
+          JSONExtractString(b, 'text'), 0, 0, '', '',
+          concat('queued:', multiIf(JSONExtractString(attachment, 'origin', 'kind') != '', JSONExtractString(attachment, 'origin', 'kind'),
+                                    JSONExtractString(attachment, 'commandMode') = 'task-notification', 'task-notification', 'human')), 0),
+        if(JSONType(attachment, 'prompt') = 'Array', JSONExtractArrayRaw(attachment, 'prompt'),
+           if(trim(JSONExtractString(attachment, 'prompt')) = '', CAST([], 'Array(String)'),
+              [toJSONString(map('type', 'text', 'text', JSONExtractString(attachment, 'prompt')))]))),
+    -- History notes of Claude Code (docs/specs/app-shots D3, stack/history-types.tsv): one note part for each line of these types.
+    -- Text: what Claude Code gave the agent (rendered[].content), else the fields of the type. tool_input holds the type.
+    harness = 'claude-code' AND ((JSONExtractString(line, 'type') = 'attachment' AND attachment_type IN ('file', 'edited_text_file',
+        'opened_file_in_ide', 'compact_file_reference', 'nested_memory', 'plan_mode', 'plan_mode_exit', 'plan_file_reference', 'diagnostics',
+        'task_status', 'skill_mention', 'dynamic_skill', 'goal_status', 'unknown_command_fallback', 'ultra_effort_enter', 'ultra_effort_exit',
+        'ultrathink_effort', 'auto_mode_exit'))
+      OR (JSONExtractString(line, 'type') = 'system' AND JSONExtractString(line, 'subtype') IN ('local_command', 'away_summary', 'informational',
+        'api_error', 'model_refusal_fallback', 'model_refusal_no_fallback', 'scheduled_task_fire', 'agents_killed'))),
+      [('system', 'note',
+        multiIf(
+          JSONExtractString(line, 'type') = 'system',
+            multiIf(JSONExtractString(line, 'subtype') = 'api_error', JSONExtractString(line, 'error', 'formatted'),
+                    JSONExtractString(line, 'subtype') = 'model_refusal_no_fallback', JSONExtractString(line, 'apiRefusalExplanation'),
+                    JSONExtractString(line, 'content')),
+          arrayStringConcat(arrayMap(r -> JSONExtractString(r, 'content'), JSONExtractArrayRaw(line, 'rendered')), '\n\n') != '',
+            arrayStringConcat(arrayMap(r -> JSONExtractString(r, 'content'), JSONExtractArrayRaw(line, 'rendered')), '\n\n'),
+          attachment_type = 'file', concat(JSONExtractString(attachment, 'filename'),
+            if(JSONExtractString(attachment, 'content', 'file', 'content') = '', '', concat('\n\n', JSONExtractString(attachment, 'content', 'file', 'content')))),
+          attachment_type = 'nested_memory', concat(JSONExtractString(attachment, 'path'),
+            if(JSONExtractString(attachment, 'content', 'content') = '', '', concat('\n\n', JSONExtractString(attachment, 'content', 'content')))),
+          attachment_type = 'plan_file_reference', concat(JSONExtractString(attachment, 'planFilePath'),
+            if(JSONExtractString(attachment, 'planContent') = '', '', concat('\n\n', JSONExtractString(attachment, 'planContent')))),
+          attachment_type = 'edited_text_file', concat(JSONExtractString(attachment, 'filename'),
+            if(JSONExtractString(attachment, 'snippet') = '', '', concat('\n\n', JSONExtractString(attachment, 'snippet')))),
+          attachment_type IN ('opened_file_in_ide', 'compact_file_reference'), JSONExtractString(attachment, 'filename'),
+          attachment),
+        0, 0, '', '', if(JSONExtractString(line, 'type') = 'system', JSONExtractString(line, 'subtype'), attachment_type),
+        toUInt8(JSONExtractString(line, 'type') = 'system' AND JSONExtractString(line, 'subtype') IN ('api_error', 'model_refusal_no_fallback')))],
+    -- History notes of Codex (docs/specs/app-shots D3): a compaction, a thread rollback and an error. A compaction keeps only payload.message,
+    -- because payload.replacement_history is the kept conversation.
+    harness = 'codex' AND copied = 0 AND (JSONExtractString(line, 'type') = 'compacted'
+      OR (JSONExtractString(line, 'type') = 'event_msg' AND JSONExtractString(line, 'payload', 'type') IN ('thread_rolled_back', 'error'))),
+      [('system', 'note',
+        if(JSONExtractString(line, 'type') = 'compacted' OR JSONExtractString(line, 'payload', 'message') != '',
+           JSONExtractString(line, 'payload', 'message'), JSONExtractRaw(line, 'payload')),
+        0, 0, '', '', if(JSONExtractString(line, 'type') = 'compacted', 'compacted', JSONExtractString(line, 'payload', 'type')),
+        toUInt8(JSONExtractString(line, 'type') = 'event_msg' AND JSONExtractString(line, 'payload', 'type') = 'error'))],
     harness = 'codex' AND copied = 0 AND JSONExtractString(line, 'type') = 'response_item',
       multiIf(
         JSONExtractString(line, 'payload', 'type') = 'message',

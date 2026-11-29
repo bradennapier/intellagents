@@ -12,6 +12,9 @@ from pathlib import Path
 import subprocess
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import history  # noqa: E402 — scripts/history.py; stack.py is also loaded by file path (tests/test_stack.py)
+
 ROOT = Path(__file__).resolve().parents[1]
 ENV_FILE = Path(os.environ.get('INTELLIGENTS_ENV_FILE') or ROOT / '.env')
 MVS = ('parts', 'usage', 'agents', 'links', 'workflow_events', 'media', 'hooks', 'hook_sources', 'hook_runs')
@@ -403,6 +406,7 @@ def migrate(_args):
             raise SystemExit(f'Link model assertion failed ({name}): got {got!r}, want {want!r}')
     print(f'Link model: {len(link_model_checks())} checks passed (links key, roots, journal key, tree walk, named spawns).')
     print(f'Schema applied: 001-schema.sql, MVs {", ".join(MVS)} (MODIFY QUERY), views. idb_project_of passed {len(PROJECT_OF_CASES)} cases. idb_worktree_name passed {len(WORKTREE_NAME_CASES)} cases.')
+    history.after_views(sql)
 
 
 def fill_hook_runs():

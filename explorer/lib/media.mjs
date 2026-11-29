@@ -129,10 +129,14 @@ export function mediaItemsOf(block) {
 /**
  * The content block of part `partIndex` of one parsed transcript line, as `stack/sql/mv/parts.sql` numbers them.
  * - Claude Code: `message.content[partIndex]`.
+ * - Claude Code mid-turn message: `attachment.prompt[partIndex]` of a `queued_command` line (docs/specs/app-shots).
  * - Codex: `payload.content[partIndex]` for a message, and the `payload.output` array for a tool output (one part, index 0).
  */
 export function blockOf(line, partIndex) {
   if (!line || typeof line !== 'object') return null
+  const queued =
+    line.type === 'attachment' && line.attachment?.type === 'queued_command' ? line.attachment.prompt : undefined
+  if (Array.isArray(queued)) return queued[partIndex] ?? null
   const content = line.message?.content
   if (Array.isArray(content)) return content[partIndex] ?? null
   const payload = line.payload

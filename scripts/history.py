@@ -116,3 +116,15 @@ GROUP BY harness, line_type, subtype ORDER BY lines DESC {limit} FORMAT JSONEach
     known = registry_keys()
     groups = [json.loads(line) for line in text.splitlines() if line]
     return [g for g in groups if (g['harness'], g['line_type'], g['subtype']) not in known]
+
+
+def after_views(query, out=print):
+    """The history steps of `migrate`, after its view loop (docs/specs/app-shots D5). Never raises: each step prints a note when it fails.
+    - Warns about the line types of the last 7 days that the registry does not name, with a 10 s read limit."""
+    try:
+        unknown = unknown_types(query, days=7, limit_seconds=10)
+        if unknown:
+            out('Line types with no decision in stack/history-types.tsv (last 7 days). Add a row for each one: '
+                + ', '.join(f"{g['harness']} {g['line_type']} {g['subtype']} ({g['lines']} lines)".replace('  ', ' ') for g in unknown))
+    except (SystemExit, Exception) as failure:  # noqa: BLE001 — a history check never stops migrate
+        out(f'The check of new line types did not run: {str(failure)[:300]}')

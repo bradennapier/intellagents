@@ -101,7 +101,42 @@ class References(MediaBase):
         self.assertEqual(len(idb.media_refs(codex, self.folder)), 1)
 
 
+def queued(prompt, **attachment):
+    """A Claude Code queued_command attachment line: a message that reached the agent during its turn (docs/specs/app-shots)."""
+    return {'type': 'attachment', 'uuid': 'q-1', 'timestamp': '2026-11-19T10:00:00.000Z', 'sessionId': 's-1',
+            'attachment': {'type': 'queued_command', 'prompt': prompt, **attachment}}
+
+
+class QueuedReferences(MediaBase):
+    def test_human_mid_turn_prompts_name_files_and_other_senders_do_not(self):
+        self.attachment('thread-0001-aaaa')
+        text = t3_prompt(['thread-0001-aaaa'], self.folder)
+        human = [queued(text, origin={'kind': 'human'}, commandMode='prompt'), queued(text, commandMode='prompt'),
+                 queued([{'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': PNG_B64}},
+                         {'type': 'text', 'text': text}], commandMode='prompt')]
+        for obj in human:
+            self.assertEqual([r['key'] for r in idb.media_refs(obj, self.folder)], ['thread-0001-aaaa'])
+        others = [queued(text, origin={'kind': 'peer'}), queued(text, origin={'kind': 'coordinator'}, isMeta=True),
+                  queued(text, origin={'kind': 'task-notification'}, commandMode='task-notification'),
+                  queued(text, commandMode='task-notification'), queued(text, origin={'kind': 'a-later-kind'})]
+        for obj in others:
+            self.assertEqual(idb.media_refs(obj, self.folder), [])
+
+    def test_the_origin_rule_matches_the_views(self):
+        self.assertEqual(idb.queued_origin({'origin': {'kind': 'peer'}, 'commandMode': 'prompt'}), 'peer')
+        self.assertEqual(idb.queued_origin({'commandMode': 'task-notification'}), 'task-notification')
+        self.assertEqual(idb.queued_origin({'commandMode': 'prompt'}), 'human')
+        self.assertEqual(idb.queued_origin({'origin': {}}), 'human')
+
+
 class LineMedia(unittest.TestCase):
+    def test_mid_turn_prompt_blocks_follow_the_media_view_numbers(self):
+        image = {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': PNG_B64}}
+        for origin in ('human', 'peer'):
+            obj = queued([{'type': 'text', 'text': ''}, image], origin={'kind': origin})
+            self.assertEqual([(i, j, m) for i, j, m, _ in idb.line_media(obj)], [(1, 0, 'image/png')])
+        self.assertEqual(idb.line_media(queued('Only text.')), [])
+
     def test_claude_image_tool_result_and_document_follow_the_media_view_numbers(self):
         obj = {'message': {'content': [
             {'type': 'text', 'text': 'x'},
