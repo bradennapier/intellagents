@@ -457,6 +457,8 @@ export function createApp({
       // The display name, stored beside the ID on dashboard versions (app/server/dashboards-rest.ts accountName).
       req.explorerAccountName = account.username
       req.explorerAccountOrigin = identity.requestOrigin?.(req)
+      // Read by app/server/account.ts isInstallOwner. An identity module with no isOwner gives false (fail closed).
+      req.explorerInstallOwner = identity.isOwner?.(account.id) === true
       if (req.explorerAccountOrigin && req.headers.origin && req.headers.origin !== req.explorerAccountOrigin) {
         return send(res, 403, { error: 'Use the site where you signed in.' })
       }

@@ -42,11 +42,11 @@ async function fixture(t, moduleSource = FAKE_MODULE) {
   return { dir, aiModule, appDir }
 }
 
-async function start(t, moduleSource = FAKE_MODULE) {
+async function start(t, moduleSource = FAKE_MODULE, identity = testIdentity) {
   const files = await fixture(t, moduleSource)
   const errors = []
   const config = {
-    identity: testIdentity,
+    identity,
     queriesDir: files.dir,
     explorerPassword: EXPLORER_PASSWORD,
     clickhouseUrl: 'http://unused.invalid:8123',
@@ -140,6 +140,24 @@ test('only a personal session gives the Ask handler an account ID', async (t) =>
     (await call(app.base, '/api/ai/models', { headers, auth: basic('verified-user', EXPLORER_PASSWORD) })).json,
     { id: null },
   )
+})
+
+test('only the owner session tells the Ask handler that it is the install owner', async (t) => {
+  const echo = `export function handleAi(req, res) {
+    res.end(JSON.stringify({ owner: req.explorerInstallOwner ?? null }));
+  }`
+  const owner = await start(t, echo, { ...testIdentity, isOwner: (id) => id === 'verified-user' })
+  assert.deepEqual((await call(owner.base, '/api/ai/models')).json, { owner: true })
+  assert.deepEqual(
+    (await call(owner.base, '/api/ai/models', { auth: basic('verified-user', EXPLORER_PASSWORD) })).json,
+    { owner: null },
+  )
+  const other = await start(t, echo, { ...testIdentity, isOwner: (id) => id === 'owner@example.test' })
+  assert.deepEqual((await call(other.base, '/api/ai/models')).json, { owner: false })
+  const noRule = await start(t, echo)
+  assert.deepEqual((await call(noRule.base, '/api/ai/models')).json, { owner: false })
+  const asyncRule = await start(t, echo, { ...testIdentity, isOwner: async () => true })
+  assert.deepEqual((await call(asyncRule.base, '/api/ai/models')).json, { owner: false })
 })
 
 test('Ask requires login and same-origin headers for POST, PUT, PATCH and DELETE', async (t) => {
