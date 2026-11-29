@@ -5,7 +5,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react'
  * - Chrome text: "Failed to fetch dynamically imported module: <url>". Vite's CSS preload text: "Unable to preload CSS for <url>".
  * <agent>
  * - React.lazy keeps a rejected import for the life of the page. A remount of the same lazy component throws again at once, so the only recovery for this error is a page reload ({@link reloadPage}).
- * - Streamdown 2.7 has two module-level lazy chunks: the Mermaid block and the code block body (`node_modules/streamdown/dist/chunk-*.js`).
+ * - Streamdown 2.8 has two module-level lazy chunks: the Mermaid block and the code block body (`node_modules/streamdown/dist/chunk-*.js`).
  * </agent>
  */
 export function isChunkLoadError(error: unknown): boolean {
