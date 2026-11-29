@@ -108,7 +108,8 @@ export function ComparePage() {
             onChange={(value) => isDimension(value) && apply({ dim: value })}
             dimensions={DIMENSIONS}
             allowed={allowed}
-            explainDisabled
+            explainDisabled={catalog.isSuccess}
+            loading={catalog.isPending}
           />
         </label>
         <label htmlFor={ids.split} className="chart-select">
@@ -122,6 +123,7 @@ export function ComparePage() {
             allowed={allowed}
             noSplit
             exclude={state.dim}
+            loading={catalog.isPending}
           />
         </label>
         <label htmlFor={ids.top} className="chart-select">

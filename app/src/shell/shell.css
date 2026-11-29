@@ -920,6 +920,12 @@ kbd.key {
   color: var(--fg-subtle);
 }
 
+/* A select whose options still load (`GroupSelect` `loading`): quiet text and the `progress` cursor of a running query (`.view-button:disabled`). */
+:is(.filter-select, .menu-select)[aria-busy='true'] {
+  color: var(--fg-subtle);
+  cursor: progress;
+}
+
 :is(.filter-select, .menu-select)::picker(select) {
   max-block-size: min(60dvh, 28rem);
   min-inline-size: anchor-size(self-inline);

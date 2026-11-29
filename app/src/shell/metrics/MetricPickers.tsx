@@ -61,6 +61,11 @@ export interface GroupSelectProps {
   exclude?: string | undefined
   /** Appends "(not for this metric)" to a disabled option, as "Compare by" does. */
   explainDisabled?: boolean
+  /**
+   * True while the query catalog loads, so `allowed` is still empty.
+   * - The whole select is disabled and `aria-busy`, and no option is marked "(not for this metric)".
+   */
+  loading?: boolean
 }
 
 /** A dimension select for "Compare by", "Split each bar by", "Stack by" and "Biggest movers by" (the old `sync()`, `explorer/public/pages.js:338-356`). */
@@ -74,6 +79,7 @@ export function GroupSelect({
   noSplit = false,
   exclude,
   explainDisabled = false,
+  loading = false,
 }: GroupSelectProps) {
   return (
     <select
@@ -81,11 +87,13 @@ export function GroupSelect({
       name={name}
       className="menu-select"
       value={value}
+      disabled={loading}
+      aria-busy={loading || undefined}
       onChange={(event) => onChange(event.target.value)}
     >
       {noSplit ? <option value={NO_SPLIT}>{GROUP_LABELS[NO_SPLIT]}</option> : null}
       {dimensions.map((dimension) => {
-        const disabled = !allowed.has(dimension) || dimension === exclude
+        const disabled = !loading && (!allowed.has(dimension) || dimension === exclude)
         return (
           <option key={dimension} value={dimension} disabled={disabled}>
             {GROUP_LABELS[dimension] ?? dimension}
