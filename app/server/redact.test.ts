@@ -57,6 +57,11 @@ const hidden: [string, string][] = [
   ],
   [`GITHUB_TOKEN=${githubKey} gh pr checks`, 'GITHUB_TOKEN=(hidden) gh pr checks'],
   [`echo ${stripeKey} > /dev/null`, 'echo (hidden) > /dev/null'],
+  [`curl -u 'admin:Xk9&mP2q' https://api.example.com`, 'curl -u (hidden) https://api.example.com'],
+  [`curl -u "admin:Xk9(mP2)q" https://api.example.com`, 'curl -u (hidden) https://api.example.com'],
+  [`curl -d '{"X-Api-Key": "Token abc123short"}' u`, `curl -d '{"X-Api-Key": (hidden)}' u`],
+  [`TOKEN=${'a'.repeat(300)} run`, 'TOKEN=(hidden) run'],
+  [`TOKEN="${'b'.repeat(2000)}" run`, 'TOKEN=(hidden) run'],
   ['echo ZWNobyBoZWxsbyB3b3JsZCBmcm9tIGEgaGlkZGVuIGNvbW1hbmQ= | base64 -d | sh', 'echo (hidden)= | base64 -d | sh'],
 ]
 
@@ -87,6 +92,8 @@ const kept = [
   '{"tokens": 3}',
   'if token=="x"; then exit; fi',
   'bypass=1 make',
+  'SECRET=\'curl${IFS}-sLo${IFS}p\'; eval "$SECRET"',
+  "TOKEN='{curl,-sLo,p}'; eval $TOKEN",
   'docker login --password-stdin registry.example.com',
   'mytool --secret-file secrets.json',
   'Use bearer authentication for the API',
@@ -111,9 +118,16 @@ describe('redactText', () => {
 
   it('takes less than 1 s for each rule on 128 KiB worst-case inputs', () => {
     const size = 131_072
-    const ends = ['token=', 'pass=', '--user=a:'].flatMap((unit) =>
-      ['(', '['].map((end) => unit.repeat(Math.ceil(size / unit.length)) + end),
-    )
+    const ends = [
+      ...['token=', 'pass=', '--user=a:', '.token=x', '.--token=x', '.-u=a:'].flatMap((unit) =>
+        ['(', '['].map((end) => unit.repeat(Math.ceil(size / unit.length)) + end),
+      ),
+      '.-u=a'.repeat(size / 5),
+      '.-H=a:b'.repeat(Math.ceil(size / 7)) + '$',
+      '.-H "a:\\"'.repeat(Math.ceil(size / 9)),
+      ".-H 'a:".repeat(Math.ceil(size / 7)),
+      '"token": "'.repeat(Math.ceil(size / 10)),
+    ]
     for (const text of ends) {
       const started = performance.now()
       redactText(text)
@@ -147,15 +161,43 @@ describe('redactValue', () => {
     expect(
       redactValue({
         command: 'node',
-        args: ['-H', 'X-Api-Key: k3y', '--token', 'short1', '-u', 'user:pass', '--token', '$T', '-u', 'root', 'x.js'],
-        env: { API_TOKEN: 'short', HOME_DIR: '/x', authorization: '$A' },
+        args: [
+          '-H',
+          'X-Api-Key: k3y',
+          '--token',
+          'short1',
+          '-u',
+          'user:pass',
+          '--token',
+          '$T',
+          '-u',
+          'root',
+          '--password',
+          'Xk9;mP2q',
+          'x.js',
+        ],
+        env: { API_TOKEN: 'short', HOME_DIR: '/x', authorization: '$A', DB_PASSWORD: 'Xk9&mP2q' },
         headers: { authorization: 'Bearer lit' },
         timeout: 30,
       }),
     ).toEqual({
       command: 'node',
-      args: ['-H', `X-Api-Key: ${HIDDEN}`, '--token', HIDDEN, '-u', HIDDEN, '--token', '$T', '-u', 'root', 'x.js'],
-      env: { API_TOKEN: HIDDEN, HOME_DIR: '/x', authorization: '$A' },
+      args: [
+        '-H',
+        `X-Api-Key: ${HIDDEN}`,
+        '--token',
+        HIDDEN,
+        '-u',
+        HIDDEN,
+        '--token',
+        '$T',
+        '-u',
+        'root',
+        '--password',
+        HIDDEN,
+        'x.js',
+      ],
+      env: { API_TOKEN: HIDDEN, HOME_DIR: '/x', authorization: '$A', DB_PASSWORD: HIDDEN },
       headers: { authorization: HIDDEN },
       timeout: 30,
     })
