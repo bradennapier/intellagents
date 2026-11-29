@@ -163,6 +163,11 @@ after(async () => {
   if (server) await stop()
   await rm(directory, { recursive: true, force: true })
 })
+/**
+ * One HTTP request to the test server, on a new socket.
+ * - `agent: false`: the tests restart the server on the same port (`setAccess`). A kept-alive socket of the global agent then
+ *   points at the closed server, and the next request fails with "socket hang up".
+ */
 function request(origin, path, headers = {}, method = 'GET', via, body) {
   return new Promise((resolve, reject) => {
     http
@@ -170,6 +175,7 @@ function request(origin, path, headers = {}, method = 'GET', via, body) {
         (via ?? base) + path,
         {
           method,
+          agent: false,
           headers: {
             host: via ? new URL(origin).host : 'llm-stats.example.test',
             ...(origin === origins[1] && { 'x-explorer-origin': origin }),
