@@ -17,7 +17,7 @@ The owner sent an app shot while the agent worked, and the reader showed nothing
 None that block the work. The owner decides later:
 
 1. The Codex app shot format. No sample exists. The parser has one adapter per source, so a sample adds one adapter.
-2. Whether `async_hook_response` and `stop_hook_summary` lines show. The hook inventory work decides.
+2. Whether `async_hook_response` and `stop_hook_summary` lines show. The merged hook inventory (`idb.hook_runs`) reads only the `hook_*` attachments, so it shows neither.
 3. The unknown line type test reads the type names and counts of the local install, as the app tests read it. It reads no text. It skips when no install is set up.
 4. Whether to keep the T3 Code store capture (M7). It adds the app icon, the app ID and the capture time. The advisors called it optional.
 

@@ -76,6 +76,9 @@ def fixture_line(row, index):
         payload = {'type': subtype} if subtype else {}
         if line_type == 'response_item' and subtype == 'message':
             payload.update(role='user', content=[{'type': 'input_text', 'text': text}])
+        elif line_type == 'event_msg' and subtype == 'item_completed':
+            payload['item'] = {'type': 'McpToolCall', 'server': 't3-code', 'id': f'call-{index}', 'tool': 'thread_read', 'arguments': {},
+                               'status': 'completed', 'result': {'content': [{'type': 'text', 'text': text}]}}
         obj = {'type': line_type, 'payload': payload}
     return dict(ts='2026-11-20 10:00:00.000', host='fixture', harness=harness, profile='.claude' if harness == 'claude-code' else '.codex',
                 file_key=f'history-{index}', offset=index, session_id='history-fixture', copied=0,
