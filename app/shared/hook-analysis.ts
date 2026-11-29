@@ -66,7 +66,7 @@ export type HookAnalysisStatus = (typeof HookAnalysisStatus)[keyof typeof HookAn
 
 /** The `setting` keys of `ai.hook_settings`. */
 export const HookSetting = {
-  /** `enabled = 1`: an analysis that the owner account starts gets the stored script text. No row: off. */
+  /** `enabled = 1`: an analysis that an owner account starts gets the stored script text. No row: off. */
   SendScriptText: 'send_script_text',
 } as const
 
@@ -76,7 +76,7 @@ export const HookAnalysisError = {
   Failed: 'The model did not return an analysis.',
 } as const
 
-/** `GET` the install-wide hook analysis settings ({@link hookSettingsResponseSchema}). Only the owner account can `PUT` them (`app/server/hooks.ts`). */
+/** `GET` the install-wide hook analysis settings ({@link hookSettingsResponseSchema}). Only an owner account can `PUT` them (`app/server/hooks.ts`). */
 export const HOOK_SETTINGS_PATH = '/api/ai/hooks/settings'
 /** `POST` an analyze request (`app/server/hooks.ts`). */
 export const HOOK_ANALYZE_PATH = '/api/ai/hooks/analyze'
@@ -106,7 +106,7 @@ export type HookSettings = z.infer<typeof hookSettingsSchema>
 /** The `GET` response. */
 export const hookSettingsResponseSchema = z.strictObject({
   sendScriptText: z.boolean(),
-  /** True only for the owner account (`app/server/account.ts` `isInstallOwner`). For another account, `PUT` returns 403. */
+  /** True only for an owner account (`app/server/account.ts` `isInstallOwner`). For another account, `PUT` returns 403. */
   canChange: z.boolean(),
 })
 

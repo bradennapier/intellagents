@@ -564,6 +564,45 @@ test('the private config requires valid credentials and an exact email list for 
   assert.doesNotMatch(page, /Continue with Google/)
 })
 
+test('ownerEmails names the owner accounts by the email that their sign-in verified', async () => {
+  const { createIdentity } = await import('../../app/dist-server/identity.mjs')
+  for (const ownerEmails of [null, 'person@example.test', [''], ['@example.test'], [1]]) {
+    await assert.rejects(createIdentity({ ...legacy, ownerEmails, origins, directory }), /ownerEmails/)
+  }
+  const origin = origins[0]
+  /** The owner answer for a session that must sign in. */
+  const ownerOf = async (cookie) => {
+    const response = await request(origin, '/api/account', { cookie })
+    assert.equal(response.status, 200)
+    const { id } = await response.json()
+    assert.equal(identity.permitsAccount(id), true)
+    return identity.isOwner(id)
+  }
+  try {
+    for (const [config, options, expected] of [
+      [{ ...legacy, ownerEmails: [' PERSON@example.test '] }, {}, true],
+      [{ ...dual, ownerEmails: ['person@example.test'] }, {}, true],
+      [{ ...dual, ownerEmails: ['person@example.test'] }, { provider: 'google' }, true],
+      [{ ...legacy, ownerEmails: ['another@example.test'] }, {}, false],
+      [{ ...legacy, ownerEmails: [] }, {}, false],
+      [legacy, {}, false],
+    ]) {
+      await restart(config)
+      assert.equal(await ownerOf(sessionCookie(await login(origin, options))), expected)
+    }
+    await restart({ ...legacy, ownerEmails: ['person@example.test'] })
+    // A display name is not a verified email, and a login name such as person@github is not an exact address.
+    for (const claims of [
+      { sub: 'no-email-person', email: undefined, preferred_username: 'person@example.test' },
+      { sub: 'login-name-person', email: 'person@github', preferred_username: 'person@example.test' },
+    ]) {
+      assert.equal(await ownerOf(sessionCookie(await login(origin, { claims }))), false)
+    }
+  } finally {
+    await restart(legacy)
+  }
+})
+
 test('both origins admit separate Google and Tailscale accounts only for a permitted signed email', async () => {
   await restart(dual)
   const db = new DatabaseSync(join(directory, 'intelligents-auth.sqlite'), { readOnly: true })
@@ -866,6 +905,16 @@ test('server.mjs loads a Google-only file and enforces its top-level allowedEmai
     assert.doesNotMatch(page, /Tailscale/)
     const denied = await productionServer(t, { additionalProviders: [google], allowedEmails: ['another@example.test'] })
     assert.equal((await originalFetch(denied + '/api/account', { headers: { cookie } })).status, 401)
+    const owned = await productionServer(t, {
+      additionalProviders: [google],
+      allowedEmails,
+      ownerEmails: allowedEmails,
+    })
+    assert.deepEqual(await (await originalFetch(owned + '/api/account', { headers: { cookie } })).json(), expected)
+    await assert.rejects(
+      productionServer(t, { additionalProviders: [google], allowedEmails, ownerEmails: ['@example.test'] }),
+      /exited/,
+    )
   } finally {
     await restart(legacy)
   }
@@ -928,7 +977,12 @@ test('Google One Tap preserves the approved account through a broker session or 
   const audience = '12345-fixture.apps.googleusercontent.com'
   const email = 'one.tap@gmail.com'
   const newEmail = 'another.tap@gmail.com'
-  const config = { additionalProviders: [google], allowedEmails: [email, newEmail], googleOneTapClientId: audience }
+  const config = {
+    additionalProviders: [google],
+    allowedEmails: [email, newEmail],
+    ownerEmails: [newEmail],
+    googleOneTapClientId: audience,
+  }
   await restart(config)
   const fromApp = createRequire(new URL('../../app/package.json', import.meta.url))
   const { createServer } = await import(pathToFileURL(fromApp.resolve('vite', { conditions: ['import'] })).href)
@@ -1030,6 +1084,9 @@ test('Google One Tap preserves the approved account through a broker session or 
     const separate = await account(session(created))
     assert.notEqual(separate.id, previous.id)
     assert.equal(separate.username, newEmail)
+    // Only One Tap admits the separate account, so only its saved One Tap address can make it an owner.
+    assert.equal(identity.isOwner(separate.id), true)
+    assert.equal(identity.isOwner(previous.id), false)
     assert.equal(
       (await login(site, { provider: 'google', claims: { email: newEmail, sub: 'other-broker' } }, via)).status,
       401,

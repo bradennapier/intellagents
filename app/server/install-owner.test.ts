@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.mock('./google-one-tap-client.js?auth-client', () => ({ default: '' }))
 
 import { createIdentity } from './explorer-identity'
-import { setupTokenName } from './local-sign-in'
+import { localOwnerEmail, setupTokenName } from './local-sign-in'
 
 const HOST = 'localhost:5240'
 const ORIGIN = `http://${HOST}`
@@ -102,23 +102,60 @@ describe('install owner', () => {
     }
   })
 
-  it('does not exist in the OIDC mode, also for a password account from an earlier local install', async () => {
+  it('does not exist in the OIDC mode without an owner list, also for a password account from an earlier local install', async () => {
     const directory = folder()
     const local = await setUpLocalOwner(directory)
     local.identity.close()
-    const oidc = await createIdentity({
-      issuer: 'https://idp.example.test/app',
-      clientId: 'explorer-test',
-      secret: 'invented-secret',
-      allowedEmails: ['person@example.test'],
-      origins: ['https://stats.example.test'],
-      directory,
-    })
-    try {
-      expect(oidc.isOwner(local.ownerId)).toBe(false)
-      expect(oidc.isOwner('person@example.test')).toBe(false)
-    } finally {
-      oidc.close()
+    for (const ownerEmails of [undefined, [localOwnerEmail]]) {
+      const oidc = await oidcIdentity(directory, { allowedEmails: ['person@example.test'], ownerEmails })
+      try {
+        expect(oidc.isOwner(local.ownerId)).toBe(false)
+        expect(oidc.isOwner('person@example.test')).toBe(false)
+      } finally {
+        oidc.close()
+      }
+    }
+  })
+
+  it('in the OIDC mode, is an email setup account whose verified address is on ownerEmails', async () => {
+    const directory = folder()
+    const address = 'enrolled.person@gmail.com'
+    const first = await oidcIdentity(directory, { allowedEmails: [address] })
+    first.close()
+    const db = new DatabaseSync(join(directory, 'intelligents-auth.sqlite'))
+    db.exec(`
+      INSERT INTO user (id, name, email, emailVerified, createdAt, updatedAt)
+        VALUES ('enrolled-user', '${address}', 'enrolled-user@users.invalid', 1, datetime('now'), datetime('now'));
+      INSERT INTO email_owner (userId, email) VALUES ('enrolled-user', '${address}');
+    `)
+    db.close()
+    for (const [config, expected] of [
+      [{ allowedEmails: [address], ownerEmails: [' Enrolled.Person@gmail.com '] }, true],
+      [{ allowedEmails: [address], ownerEmails: ['another.person@gmail.com'] }, false],
+      [{ allowedEmails: ['person@example.test'], ownerEmails: [address] }, false],
+    ] as const) {
+      const identity = await oidcIdentity(directory, config)
+      try {
+        expect(identity.isOwner('enrolled-user')).toBe(expected)
+      } finally {
+        identity.close()
+      }
     }
   })
 })
+
+/** An OIDC install with an invented Tailscale-style provider. It needs no network until a sign-in starts. */
+function oidcIdentity(
+  directory: string,
+  config: { allowedEmails: readonly string[]; ownerEmails?: readonly string[] | undefined },
+) {
+  return createIdentity({
+    issuer: 'https://idp.example.test/app',
+    clientId: 'explorer-test',
+    secret: 'invented-secret',
+    allowedEmails: [...config.allowedEmails],
+    ...(config.ownerEmails && { ownerEmails: [...config.ownerEmails] }),
+    origins: ['https://stats.example.test'],
+    directory,
+  })
+}

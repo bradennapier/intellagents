@@ -3,7 +3,7 @@
 -- idb.hook_runs_mv write to these tables.
 -- - idb.hooks: one row per unique hook version (body: stack/sql/mv/hooks.sql). bin/idb (hook inventory) computes version_id and hook_id.
 --   script_text holds the script that the hook runs (local files only, at most 128 KiB). It reaches a model only through the
---   hook analysis when its setting is on (ai.hook_settings) and the owner account starts the analysis, or when a person or an agent reads it.
+--   hook analysis when its setting is on (ai.hook_settings) and an owner account starts the analysis, or when a person or an agent reads it.
 -- - idb.hook_sources: each place that configures a hook (body: stack/sql/mv/hook_sources.sql). active = 0 is a removed hook.
 -- - idb.hook_runs: one row per recorded Claude Code hook run, with its whole command (body: stack/sql/mv/hook_runs.sql).
 --   A run can be in the MV output and in the fill of migrate, so read it with FINAL.

@@ -66,6 +66,11 @@ export function createEnrollment(
       const address = store.ownerEmail(userId)
       return address === undefined ? undefined : invited.has(address)
     },
+    /** The address that email setup verified for this account, while `allowedEmails` still invites it. Else undefined. */
+    verifiedEmail(userId: string): string | undefined {
+      const address = store.ownerEmail(userId)
+      return address !== undefined && invited.has(address) ? address : undefined
+    },
     async handle(req: IncomingMessage, res: ServerResponse, url: URL, readJson: () => Promise<unknown>) {
       const { origin, pathname: path } = url
       const token = tokenFor(origin)
