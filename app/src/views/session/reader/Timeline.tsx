@@ -68,7 +68,7 @@ import {
   turnRowSchema,
   type TurnText,
 } from './timeline-model'
-import { AgentCard, EventCard, eventTitle, LegendCard, type PageInfo, TurnCard } from './TimelineCards'
+import { AgentCard, AgentList, EventCard, eventTitle, LegendCard, type PageInfo, TurnCard } from './TimelineCards'
 import { PAGE_SIZE, pageCount, parseRows, type TranscriptWindow } from './transcript-model'
 import './timeline.css'
 
@@ -100,6 +100,9 @@ const CardId = {
   Legend: 'tl-legend',
   LegendButton: 'tl-legend-button',
 } as const
+
+/** The id of a merged icon's list ({@link AgentList}). */
+const listId = (key: string) => `tl-list-${key}`
 
 /**
  * Runs a rail query through the shared QueryClient.
@@ -666,6 +669,21 @@ function Rail({
               pages={pageInfo}
             />
           ) : null}
+          {agents?.marks
+            .filter((mark) => mark.events.length > 1)
+            .map((mark) => (
+              <AgentList
+                key={mark.key}
+                id={listId(mark.key)}
+                mark={mark}
+                node={node}
+                routeId={routeId}
+                defaultNode={defaultNode}
+                start={start}
+                subagents={subagents}
+                onJump={jump}
+              />
+            ))}
         </>
       ) : null}
     </nav>
@@ -782,7 +800,8 @@ interface AgentIconProps {
 /**
  * An icon of the subagent column: a filled bot badge in the agent type color for subagents, an outlined workflow badge in the workflow blue for a Workflow run (the tree drawer's run icon). A merged icon carries the count.
  * - One subagent or one Workflow run with a tree node: a real link to it (`?node=`: the transcript, or the workflow view), so Cmd or Ctrl click opens a new tab.
- * - A merged icon, or a run that the tree does not hold: a button that jumps to the first call, like the other marks.
+ * - A merged icon: a button that opens its list of runs ({@link AgentList}), each with a link to its call.
+ * - A run that the tree does not hold: a button that jumps to its call, like the other marks.
  */
 const AgentIcon = memo(function AgentIcon({
   mark,
@@ -854,6 +873,17 @@ const AgentIcon = memo(function AgentIcon({
       : first.kind === EventKind.Workflow
         ? `Workflow run ${first.text || ''}`.trim()
         : `Subagent ${first.label || spawnType(first, subagents)}`
+  if (count > 1)
+    return (
+      <button
+        type="button"
+        aria-label={`${label}, ${partsText(mark.n, mark.last)}. Opens a list.`}
+        popoverTarget={listId(mark.key)}
+        {...shared}
+      >
+        {icon}
+      </button>
+    )
   return (
     <button
       type="button"
