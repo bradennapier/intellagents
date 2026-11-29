@@ -141,7 +141,7 @@ function useSummary(data: PageData): Stat[] {
 /**
  * The Charts page: 9 charts of live saved queries (`queries/chart_*.sql`, `shell_failures.sql`) with the global filters.
  * - The filter bar and its Origin control are the page controls. The chart toggles are typed search params (`search.ts`).
- * - Every query runs behind one {@link QueryQueue}. Each chart has its own loading, error and empty state ({@link LiveChart}).
+ * - Every query runs behind the {@link QueryQueue} of the current filters (`useFilterQueue`). Each chart has its own loading, error and empty state ({@link LiveChart}).
  */
 export function GalleryPage() {
   const queue = useFilterQueue(CHART_QUERIES, CHART_QUERY_LIMIT)

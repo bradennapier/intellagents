@@ -35,7 +35,7 @@ export const HOME_QUERY_LIMIT = 5
 
 /**
  * The gate behind {@link useQueuedQuery}: a slot may run when fewer than `limit` slots before it in `order` still wait or run.
- * - Home ({@link HOME_SLOTS}, {@link HOME_QUERY_LIMIT}) and Charts (`gallery/data.ts` `ChartQuery`, `CHART_QUERY_LIMIT`) each make one.
+ * - Home ({@link HOME_SLOTS}, {@link HOME_QUERY_LIMIT}) and Charts (`gallery/data.ts` `ChartQuery`, `CHART_QUERY_LIMIT`) each make one for each filter state ({@link useFilterQueue}).
  * - A slot that has not reported yet counts as waiting, so the first render never starts every query at once.
  * - So every slot must have a mounted user on its page, also when its query is off. An off query reports "not pending".
  */
@@ -97,7 +97,7 @@ export interface SlotState {
 
 /**
  * True while a slot holds a place in its queue: it waits or runs. A failed, missing or settled query holds no place.
- * - A wanted slot that the queue does not allow yet waits, also with cached data: when it is allowed, stale data refetches. Before this rule, gated slots with stale cache counted as settled, and they all started at once on a revisit of Home (spec follow-ups-and-hook-hardening, item D).
+ * - A wanted slot that the queue does not allow yet waits, also with cached data: when it is allowed, stale data refetches. So gated slots with stale cache do not all start at once on a revisit (spec follow-ups-and-hook-hardening, item D).
  */
 export function slotPending(slot: SlotState): boolean {
   const settled = slot.failed || slot.missing || (slot.data && !slot.placeholder && !slot.fetching)
@@ -106,7 +106,8 @@ export function slotPending(slot: SlotState): boolean {
 
 /**
  * A {@link QueryQueue} for each state of the global filters (the URL filters), for a page provider.
- * - A filter change changes the keys of the queries. A new queue counts each slot as waiting again, so the page starts at most `limit` queries, as on a first load. One queue for the page life kept the old "settled" reports, and each slot started at once.
+ * - A filter change changes the keys of the queries. A new queue counts each slot as waiting again, so the page starts at most `limit` queries, as on a first load. A queue that lives as long as the page keeps the "settled" reports of the old filters, and each slot starts at once.
+ * - <agent>`filterState` is the cache key of the `useMemo`, although the factory does not read it. Keep it in the dependency list, also when a lint rule calls it unnecessary.</agent>
  * - The key is the JSON of the filters, not the minute-rounded bounds, so the queue stays the same while the URL stays the same.
  */
 export function useFilterQueue<Slot extends string>(order: readonly Slot[], limit: number): QueryQueue<Slot> {

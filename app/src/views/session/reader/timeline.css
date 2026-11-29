@@ -662,10 +662,12 @@
  * The list of a merged subagent icon (`AgentList`): a popover beside the rail, with one link per run.
  * - Its implicit anchor is the icon (`popovertarget`). It takes the pointer, unlike the cards, because its links are targets.
  * - The surface comes from `shell/overlay.css` (`overlay-surface`).
+ * - `max-block-size: 100%` keeps the box inside its area, so it never overflows and no fallback runs on overflow. `most-block-size` picks the side with more room first, as `.hovercard` does: an icon near the window bottom opens its list upward.
  */
 .tl-list {
   position-area: inline-start span-block-end;
   position-try-fallbacks: flip-block, flip-inline;
+  position-try-order: most-block-size;
   inset: auto;
   box-sizing: border-box;
   inline-size: min(22rem, 100vw - 2rem);
