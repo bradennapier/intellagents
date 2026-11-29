@@ -1873,6 +1873,13 @@ class HookInventory(unittest.TestCase):
         rows = [json.loads(raw) for payload in self.posted for raw in payload.decode().splitlines()]
         return sent, bad, rows
 
+    def test_token_pattern_matches_app(self):
+        """The marker and the path segment rule of clean_handler are copies in app/shared/redact.ts (spec follow-ups-and-hook-hardening)."""
+        source = (ROOT / 'app/shared/redact.ts').read_text()
+        self.assertEqual(re.search(r"export const HIDDEN = '([^']*)'", source).group(1), idb.HIDDEN)
+        self.assertEqual(re.search(r'export const SEGMENT_TOKEN_PATTERN = String\.raw`([^`]*)`', source).group(1),
+                         idb.SEGMENT_TOKEN_PATTERN)
+
     def test_collector_pattern_equals_the_transcript_view(self):
         literal = re.search(r"match\(hook_command, '((?:[^'\\]|\\.)*)'\) AS collector_hook", (ROOT / 'stack/sql/mv/parts.sql').read_text())
         self.assertEqual(re.sub(r'\\(.)', r'\1', literal.group(1)), idb.COLLECTOR_HOOK_PATTERN)

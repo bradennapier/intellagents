@@ -327,7 +327,7 @@ describe('the model call', () => {
     expect(options.outputSchema).toBeDefined()
   })
 
-  it('sends the command line and the script text as they are stored', async () => {
+  it('hides the literal secret values of the command line and the script text, and keeps the rest', async () => {
     /** An invented key, built at run time. */
     const key = ['example', 'literal', 'key', '0123456789'].join('-')
     vi.mocked(chat).mockResolvedValueOnce(output as never)
@@ -343,8 +343,9 @@ describe('the model call', () => {
     await runHookModel({} as AnyTextAdapter, facts, v(1), new AbortController())
     const options = vi.mocked(chat).mock.lastCall![0] as unknown as { messages: { content: string }[] }
     const content = options.messages[0]!.content
-    expect(content).toContain(`Bearer ${key}`)
-    expect(content).toContain(`API_KEY=${key}`)
+    expect(content).not.toContain(key)
+    expect(content).toContain("-H 'Authorization: (hidden)' https://hooks.example.net/x")
+    expect(content).toContain('API_KEY=(hidden) ./sync.sh')
   })
 })
 
