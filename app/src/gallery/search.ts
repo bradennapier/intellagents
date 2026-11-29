@@ -63,19 +63,32 @@ export const ShellCause = {
   Timeout: 'Timeout',
   /** A Claude Code call with no exit code: a permission rule, a hook, the user or a guard stopped it. Group {@link FailureGroup.NotErrors}. */
   NoExitCode: 'No exit code: blocked or stopped',
-  /** grep, rg, diff, cmp or test with exit code 1: an expected negative result. Group {@link FailureGroup.NotErrors}. */
+  /**
+   * A zsh error with exit code 1.
+   * - An unquoted word that starts with `=`, for example `====`: zsh looks it up as a command and stops the whole command list.
+   * - A glob with no match: zsh skips that command and runs the next one.
+   */
+  ShellQuoting: 'Shell quoting or glob',
+  /**
+   * grep, rg, diff, cmp or test with exit code 1: an expected negative result. Group {@link FailureGroup.NotErrors}.
+   * - A second rule near the end gives this cause to a chain whose last program is one of them, when no text rule matched.
+   */
   NoMatch: 'No match or difference',
   CommandNotFound: 'Command not found',
   TestFailure: 'Test failure',
   TypeOrBuild: 'Type or build error',
   LintOrFormat: 'Lint or format',
   GitRefused: 'Git refused',
+  /** The computer refused a process, a file, disk space or memory, for example "fork failed: resource temporarily unavailable". */
+  ResourceLimit: 'Resource limit',
   PermissionDenied: 'Permission denied',
   PathMissing: 'Path missing',
   Network: 'Network or service',
   ScriptError: 'Script error',
   Killed: 'Killed or stopped',
   SyntaxOrUsage: 'Syntax or usage',
+  /** The output holds no text other than an "Exit code N" line, so the command has no example line. */
+  NoErrorText: 'No error text',
   /** No rule matched. The example lines are the only help. */
   Other: 'Other',
 } as const
