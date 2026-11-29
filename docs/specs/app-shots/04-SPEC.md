@@ -228,7 +228,7 @@
 - `widgets.tsx`: `useLoadForFind` moves here from `parts.tsx`, unchanged, so `NotePart` can use it with no import cycle.
 - `parts.tsx` (small edits):
   - `PartView` sends a `note` part to `NotePart`.
-  - The prompt card of a `queued:human` part gets the chip "Sent while the agent worked", an HTML tip with no `title` attribute.
+  - The prompt card of a `queued:human` part gets the chip "Sent while the agent worked": a plain badge, whose text says all, with no tip and no `title` attribute.
   - An empty user text part follows a pure rule in `history-kinds.ts`, `emptyPromptView(row, group)`:
     - When the part anchors the images of its message, it renders the prompt card with the images, and the chip for a mid-turn message.
     - When the images of its message show at another part, the `TurnList` filter skips the row (`parts.tsx:2425`), so no empty item stays.
