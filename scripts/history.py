@@ -15,7 +15,7 @@ HARNESSES = ('claude-code', 'codex')
 class Handling:
     """The `handling` column of the registry."""
     PART = 'part'  # a transcript part shows the line (stack/sql/mv/parts.sql)
-    OTHER = 'other'  # another table or query reads the line; the reason names it
+    OTHER = 'other'  # another table or query reads the line. The reason names it.
     SKIP = 'skip'  # not history: the reason says why
 
 
@@ -37,7 +37,11 @@ def history_types():
     """The registry rows, as dicts with harness, line_type, subtype, handling and reason. Lines that start with # are notes."""
     lines = [line for line in REGISTRY.read_text(encoding='utf-8').splitlines() if line and not line.startswith('#')]
     header = lines[0].split('\t')
-    return [dict(zip(header, line.split('\t'))) for line in lines[1:]]
+    rows = [line.split('\t') for line in lines[1:]]
+    for fields in rows:
+        if len(fields) != len(header):
+            raise ValueError(f'{REGISTRY.name}: a row needs {len(header)} tab-separated fields: {fields[:3]}')
+    return [dict(zip(header, fields)) for fields in rows]
 
 
 def registry_keys():
@@ -120,7 +124,8 @@ GROUP BY harness, line_type, subtype ORDER BY lines DESC {limit} FORMAT JSONEach
 
 def after_views(query, out=print):
     """The history steps of `migrate`, after its view loop (docs/specs/app-shots D5). Never raises: each step prints a note when it fails.
-    - Warns about the line types of the last 7 days that the registry does not name, with a 10 s read limit."""
+    - Warns about the line types of the last 7 days that the registry does not name, with a 10 s read limit.
+    - Runs the one-time backfill (`backfill`)."""
     try:
         unknown = unknown_types(query, days=7, limit_seconds=10)
         if unknown:
@@ -128,3 +133,86 @@ def after_views(query, out=print):
                 + ', '.join(f"{g['harness']} {g['line_type']} {g['subtype']} ({g['lines']} lines)".replace('  ', ' ') for g in unknown))
     except (SystemExit, Exception) as failure:  # noqa: BLE001 — a history check never stops migrate
         out(f'The check of new line types did not run: {str(failure)[:300]}')
+    try:
+        backfill(query, out=out)
+    except (SystemExit, Exception) as failure:  # noqa: BLE001 — the next migrate tries again
+        out(f'The history parts of stored lines are not filled yet. The next ./intellagents up tries again. {str(failure)[:300]}')
+
+
+BACKFILL_STEP = 'history-parts-1'
+"""The name of the one-time backfill in idb.backfills. A later change to the backfill types needs a new name, so it runs again."""
+BACKFILL_TYPES = {
+    ('claude-code', 'attachment'): ('queued_command', 'file', 'edited_text_file', 'opened_file_in_ide', 'compact_file_reference', 'nested_memory',
+                                    'plan_mode', 'plan_mode_exit', 'plan_file_reference', 'diagnostics', 'task_status', 'skill_mention',
+                                    'dynamic_skill', 'goal_status', 'unknown_command_fallback', 'ultra_effort_enter', 'ultra_effort_exit',
+                                    'ultrathink_effort', 'auto_mode_exit'),
+    ('claude-code', 'system'): ('local_command', 'away_summary', 'informational', 'api_error', 'model_refusal_fallback',
+                                'model_refusal_no_fallback', 'scheduled_task_fire', 'agents_killed'),
+    ('codex', 'compacted'): ('',),
+    ('codex', 'event_msg'): ('thread_rolled_back', 'error'),
+}
+"""The line types of the 3 parts.sql blocks of docs/specs/app-shots: the lines that the one-time backfill reads."""
+
+
+def backfill_filter():
+    """A SQL condition on a raw line that keeps the lines of BACKFILL_TYPES. The names are constants of this file, not data."""
+    quoted = lambda names: '(' + ', '.join(f"'{name}'" for name in names) + ')'
+    a, s, e = BACKFILL_TYPES[('claude-code', 'attachment')], BACKFILL_TYPES[('claude-code', 'system')], BACKFILL_TYPES[('codex', 'event_msg')]
+    return (f"((harness = 'claude-code' AND ((JSONExtractString(line, 'type') = 'attachment' AND JSONExtractString(line, 'attachment', 'type') IN {quoted(a)})"
+            f" OR (JSONExtractString(line, 'type') = 'system' AND JSONExtractString(line, 'subtype') IN {quoted(s)})))"
+            f" OR (harness = 'codex' AND (JSONExtractString(line, 'type') = 'compacted'"
+            f" OR (JSONExtractString(line, 'type') = 'event_msg' AND JSONExtractString(line, 'payload', 'type') IN {quoted(e)}))))")
+
+
+def view_body(name, source):
+    return (ROOT / f'stack/sql/mv/{name}.sql').read_text().replace('__SRC__', source)
+
+
+def view_columns(query, name):
+    """The output columns of a view body, in order. INSERT ... SELECT matches columns by position, so the inserts name them."""
+    return [line.split('\t')[0] for line in query(f'DESCRIBE TABLE ({view_body(name, "(SELECT * FROM idb.raw_lines LIMIT 0)")})').splitlines() if line]
+
+
+def backfill_queries(parts_columns, media_columns, raw='idb.raw_lines', parts='idb.parts', media='idb.media'):
+    """The statements of one backfill batch: the lines of BACKFILL_TYPES of one host ({host:String}) and one file bucket ({bucket:UInt8}).
+    - A temporary table holds the batch lines once. The parts insert and the media insert read it.
+    - Each insert leaves out the keys that exist, so a second run adds no row. The key sets read only the sessions and lines of the batch.
+    - The tests point raw, parts and media at temporary tables."""
+    keys = "session_id IN (SELECT session_id FROM history_batch) AND (file_key, offset) IN (SELECT file_key, offset FROM history_batch)"
+    pcols, mcols = ', '.join(parts_columns), ', '.join(media_columns)
+    return [
+        'DROP TEMPORARY TABLE IF EXISTS history_batch',
+        'CREATE TEMPORARY TABLE history_batch AS idb.raw_lines ENGINE = Memory',
+        f'INSERT INTO history_batch SELECT * FROM {raw} FINAL WHERE host = {{host:String}} AND cityHash64(file_key) % 32 = {{bucket:UInt8}} AND {backfill_filter()}',
+        f'INSERT INTO {parts} ({pcols}) SELECT {pcols} FROM ({view_body("parts", "history_batch")}) '
+        f'WHERE (session_id, host, file_key, offset, part_index) NOT IN (SELECT session_id, host, file_key, offset, part_index FROM {parts} WHERE {keys})',
+        f'INSERT INTO {media} ({mcols}) SELECT {mcols} FROM ({view_body("media", "history_batch")}) '
+        f'WHERE (session_id, host, file_key, offset, part_index, item_index) NOT IN '
+        f'(SELECT session_id, host, file_key, offset, part_index, item_index FROM {media} WHERE {keys})',
+        'DROP TEMPORARY TABLE IF EXISTS history_batch',
+    ]
+
+
+def backfill_done(query):
+    return query('SELECT count() FROM idb.backfills FINAL WHERE name = {name:String}', params={'name': BACKFILL_STEP}).strip() not in ('', '0')
+
+
+def mark_backfill_done(query):
+    query('INSERT INTO idb.backfills (name) VALUES ({name:String})', params={'name': BACKFILL_STEP})
+
+
+def backfill(query, force=False, out=print):
+    """Makes the parts and media rows of the BACKFILL_TYPES lines that an install stored before the 3 parts.sql blocks existed.
+    - Runs once per install: the row BACKFILL_STEP in idb.backfills records that it finished. force runs it again.
+    - Works in batches by host and 32 file buckets, as `stack.py rebuild` does. Each batch is one call of `query` (one session).
+    - An error stops it with no marker, so the next run starts again. The inserts leave out the keys that exist."""
+    if not force and backfill_done(query):
+        return False
+    statements = backfill_queries(view_columns(query, 'parts'), view_columns(query, 'media'))
+    hosts = [line for line in query("SELECT DISTINCT host FROM idb.raw_lines WHERE harness IN ('claude-code', 'codex') ORDER BY host").splitlines() if line]
+    for host in hosts:
+        for bucket in range(32):
+            query(';\n'.join(statements), params={'host': host, 'bucket': bucket})
+        out(f'History parts: filled the stored lines of {host}.')
+    mark_backfill_done(query)
+    return True

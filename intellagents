@@ -12,7 +12,7 @@
   ./intellagents update             get the latest version and restart
   ./intellagents uninstall          stop collection and remove the containers (add --delete-data to remove the data)
 
-Maintenance: migrate, rebuild, backfill-media, backfill-hooks, check-access, sql "QUERY".
+Maintenance: migrate, rebuild, backfill-media, backfill-hooks, backfill-history, check-access, sql "QUERY".
 Needs Docker with Compose v2 and Python 3.9 or later. Standard library only.
 """
 import argparse
@@ -377,7 +377,7 @@ def maintenance(args):
         print(stack.sql(args.query, args.format), end='')
     else:
         {'migrate': stack.migrate, 'rebuild': stack.rebuild, 'backfill-media': stack.backfill_media,
-         'backfill-hooks': stack.backfill_hooks, 'check-access': stack.check_access}[args.command](args)
+         'backfill-hooks': stack.backfill_hooks, 'backfill-history': stack.backfill_history, 'check-access': stack.check_access}[args.command](args)
 
 
 def main():
@@ -408,7 +408,7 @@ def main():
     p = sub.add_parser('uninstall', help='stop collection and remove the containers')
     p.add_argument('--delete-data', action='store_true')
     p.set_defaults(func=uninstall)
-    for name in ('migrate', 'rebuild', 'backfill-media', 'backfill-hooks', 'check-access'):
+    for name in ('migrate', 'rebuild', 'backfill-media', 'backfill-hooks', 'backfill-history', 'check-access'):
         sub.add_parser(name, help=argparse.SUPPRESS).set_defaults(func=maintenance)
     p = sub.add_parser('sql', help=argparse.SUPPRESS)
     p.add_argument('query')

@@ -215,3 +215,35 @@ class HistoryStepsTest(unittest.TestCase):
         source = inspect.getsource(stack.migrate)
         self.assertEqual(source.count('history.after_views(sql)'), 1)
         self.assertLess(source.index('for name in MVS:'), source.index('history.after_views(sql)'))
+
+
+class RebuildMarkerTest(unittest.TestCase):
+    """rebuild refills every part, so it writes the marker of the history backfill (docs/specs/app-shots D6)."""
+
+    def run_rebuild(self, fail_marker=False):
+        calls, printed = [], []
+
+        def fake_sql(query, fmt=None, params=None):
+            calls.append(query)
+            if fail_marker and query.startswith('INSERT INTO idb.backfills'):
+                raise SystemExit('ClickHouse error: UNKNOWN_TABLE')
+            return 'ts\tString\n' if query.startswith('DESCRIBE') else ''
+        saved = stack.sql
+        stack.sql = fake_sql
+        try:
+            import contextlib, io
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                stack.rebuild(None)
+            printed.append(out.getvalue())
+        finally:
+            stack.sql = saved
+        return calls, printed[0]
+
+    def test_rebuild_writes_the_marker(self):
+        calls, _ = self.run_rebuild()
+        self.assertTrue(calls[-1].startswith('INSERT INTO idb.backfills'))
+
+    def test_a_missing_marker_table_prints_a_note(self):
+        _, printed = self.run_rebuild(fail_marker=True)
+        self.assertIn('The history backfill marker is not written', printed)

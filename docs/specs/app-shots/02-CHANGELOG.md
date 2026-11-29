@@ -77,3 +77,5 @@ Decision-level history for this spec. Append only.
   - Cut lines use `truncated = 1`.
   - Smaller fixes: the parameter name `query`, `as const` objects, row 23, the D10 file list and the evidence totals.
 - 2026-11-28 — Approach: no dex task graph. Its `.dex/` folder is not in `.gitignore`. 05-EXEC.md carries the plan.
+- 2026-11-29 — Owner steering: do not over-engineer, and gate reviews on P0 and P1 findings only. Minor review findings are fixed when cheap and are not re-reviewed.
+- 2026-11-29 — M3 upgrade check on the test install: 41 invented old lines of the 30 types made 40 parts once (29 notes, 8 queued parts, 3 Claude Code and 1 Codex message parts). The notes-only file became a session row, and the marker row exists. A forced second backfill left every count the same. The invented queued image made no media row, because the invented line was not compact JSON and the media prefilter matches the compact form that Claude Code writes. The DB test covers the backfill media path.

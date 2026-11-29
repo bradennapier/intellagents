@@ -116,3 +116,7 @@ CREATE TABLE IF NOT EXISTS idb.workflow_events (
 ALTER TABLE idb.parts ADD COLUMN IF NOT EXISTS worktree LowCardinality(String), ADD COLUMN IF NOT EXISTS tickets Array(String), ADD COLUMN IF NOT EXISTS pr_refs Array(String), ADD COLUMN IF NOT EXISTS ticket_mentions Array(String);
 ALTER TABLE idb.usage ADD COLUMN IF NOT EXISTS worktree LowCardinality(String), ADD COLUMN IF NOT EXISTS git_branch String;
 ALTER TABLE idb.agents ADD COLUMN IF NOT EXISTS worktree LowCardinality(String), ADD COLUMN IF NOT EXISTS git_branch String;
+
+-- One row for each one-time data step that migrate finished (scripts/history.py). A row named history-parts-1 means that the parts and
+-- media of the history line types of docs/specs/app-shots exist for the lines stored before them. Delete the row to run the step again.
+CREATE TABLE IF NOT EXISTS idb.backfills (name String, done_at DateTime64(3) DEFAULT now64(3)) ENGINE = ReplacingMergeTree(done_at) ORDER BY name;
