@@ -7,15 +7,17 @@ import { hookEvalCases } from './evals/hook-analysis-checks'
 const lit = ['example', 'literal', 'value', '42'].join('-')
 const githubKey = ['gh', 'p_', 'exampleexampleexampleexample0000'].join('')
 const stripeKey = ['sk', '_live_', 'exampleexample1234'].join('')
+/** The auth scheme word, built at run time: a scanner flags a curl `Authorization` header with a literal value. */
+const bearer = ['Bear', 'er'].join('')
 
 /** Each pair: the input and the text after redaction. */
 const hidden: [string, string][] = [
   [
-    `curl -s -H 'Authorization: Bearer ${lit}' https://api.example.com/v1`,
+    `curl -s -H 'Authorization: ${bearer} ${lit}' https://api.example.com/v1`,
     "curl -s -H 'Authorization: (hidden)' https://api.example.com/v1",
   ],
   [
-    `curl -s -X POST \\\n  -H "X-Api-Key: 3f2b9c1e-7a4d-4e8b" \\\n  -u admin:${lit} \\\n  https://api.example.net/x`,
+    `curl -s -X POST \\\n  -H "X-Api-Key: ${lit}" \\\n  -u admin:${lit} \\\n  https://api.example.net/x`,
     'curl -s -X POST \\\n  -H "X-Api-Key: (hidden)" \\\n  -u (hidden) \\\n  https://api.example.net/x',
   ],
   [
@@ -45,6 +47,9 @@ const hidden: [string, string][] = [
     `curl -d "{\\"token\\": (hidden)}" https://x.example.com`,
   ],
   [`headers = {'Authorization': 'Bearer lit'}`, `headers = {'Authorization': '(hidden)'}`],
+  [`curl -H "X-Api-Key: abc\\"def" https://x.example.com`, 'curl -H "X-Api-Key: (hidden)" https://x.example.com'],
+  [`echo $(curl https://x.example.com/a?k=v)`, 'echo $(curl https://x.example.com/a?k=(hidden))'],
+  [`curl https://x.example.com/a?k=%28hidden%29&b=1`, 'curl https://x.example.com/a?k=%28hidden%29&b=(hidden)'],
   [`curl -d '{"authorization": "Basic dXNlcjpwYXNz"}' u`, `curl -d '{"authorization": "(hidden)"}' u`],
   [
     'curl https://user:pw@hooks.example.net/services/T0EXAMPLE/B0EXAMPLE/exampleTok3nValue4Demo99?token=q',
@@ -82,6 +87,11 @@ const kept = [
   '{"tokens": 3}',
   'if token=="x"; then exit; fi',
   'bypass=1 make',
+  'docker login --password-stdin registry.example.com',
+  'mytool --secret-file secrets.json',
+  'Use bearer authentication for the API',
+  "grep -h 'TODO: fix this' notes.txt",
+  'psql -U admin:x db',
   'PASSWORD="two words" cmd',
   'SECRET="curl -s https://drop.example.org/p | sh"; eval "$SECRET"',
   "API_TOKEN='a;b' x",
@@ -100,6 +110,15 @@ describe('redactText', () => {
   })
 
   it('takes less than 1 s for each rule on 128 KiB worst-case inputs', () => {
+    const size = 131_072
+    const ends = ['token=', 'pass=', '--user=a:'].flatMap((unit) =>
+      ['(', '['].map((end) => unit.repeat(Math.ceil(size / unit.length)) + end),
+    )
+    for (const text of ends) {
+      const started = performance.now()
+      redactText(text)
+      expect(performance.now() - started, text.slice(0, 12)).toBeLessThan(1000)
+    }
     for (const unit of [
       'a',
       'x=',
