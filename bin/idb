@@ -694,8 +694,11 @@ def t3_links(path):
             sender = opening[0] if opening else None
             if not isinstance(sender, str) or not sender or sender == row['thread_id']:
                 continue
-            latest = one('SELECT run_id FROM orchestration_v2_projection_messages WHERE thread_id = ? AND created_at <= ? AND run_id IS NOT NULL '
-                         'ORDER BY created_at DESC, message_id DESC LIMIT 1', sender, opening[1])
+            try:  # an older messages table without run_id gives no link: a fallback parent could be wrong, and it stays shipped
+                latest = db.execute('SELECT run_id FROM orchestration_v2_projection_messages WHERE thread_id = ? AND created_at <= ? AND run_id IS NOT NULL '
+                                    'ORDER BY created_at DESC, message_id DESC LIMIT 1', (sender, opening[1])).fetchone()
+            except sqlite3.Error:
+                continue
             parent, child = run_session(sender, latest[0]) if latest else first(sender), first(row['thread_id'])
             found.append(link(child[2] if child else '', parent[2] if parent else '', LinkKind.DELEGATED, row['thread_id'], opening[1],
                               parent_thread=sender, child_thread=row['thread_id'], origin='sender', title=row.get('title') or '',

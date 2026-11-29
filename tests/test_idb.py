@@ -1685,6 +1685,10 @@ class T3Links(Base):
         message('w-1', 'W', '2026-11-17T04:10:00.000Z', sender='S')
         message('n-1', 'N', '2026-11-17T04:20:00.000Z')
         message('d-1', 'D', '2026-11-17T04:30:00.000Z', sender='S')
+        native('mcp:launch:lin', 'claudeAgent', 1, 1, 'claude-lin2', '2026-11-17T04:40:00.000Z')
+        db.execute('INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?)',
+                   ('mcp:launch:lin', 'p', 'Lineage child', json.dumps({'creationSource': 'mcp', 'lineage': {'parentThreadId': 'S', 'relationshipToParent': 'subagent'}}), '2026'))
+        message('mcp:launch:lin', 'mcp:launch:lin', '2026-11-17T04:40:00.000Z', sender='S')
         db.execute('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?)', ('run:thread:S:ordinal:30', 'S', 'pt-claude-s3'))
         db.execute('INSERT INTO orchestration_v2_projection_runs VALUES (?, ?, ?)', ('run:thread:S:ordinal:40', 'S', 'pt-codex-s2'))
         db.execute('INSERT INTO orchestration_v2_projection_subagents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -1727,6 +1731,11 @@ class T3Links(Base):
         self.assertNotIn('claude-web', children)
         self.assertNotIn('claude-none', children)
         self.assertEqual([(r['kind'], r['detail'].get('origin')) for r in links if r['child_id'] == 'codex-d'], [(idb.LinkKind.DELEGATED, 'app_owned')])
+        self.assertEqual([r['detail'].get('origin') for r in links if r['child_id'] == 'claude-lin2'], ['lineage'])
+
+    def test_older_messages_table_without_run_ids_gives_no_launch_link(self):
+        links = self.launch_links('ALTER TABLE orchestration_v2_projection_messages DROP COLUMN run_id')
+        self.assertEqual([r for r in links if r['detail'].get('origin') == 'sender'], [])
 
     def test_state_file_without_the_messages_table_gives_no_launch_links(self):
         path, db = self.fixture()
