@@ -20,6 +20,7 @@ import {
   pageNumbersOf,
   type PartItem,
   parsePromptMedia,
+  shotsByImage,
   ReadKind,
   readImageItem,
   readKindOf,
@@ -95,7 +96,7 @@ function nodeItems(
   for (const group of grouping.byAnchor.values()) {
     const prompt = group.promptN !== null ? transcript[group.promptN - 1] : undefined
     const media = prompt ? parsePromptMedia(prompt.text) : null
-    const inline = itemsOfGroup(node, group, media?.contexts)
+    const inline = itemsOfGroup(node, group, media?.contexts, media ? shotsByImage(media) : [])
     items.push(...inline)
     if (media)
       items.push(

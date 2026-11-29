@@ -1,0 +1,109 @@
+/*
+ * An app shot card (AppShotCard.tsx, docs/specs/app-shots): the app name and window title, the image with the box of the element under
+ * the pointer or the focus, and the element tree. Fable tokens only, as media.css.
+ */
+
+.app-shot {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3);
+  border: 1px solid var(--glass-edge);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.app-shot-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-inline-size: 0;
+}
+
+.app-shot-app {
+  font-weight: var(--weight-semibold);
+}
+
+.app-shot-title {
+  min-inline-size: 0;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.app-shot-size {
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+}
+
+/* The box is in percent of the image, so it follows the image at every width. */
+.app-shot-frame {
+  position: relative;
+  justify-self: start;
+  max-inline-size: 100%;
+  line-height: 0;
+}
+
+.app-shot-frame img {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
+  border-radius: var(--radius-md);
+}
+
+.app-shot-box {
+  position: absolute;
+  border: 2px solid var(--accent);
+  border-radius: 2px;
+  background: var(--accent-wash);
+  pointer-events: none;
+}
+
+.app-shot-details > summary {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.app-shot-tree {
+  display: grid;
+  max-block-size: 24rem;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.app-shot-element {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  padding-block: var(--space-1);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+
+.app-shot-element[aria-selected='true'] {
+  background: var(--accent-wash);
+}
+
+.app-shot-element:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* An element with no box draws nothing on the image, so its row is quieter. */
+.app-shot-element:not([data-bounds]) {
+  color: var(--fg-muted);
+}
+
+.app-shot-role {
+  color: var(--fg-subtle);
+  font-size: var(--text-xs);
+}
+
+.app-shot-flag {
+  font-size: var(--text-xs);
+}

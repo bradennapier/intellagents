@@ -1,5 +1,6 @@
 import { apiPath } from '../../../../data/api-path'
 import { PartRole, PartType, type TranscriptRow } from '../transcript-model'
+import { type AppShot, appShotLabel, appShotsOf, hasAppShot, stripAppShots } from './app-shot'
 
 /**
  * @packageDocumentation The pure side of transcript media (spec combined-explorer WS8): media URLs, the prompt parser for T3 Code
@@ -233,12 +234,14 @@ export interface AttachedFile {
 
 /** What a prompt text says about its attachments. */
 export interface PromptMedia {
-  /** The text without the `<t3_context>` envelopes and the `[Attached …]` lines: the words that the user typed. */
+  /** The text without the `<t3_context>` envelopes, the `[Attached …]` lines and the app shot blocks (`app-shot.ts`): the words that the user typed. */
   body: string
   contexts: readonly T3Context[]
   attached: readonly AttachedFile[]
   /** The `[Image: <name>; ref=<id>]` markers that T3 Code puts where the user pasted an image, in order. They stay in {@link PromptMedia.body}. */
   refs: readonly { name: string; ref: string }[]
+  /** The app shots of the prompt (`app-shot.ts`). */
+  shots: readonly AppShot[]
 }
 
 const T3_ENVELOPE = /<t3_context\b[^>]*>([\s\S]*?)(?:<\/t3_context>|$)/g
@@ -283,12 +286,23 @@ export function parsePromptMedia(text: string): PromptMedia {
     attached.push({ name: match[1]!, path, attachmentId: file.replace(/\.[^.]*$/, '') })
   }
   const refs = [...text.matchAll(IMAGE_REF)].map((match) => ({ name: match[1]!.trim(), ref: match[2]! }))
-  const body = text
+  const body = stripAppShots(text)
     .replace(T3_ENVELOPE, '')
     .replace(ATTACHED_LINE, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
-  return { body, contexts, attached, refs }
+  return { body, contexts, attached, refs, shots: appShotsOf(text) }
+}
+
+/**
+ * The app shot of each inline image of a prompt, by image position (docs/specs/app-shots).
+ * - T3 Code writes one `[Attached image …]` line for each image, in the order of the images, and an app shot block after the line of its image.
+ */
+export function shotsByImage(media: Pick<PromptMedia, 'attached' | 'shots'>): (AppShot | undefined)[] {
+  const images = media.attached.filter(
+    (file) => mediaKindOf(typeOfName(file.path) ?? typeOfName(file.name)) === MediaKind.Image,
+  )
+  return images.map((file) => media.shots.find((shot) => shot.attachmentId === file.attachmentId))
 }
 
 /** The local paths of a text that holds only Claude Code `[Image: source: <path>]` notes. Null for any other text. */
@@ -384,7 +398,8 @@ export function groupMessageMedia(rows: readonly TranscriptRow[]): MediaGrouping
   const groups: { group: MessageImages; sources: (string | null)[]; start: number }[] = []
   for (const [id, list] of images) {
     const prompt = prompts.get(id)
-    const promptN = prompt && prompt.n < list[0]!.n ? prompt.n : null
+    /** A prompt with an app shot shows its images in its card, also when the images come first in the message (T3 Code order). */
+    const promptN = prompt && (prompt.n < list[0]!.n || hasAppShot(prompt.text)) ? prompt.n : null
     const sources: (string | null)[] = list.map(() => null)
     const group: MessageImages = { anchorN: promptN ?? list[0]!.n, promptN, images: list, sources }
     byAnchor.set(group.anchorN, group)
@@ -415,9 +430,15 @@ export const fileNameOf = (path: string): string => path.split('/').pop() || pat
 
 /**
  * The media items of one message group.
- * - Names: the `[Image: source: …]` file name, else the T3 context name at the same position when the counts match, else "Image k".
+ * - Names: the app shot label ({@link shotsByImage}), else the `[Image: source: …]` file name, else the T3 context name at the same position
+ *   when the counts match, else "Image k".
  */
-export function itemsOfGroup(node: string, group: MessageImages, contexts: readonly T3Context[] = []): MediaItem[] {
+export function itemsOfGroup(
+  node: string,
+  group: MessageImages,
+  contexts: readonly T3Context[] = [],
+  shots: readonly (AppShot | undefined)[] = [],
+): MediaItem[] {
   const named = contexts.filter((context) => context.kind === 'image')
   const useContexts = named.length === group.images.length
   return group.images.map((row, index) => {
@@ -427,7 +448,9 @@ export function itemsOfGroup(node: string, group: MessageImages, contexts: reado
     return {
       key: row.part_uid,
       kind: MediaKind.Image,
-      name: (source ? fileNameOf(source) : context?.fields.name) || `Image ${index + 1}`,
+      name:
+        (shots[index] ? appShotLabel(shots[index]) : source ? fileNameOf(source) : context?.fields.name) ||
+        `Image ${index + 1}`,
       type: context?.fields.mimeType ?? null,
       bytes: Number.isFinite(size) && size > 0 ? size : null,
       url: partMediaUrl(node, row.part_uid),
@@ -487,8 +510,10 @@ export function itemsOfAttachments(media: PromptMedia, inlineImages: number): Me
     if (id)
       add(id, context.fields.name || 'Image', context.fields.mimeType || typeOfName(context.fields.name ?? ''), bytes)
   }
-  for (const file of media.attached)
-    add(file.attachmentId, file.name, typeOfName(file.path) ?? typeOfName(file.name), null)
+  for (const file of media.attached) {
+    const shot = media.shots.find((item) => item.attachmentId === file.attachmentId)
+    add(file.attachmentId, shot ? appShotLabel(shot) : file.name, typeOfName(file.path) ?? typeOfName(file.name), null)
+  }
   return [...items.values()]
 }
 
@@ -515,6 +540,21 @@ export const IndexSource = {
   Part: 'part',
   Attachment: 'attachment',
 } as const
+
+/** The `source` column of `idb.attachments` (`bin/idb` `MediaSource`): the `source_kind` column of `session_media_index.sql`. */
+export const AttachmentSource = {
+  /** A T3 Code attachment that a prompt names. The key is the attachment ID. */
+  T3: 't3',
+  /** The file of a Claude Code `[Image: source: …]` note. The key is the path. */
+  ImagePath: 'image-path',
+  /** An image of a transcript line that the collector cut. */
+  CutLine: 'cut-line',
+} as const
+export type AttachmentSource = (typeof AttachmentSource)[keyof typeof AttachmentSource]
+
+/** A stored attachment of the media index by its source and key ({@link mediaIndexOf} keys), or undefined when it is not stored. */
+export const storedAttachment = (index: MediaIndex, source: AttachmentSource, key: string): MediaItem | undefined =>
+  index.attachments.find((item) => item.url !== null && item.key.startsWith(`att:${source}:${key}:`))
 
 /** The `status` column of `idb.attachments` (`bin/idb` `MediaStatus`). */
 export const AttachmentStatus = {

@@ -2588,7 +2588,7 @@ function TextPart({ row }: { row: TranscriptRow }) {
             loadRest={loadRest}
           />
         ) : null}
-        {prompt ? <PromptAttachments row={row} text={text} /> : null}
+        {prompt ? <PromptAttachments row={row} text={text} loadRest={loadRest} /> : null}
       </div>
     )
   }
