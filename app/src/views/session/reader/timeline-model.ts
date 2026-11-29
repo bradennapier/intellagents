@@ -667,7 +667,7 @@ export interface AgentMark {
   key: string
   /** The Agent, Task and Workflow calls in part order. */
   events: EventRow[]
-  /** The first call: the jump target of a merged icon. */
+  /** The first call of the group. */
   n: number
   /** The latest result of the group: with `n`, the lit range. */
   last: number

@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import { BotIcon, WorkflowIcon } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -14,11 +15,13 @@ import {
 import { SessionQuery } from '../data'
 import { countOf, wordFor } from '../plural'
 import { PreviewStatus, PreviewText, QuickLookBody, quickLookFoot, quickLookHead } from '../QuickLook'
+import { isPlainClick } from '../SessionTree'
 import {
   agentTypeColor,
   durationSeconds,
   isWorkflow,
   nodeName,
+  nodeSearch,
   type Preview,
   previewSchema,
   type TreeNode,
@@ -555,7 +558,8 @@ const AGENT_LIST_ITEMS = 3
 /**
  * The card of an icon of the subagent column (spec U14, U16), on the shared shell.
  * - One subagent or one Workflow run: the tree drawer's quick look in content ({@link quickLookHead}, {@link QuickLookBody}). A run shows its status, run time, agents and failed agents, then its phases, its launch summary and its result. Footer: it opens the node.
- * - A merged icon: "2 subagents and 1 workflow run", their totals, and up to 3 of them, then "+N more". Footer: it jumps to the first call.
+ * - A merged icon: "2 subagents and 1 workflow run", their totals, and up to 3 of them, then "+N more". Footer: a click opens its list ({@link AgentList}).
+ * - While a list is open, the card does not open: it would cover the list beside the rail.
  *
  * <agent>
  * - The texts come from `session_previews` with the drawer's exact params (`{ session: rootId }`), so the rail, the drawer and the transcript's subagent cards (`parts.tsx` `SubagentPreview`) share one cached fetch. The rail starts it on the first interest; a subagent card that the reader sees starts it too.
@@ -566,8 +570,12 @@ export function AgentCard({ id, marks, node, rootId, start, subagents, pages }: 
   const [card, setCard] = useState<HTMLDivElement | null>(null)
   const [subject, setSubject] = useState<{ key: string; keyboard: boolean } | null>(null)
   useNoTabStops(card)
-  useInterest(card, (source) => {
+  useInterest(card, (source, event) => {
     const key = source.dataset.agent
+    if (document.querySelector(`.${LIST_CLASS}:popover-open`)) {
+      event.preventDefault()
+      return
+    }
     if (!key || !marks.has(key)) return
     flushSync(() => setSubject({ key, keyboard: source.matches(':focus-visible') }))
   })
@@ -607,7 +615,7 @@ export function AgentCard({ id, marks, node, rootId, start, subagents, pages }: 
             mark={mark}
             subagents={subagents}
             start={start}
-            foot={jumpText(subject.keyboard, mark.n, pages)}
+            foot={`${subject.keyboard ? 'Enter' : 'Click'} to list the runs, each with a link to its call`}
           />
         )
       ) : null}
@@ -681,6 +689,96 @@ function AgentBody({
     >
       <QuickLookBody node={child} preview={preview} status={status} prompt={event.text} />
     </CardContent>
+  )
+}
+
+/** The class of a merged icon's list ({@link AgentList}): `timeline.css` places it, and {@link AgentCard} checks for an open one. */
+const LIST_CLASS = 'tl-list'
+
+/**
+ * The list of a merged icon of the subagent column (owner choice for open question Q1, spec follow-ups-and-hook-hardening item G): one link per run, to its call in the transcript.
+ * - A `popover="auto"` after the rail's toolbar, so its links are no toolbar items. The icon opens it with `popovertarget`, which gives the icon `aria-expanded` for the list.
+ * - Keyboard: when the icon had keyboard focus, focus moves to the first link. Tab moves between the links. Escape closes the list and the browser puts focus back on the icon. The list closes when focus leaves it.
+ * - A plain click closes the list first and then jumps with the rail's jump. A modified click opens the link (`?n=`, a one-time jump target) in a new tab.
+ */
+export function AgentList({
+  id,
+  mark,
+  node,
+  routeId,
+  defaultNode,
+  start,
+  subagents,
+  onJump,
+}: {
+  id: string
+  mark: AgentMark
+  /** The node that the rail maps: the transcript of the calls. */
+  node: TreeNode
+  routeId: string
+  defaultNode: string
+  start: number
+  subagents: ReadonlyMap<string, TreeNode>
+  onJump: (n: number) => void
+}) {
+  const list = useRef<HTMLDivElement>(null)
+  const title = runsTitle(mark.events)
+  return (
+    <div
+      ref={list}
+      id={id}
+      popover="auto"
+      className={`overlay-surface ${LIST_CLASS}`}
+      role="group"
+      aria-label={title}
+      onToggle={(event) => {
+        const opener = document.activeElement
+        if (event.newState !== 'open' || !(opener instanceof HTMLElement)) return
+        if (opener.getAttribute('popovertarget') === id && opener.matches(':focus-visible'))
+          list.current?.querySelector<HTMLElement>('a')?.focus()
+      }}
+      onBlur={(event) => {
+        const element = list.current
+        const next = event.relatedTarget
+        if (element?.matches(':popover-open') && !(next instanceof Node && element.contains(next)))
+          element.hidePopover()
+      }}
+    >
+      <p className="tl-list-title">{title}</p>
+      <ul>
+        {mark.events.map((event) => {
+          const child = subagents.get(event.tool_call_id)
+          const when = whenChips(event.ts, start).at(-1)
+          return (
+            <li key={event.tool_call_id || event.n}>
+              <Link
+                to="/session/$id"
+                params={{ id: routeId }}
+                search={{ ...nodeSearch(node.session_id, defaultNode), n: event.n }}
+                className="tl-list-link"
+                onClick={(click) => {
+                  if (!isPlainClick(click)) return
+                  click.preventDefault()
+                  list.current?.hidePopover()
+                  onJump(event.n)
+                }}
+              >
+                <span
+                  className="tl-agent-dot"
+                  data-kind={event.kind === EventKind.Workflow ? EventKind.Workflow : undefined}
+                  style={{ background: runDot(event, child) }}
+                  aria-hidden="true"
+                />
+                <span className="tl-list-name">{runName(event, child)}</span>
+                <span className="tl-list-side">
+                  {when ? `${when}, ` : ''}part {formatNumber(event.n)}
+                </span>
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }
 
