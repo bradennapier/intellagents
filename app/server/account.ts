@@ -19,3 +19,18 @@ export function accountId(req: IncomingMessage): string {
 export function viewerAccount(req: IncomingMessage): string | undefined {
   return 'explorerAccountId' in req ? accountId(req) : undefined
 }
+
+/**
+ * True when the signed-in account of `req` is the owner account of this install.
+ * - The explorer sets `explorerInstallOwner` from `identity.isOwner` (`explorer/lib/app.mjs`). Only the one password account of a local install is the owner (`explorer-identity.ts` `localOwner`).
+ * - False for a machine request, an agent token, a request with no flag, and every account of an install with no owner (the OIDC mode). This fails closed.
+ */
+export function isInstallOwner(req: IncomingMessage): boolean {
+  return (
+    'explorerInstallOwner' in req &&
+    req.explorerInstallOwner === true &&
+    'explorerAccountId' in req &&
+    typeof req.explorerAccountId === 'string' &&
+    req.explorerAccountId.trim() !== ''
+  )
+}

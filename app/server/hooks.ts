@@ -1,6 +1,8 @@
 /**
  * The hook analysis routes (spec hook-inventory): the install-wide script text setting, and one model analysis per hook version.
  * - Only signed-in accounts reach these paths: they are not machine routes, and PUT and POST must be same-origin (`explorer/lib/app.mjs`).
+ * - Only the owner account can change the script text setting, and only an analysis that the owner starts gets the script text
+ *   (spec owner-hook-script-text, {@link isInstallOwner}).
  * @packageDocumentation
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -23,7 +25,7 @@ import {
   runRuleOf,
   ScriptStatus,
 } from '../shared/hook-analysis'
-import { accountId } from './account'
+import { accountId, isInstallOwner } from './account'
 import { QuerySettings, type ClickHouseClient, type QueryRow } from './clickhouse'
 import { AiTable, HttpMethod, HttpStatus } from './constants'
 import { jsonResponse, RequestError } from './errors'
@@ -239,15 +241,24 @@ export async function readFacts(
  * Analyzes each requested version that needs it, and returns the stored or new analysis of each.
  * - Skips a `done` version unless `force`. Runs a `failed` version again with `force`, or when it is older than {@link FAILED_RETRY_MS}.
  * - A model error writes a `failed` row with a fixed text ({@link HookAnalysisError}) and logs only the version id and `error.code`.
+ * - Reads the script text setting only when `input.startedByOwner` is true.
  */
 export async function analyzeHookVersions(
-  input: { versionIds: string[]; force?: boolean | undefined },
+  input: {
+    versionIds: string[]
+    force?: boolean | undefined
+    /**
+     * True when the owner account starts the analysis ({@link isInstallOwner}). Missing or false: no script text, whatever the setting says.
+     * - The server sets it after the strict parse of the request body, so a client cannot send it.
+     */
+    startedByOwner?: boolean | undefined
+  },
   deps: HookAnalysisDeps,
 ): Promise<AnalyzeResponse> {
   const model = await deps.model()
   const now = deps.now ?? Date.now
   const stored = await readStored(deps.reader, input.versionIds)
-  const sendScriptText = await readSendScriptText(deps.reader)
+  const sendScriptText = input.startedByOwner === true && (await readSendScriptText(deps.reader))
   const runModel = deps.runModel ?? runHookModel
 
   async function analyze(versionId: string): Promise<AnalyzeResponse['results'][number]> {
@@ -324,6 +335,7 @@ export async function analyzeHookVersions(
 /**
  * Routes `GET` and `PUT` {@link HOOK_SETTINGS_PATH} and `POST` {@link HOOK_ANALYZE_PATH}. Returns false for another path.
  * - `PUT` and `POST` need a signed-in account (`accountId`), like every write of this module.
+ * - `PUT` also needs the owner account ({@link isInstallOwner}). Another account gets 403 and nothing is written.
  */
 export async function handleHooks(
   req: IncomingMessage,
@@ -333,12 +345,14 @@ export async function handleHooks(
 ): Promise<boolean> {
   if (ctx.pathname === HOOK_SETTINGS_PATH) {
     if (ctx.method === HttpMethod.Get) {
-      jsonResponse(res, { sendScriptText: await readSendScriptText(deps.reader) })
+      jsonResponse(res, { sendScriptText: await readSendScriptText(deps.reader), canChange: isInstallOwner(req) })
       return true
     }
     if (ctx.method !== HttpMethod.Put)
       throw new RequestError('Use GET or PUT for the hook analysis settings.', HttpStatus.MethodNotAllowed)
     accountId(req)
+    if (!isInstallOwner(req))
+      throw new RequestError('Only an owner account can change this setting.', HttpStatus.Forbidden)
     const { sendScriptText } = hookSettingsSchema.parse(ctx.body)
     await deps.agent.insert(AiTable.HookSettings, [
       { setting: HookSetting.SendScriptText, enabled: sendScriptText ? 1 : 0, updated_at: nextTimestamp() },
@@ -350,7 +364,8 @@ export async function handleHooks(
     if (ctx.method !== HttpMethod.Post)
       throw new RequestError('Use POST to analyze hooks.', HttpStatus.MethodNotAllowed)
     accountId(req)
-    jsonResponse(res, await analyzeHookVersions(analyzeRequestSchema.parse(ctx.body), { ...deps, log: ctx.log }))
+    const input = { ...analyzeRequestSchema.parse(ctx.body), startedByOwner: isInstallOwner(req) }
+    jsonResponse(res, await analyzeHookVersions(input, { ...deps, log: ctx.log }))
     return true
   }
   return false
