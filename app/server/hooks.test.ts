@@ -204,7 +204,7 @@ describe('analyze hook versions', () => {
       ...output,
       effect: 'e'.repeat(900),
     }))
-    const { results } = await analyzeHookVersions({ versionIds: [v(1)] }, deps(db, runModel))
+    const { results } = await analyzeHookVersions({ versionIds: [v(1)], startedByOwner: true }, deps(db, runModel))
     expect(results[0]).toMatchObject({ versionId: v(1), status: HookAnalysisStatus.Done })
     const row = db.inserts[0]!.rows[0]!
     expect(db.inserts[0]!.table).toBe(AiTable.HookAnalyses)
@@ -354,6 +354,20 @@ describe('the model call', () => {
 })
 
 describe('hook routes', () => {
+  const OWNER_ONLY = 'Only an owner account can change this setting.'
+  /** A request as the explorer passes it on: `owner` is the value of `req.explorerInstallOwner`. */
+  const account = (id: string, owner?: boolean) =>
+    Object.assign(
+      { headers: {} },
+      { explorerAccountId: id },
+      owner === undefined ? {} : { explorerInstallOwner: owner },
+    ) as unknown as IncomingMessage
+  const settings = (method: string, body?: unknown) => ({
+    pathname: '/api/ai/hooks/settings',
+    method,
+    body,
+    log: console,
+  })
   const res = () => {
     const response = {
       statusCode: 0,
@@ -365,7 +379,7 @@ describe('hook routes', () => {
     return response as unknown as ServerResponse & { body: string }
   }
 
-  it('needs a signed-in account to change the setting', async () => {
+  it('needs a signed-in owner account to change the setting', async () => {
     const db = fakeDb()
     const req = { headers: {} } as IncomingMessage
     await expect(
@@ -378,16 +392,15 @@ describe('hook routes', () => {
     ).rejects.toMatchObject({ status: 401 })
     expect(db.inserts).toEqual([])
     const signedIn = Object.assign({ headers: {} }, { explorerAccountId: 'acct-1' }) as unknown as IncomingMessage
-    await handleHooks(
-      signedIn,
-      res(),
-      { pathname: '/api/ai/hooks/settings', method: 'PUT', body: { sendScriptText: true }, log: console },
-      deps(db, vi.fn()),
-    )
-    expect(db.inserts[0]).toMatchObject({
-      table: AiTable.HookSettings,
-      rows: [{ setting: 'send_script_text', enabled: 1 }],
-    })
+    await expect(
+      handleHooks(
+        signedIn,
+        res(),
+        { pathname: '/api/ai/hooks/settings', method: 'PUT', body: { sendScriptText: true }, log: console },
+        deps(db, vi.fn()),
+      ),
+    ).rejects.toMatchObject({ status: 403, message: OWNER_ONLY })
+    expect(db.inserts).toEqual([])
     expect(
       await handleHooks(
         req,
@@ -396,5 +409,69 @@ describe('hook routes', () => {
         deps(db, vi.fn()),
       ),
     ).toBe(false)
+  })
+
+  it('lets the owner turn the switch on and then off', async () => {
+    const db = fakeDb()
+    const owner = account('owner@example.test', true)
+    const on = res()
+    await handleHooks(owner, on, settings('PUT', { sendScriptText: true }), deps(db, vi.fn()))
+    expect(JSON.parse(on.body)).toEqual({ sendScriptText: true })
+    const off = res()
+    await handleHooks(owner, off, settings('PUT', { sendScriptText: false }), deps(db, vi.fn()))
+    expect(JSON.parse(off.body)).toEqual({ sendScriptText: false })
+    expect(db.inserts.map((insert) => insert.rows[0])).toMatchObject([
+      { setting: 'send_script_text', enabled: 1 },
+      { setting: 'send_script_text', enabled: 0 },
+    ])
+  })
+
+  it('refuses every account when the explorer finds no owner', async () => {
+    const db = fakeDb()
+    for (const req of [
+      account('owner@example.test'),
+      account('owner@example.test', false),
+      account('guest@example.test', false),
+    ]) {
+      for (const sendScriptText of [true, false])
+        await expect(
+          handleHooks(req, res(), settings('PUT', { sendScriptText }), deps(db, vi.fn())),
+        ).rejects.toMatchObject({ status: 403, message: OWNER_ONLY })
+    }
+    expect(db.inserts).toEqual([])
+  })
+
+  it('says on GET if the account can change the setting', async () => {
+    const db = fakeDb({ sendScriptText: true })
+    const owner = res()
+    await handleHooks(account('owner@example.test', true), owner, settings('GET'), deps(db, vi.fn()))
+    expect(JSON.parse(owner.body)).toEqual({ sendScriptText: true, canChange: true })
+    const guest = res()
+    await handleHooks(account('guest@example.test', false), guest, settings('GET'), deps(db, vi.fn()))
+    expect(JSON.parse(guest.body)).toEqual({ sendScriptText: true, canChange: false })
+  })
+
+  it('sends the script text only in an analysis that the owner starts', async () => {
+    const db = fakeDb({ sendScriptText: true })
+    const runModel = vi.fn(async (_adapter: AnyTextAdapter, _facts: HookFacts) => output)
+    const analyze = (versionId: string) => ({
+      pathname: '/api/ai/hooks/analyze',
+      method: 'POST',
+      body: { versionIds: [versionId] },
+      log: console,
+    })
+    await handleHooks(account('guest@example.test', false), res(), analyze(v(41)), deps(db, runModel))
+    const guestFacts = runModel.mock.calls[0]![1]
+    expect(guestFacts.scriptTextSent).toBe(false)
+    expect(guestFacts.script).not.toHaveProperty('text')
+    expect(db.inserts[0]!.rows[0]).toMatchObject({ version_id: v(41), sent_script: 0 })
+    await handleHooks(account('guest@example.test'), res(), analyze(v(42)), deps(db, runModel))
+    expect(runModel.mock.calls[1]![1].script).not.toHaveProperty('text')
+    expect(db.inserts[1]!.rows[0]).toMatchObject({ version_id: v(42), sent_script: 0 })
+    await handleHooks(account('owner@example.test', true), res(), analyze(v(43)), deps(db, runModel))
+    const ownerFacts = runModel.mock.calls[2]![1]
+    expect(ownerFacts.scriptTextSent).toBe(true)
+    expect(ownerFacts.script.text).toBe('prettier "$1"')
+    expect(db.inserts[2]!.rows[0]).toMatchObject({ version_id: v(43), sent_script: 1 })
   })
 })

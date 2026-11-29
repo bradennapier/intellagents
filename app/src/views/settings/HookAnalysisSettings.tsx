@@ -4,7 +4,7 @@
  */
 import { useId, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { HOOK_SETTINGS_PATH, hookSettingsSchema } from '../../../shared/hook-analysis'
+import { HOOK_SETTINGS_PATH, hookSettingsResponseSchema, hookSettingsSchema } from '../../../shared/hook-analysis'
 import { accountHeaders, requestJson } from '../../data/account'
 
 const settingsKey = ['hook-settings'] as const
@@ -14,7 +14,7 @@ export function HookAnalysisSettings({ accountId }: { accountId: string }) {
   const queryClient = useQueryClient()
   const settings = useQuery({
     queryKey: settingsKey,
-    queryFn: ({ signal }) => requestJson(HOOK_SETTINGS_PATH, hookSettingsSchema, { signal }),
+    queryFn: ({ signal }) => requestJson(HOOK_SETTINGS_PATH, hookSettingsResponseSchema, { signal }),
   })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -28,7 +28,7 @@ export function HookAnalysisSettings({ accountId }: { accountId: string }) {
         headers: accountHeaders(accountId),
         body: JSON.stringify({ sendScriptText }),
       })
-      queryClient.setQueryData(settingsKey, saved)
+      queryClient.setQueryData(settingsKey, { ...saved, canChange: true })
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The setting could not be saved.')
     } finally {
