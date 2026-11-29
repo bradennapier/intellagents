@@ -50,7 +50,7 @@ With providers, `ownerEmails` names the owner accounts. Only an owner account ca
 - The token signature, issuer, audience, expiry and nonce, and the email against `allowedEmails` (ignoring letter case), before it creates an account or a session.
 - The saved identity against the current settings on each request. Removing an address or a provider blocks access after a restart.
 - `ownerEmails` (optional) on each request, ignoring letter case. An account is an owner when the email that its sign-in verified is on the list: the email in the signed token, the address of email setup, or the Google One Tap address. The display name never counts.
-  - The rule trusts the email in the signed token of each provider, as `allowedEmails` does.
+  - The rule trusts the email in the signed token of each provider, as `allowedEmails` does. Add only providers that you trust to assert the owner addresses.
   - When `allowedEmails` exists, put each owner address on it too. Else that account cannot sign in.
   - A login name that is not an email address, for example `name@github` from Tailscale, cannot be an owner.
   - An entry that is not an exact email address stops the server at start.
