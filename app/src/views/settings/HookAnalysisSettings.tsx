@@ -1,5 +1,6 @@
 /**
- * The install-wide hook analysis setting (spec hook-inventory): whether the analysis call gets the stored script text.
+ * The install-wide hook analysis setting (spec hook-inventory): whether an analysis that the owner account starts gets the stored script text.
+ * - Only the owner account can change it (spec owner-hook-script-text). For another account the switch is disabled.
  * @packageDocumentation
  */
 import { useId, useState } from 'react'
@@ -18,6 +19,7 @@ export function HookAnalysisSettings({ accountId }: { accountId: string }) {
   })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
+  const ownerOnly = settings.isSuccess && !settings.data.canChange
 
   async function save(sendScriptText: boolean) {
     setSaving(true)
@@ -53,16 +55,18 @@ export function HookAnalysisSettings({ accountId }: { accountId: string }) {
           type="checkbox"
           role="switch"
           checked={settings.data?.sendScriptText ?? false}
-          disabled={!settings.isSuccess || saving}
+          disabled={!settings.isSuccess || saving || ownerOnly}
           aria-describedby={`${id}-help`}
           onChange={(event) => void save(event.target.checked)}
         />
         Send hook script text to the model
       </label>
       <div id={`${id}-help`} className="hook-settings-help">
+        {ownerOnly ? <p>Only the owner account of a local install can change this setting.</p> : null}
         <p>
-          This setting applies to the whole install. Off: the hook analysis gets the command line, the handler settings,
-          the sources and their paths, the event, the matcher, the script path and the recorded runs.
+          This setting applies to the whole install. Only an analysis that the owner account starts gets the script
+          text. Off: the hook analysis gets the command line, the handler settings, the sources and their paths, the
+          event, the matcher, the script path and the recorded runs.
         </p>
         <p>
           This switch does not control Ask chat or agent tokens. Browser agents and agent tokens can read stored script
