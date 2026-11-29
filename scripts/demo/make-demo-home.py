@@ -763,7 +763,7 @@ class ClaudeLog:
         w.t3['runs'].append({'run': run_id, 'thread': t3['thread'], 'ordinal': t3['ordinal'], 'provider': f"provider-thread:claudeAgent:{self.s['id']}",
                              'requested': start - seconds(30)})
         begin = start + seconds(w.pick(2.0, 4.0))
-        prefix = f'[T3 Code: the agent in T3 thread "{t3["thread"]}" sent this message, not the user.]\n'
+        prefix = f'[T3 Code: the agent in T3 thread "{t3["thread"]}" sent this message, not the user.]\n\n'
         story = dict(call['story'], turns=[T(prefix + call['message'], *call['story']['steps'], R(None, call['story']['final']))])
         child = {'thread': child_thread, 'ordinal': 0}
         native, end = build_claude(w, story, begin, child)

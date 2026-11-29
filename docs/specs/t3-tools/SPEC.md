@@ -72,7 +72,7 @@ Install behavior:
 
 ## Plan
 
-- [ ] 1. **Launch links in the collector.** In `t3_links`, after the lineage rule, take each thread with `creationSource: mcp`, no lineage parent, and no subagents row that names it as a child. Read its first message (`ORDER BY created_at, message_id LIMIT 1`). When its `senderThreadId` names another thread, yield a `delegated` link:
+- [x] 1. **Launch links in the collector.** In `t3_links`, after the lineage rule, take each thread with `creationSource: mcp`, no lineage parent, and no subagents row that names it as a child. Read its first message (`ORDER BY created_at, message_id LIMIT 1`). When its `senderThreadId` names another thread, yield a `delegated` link:
   - Child: the first native session of the thread.
   - Parent: the sender thread's latest message with a `run_id`, at or before the first message (`created_at <=`, newest first). The session of that run is the parent: the native session of the run's `provider_thread_id` in `orchestration_v2_projection_runs`. With no runs table or no runs row, use `at_run`. When the runs row names a provider session with no native id, make no link in this sweep: a later sweep can find it, and a shipped wrong parent stays. With no such sender message, use the sender's first native session.
   - spawn_ref: the thread id. ts: the first message `createdAt`.
@@ -88,7 +88,7 @@ Install behavior:
     - no link for a thread with `creationSource: web`, and none for a first message with no sender;
     - an older state file without the messages table keeps the 6 existing links;
     - the ship count.
-- [ ] 2. **Codex T3 Code calls as parts.** In `stack/sql/mv/parts.sql`:
+- [x] 2. **Codex T3 Code calls as parts.** In `stack/sql/mv/parts.sql`:
   - The `function_call` name branch: namespace `mcp__t3_code_direct` gives the name `mcp__t3-code__<name>`. Other namespaces keep the bare name. The output part does not change: it keeps the Codex wrapper and `is_error` 0.
   - A new branch for a Codex line (copied = 0) of type `event_msg`, payload type `item_completed`, item type `McpToolCall` and item server `t3-code`. It gives a `tool_call` part (role assistant, id = item id, name `mcp__t3-code__<tool>`, input = the arguments JSON) and a `tool_result` part (role tool, same id, text = the text items of `result.content` joined with a newline, error = status `failed` or `result.isError`).
   - An item of server `t3-code-direct` gives no part.
@@ -101,7 +101,7 @@ Install behavior:
     - the content items join as Claude Code results do (`parts.sql:53`): each item gives its `text` (an image gives an empty string), joined with a newline;
     - a result with a PR link gets its `pr_refs` entry.
   - `./intellagents demo` runs `migrate`, which applies the body and its link model checks.
-- [ ] 3. **Demo data.** A new function in `scripts/demo/make-demo-home.py` adds invented history, after the existing stories, so that the earlier files do not change:
+- [x] 3. **Demo data.** A new function in `scripts/demo/make-demo-home.py` adds invented history, after the existing stories, so that the earlier files do not change:
   - A Claude Code session with T3 Code calls from each group that has calls (Appendix A). It launches a thread and sends it a message.
   - The launched Claude Code session. Its first prompt starts with the T3 Code sender prefix. `write_t3` writes its thread (id `mcp:launch:<hash>`, `creationSource: mcp`, no lineage parent), its native session, and the messages and runs of both threads (the first message with `senderThreadId`).
   - A Codex session with an `exec` call whose T3 Code calls are `McpToolCall` items, and one direct `delegate_task` call with the real output wrapper and its duplicate `t3-code-direct` item.
@@ -184,6 +184,7 @@ The second spec must use these facts:
 - 2026-11-28 — Advisor round 3: REJECT. Major: signal 1 matched, because the Goal needed a rebuild of stored history. Minor: no check of the rebuild route, lost call start times, evidence errors (failed direct items, image items, missing outputs, direct call counts), a self-contradicting fallback sentence, no screen check, demo comment drift, `demo --remove` without `env -u`, the origin label for future threads. Fixed in revision 4: stored history is a non-goal, and each minor finding is fixed.
 
 - 2026-11-28 — Advisor round 4: APPROVE, no P0 or P1 defect. Notes applied: no link when a run maps to no native session, ids only from the messages table, the Claude Code join rule for result items, the "Delegated from" label. Note for the PR: AGENTS.md asks for `./intellagents rebuild` after a view change. Without it, the count of a direct-call tool splits between the bare name and the new name.
+- 2026-11-28 — Steps 1 to 3 built. Step 1: 11 `T3Links` tests pass; on the real state file the rule gives 8 launch links, and each parent session holds the `t3_thread_launch` call (8 of 8). Step 2: the view test passes on the test install; on real Codex lines the body gives 762 call parts, 762 result parts, 16 errors and 28 results with PR references. Step 3: the 103 earlier demo files are byte-identical; the test install shows the launched session in the launcher's tree and in its Sessions group. Each step passed a fresh review with no P0 or P1 finding.
 - 2026-11-28 — Owner rule: the advisor and review gates block only on P0 or P1 defects. Minor findings get a cheap fix or a note, and no new round.
 
 ## Appendix A — Tool groups and renderings
