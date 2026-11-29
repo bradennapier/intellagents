@@ -195,7 +195,8 @@ function ExplainDialog({ slice, shown, pending, onClose }: ExplainFormProps) {
  * The result of `explain_slice` for one slice.
  * - It stays mounted while the panel closes, so the exit motion keeps the last result ({@link ExplainPanel}).
  * - A mounted body keeps its query alive, and TanStack Query stops a fetch only when its last observer unmounts. So a close turns the query off and cancels a running `explain_slice` fetch.
- *   - The cancel aborts the browser request. The explorer then stops the ClickHouse query (`explorer/lib/app.mjs`, `cancel_http_readonly_queries_on_client_close`).
+ *   - The cancel aborts the browser request. The explorer then stops the ClickHouse query (`cancel_http_readonly_queries_on_client_close` in `explorer/lib/clickhouse.mjs`).
+ *   - It cancels only inactive runs: `useBaseQuery` sets `enabled: false` in an effect that runs before this one. The Queries page can run `explain_slice` too, and its active run keeps its fetch.
  * @param open false while the panel closes and after it closed.
  */
 function ExplainBody({ slice, open }: { slice: ExplainSlice; open: boolean }) {
@@ -203,7 +204,7 @@ function ExplainBody({ slice, open }: { slice: ExplainSlice; open: boolean }) {
   const result = useSavedQuery(EXPLAIN_QUERY, { params, enabled: open })
   const client = useQueryClient()
   useEffect(() => {
-    if (!open) void client.cancelQueries({ queryKey: dataKeys.savedQuery(EXPLAIN_QUERY) })
+    if (!open) void client.cancelQueries({ queryKey: dataKeys.savedQuery(EXPLAIN_QUERY), type: 'inactive' })
   }, [open, client])
   const error = result.error ?? result.catalogError
   if (error) {
