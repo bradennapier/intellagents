@@ -1491,6 +1491,12 @@ class MacPrivacy(unittest.TestCase):
             self.assertFalse(idb.mac_protected(cwd, home=home, system='Darwin'), cwd)
         self.assertFalse(idb.mac_protected('/home/alex/Documents/x', home='/home/alex', system='Linux'))
 
+    def test_case_of_protected_folders(self):
+        """A path typed in another case: macOS disks ignore case by default. Today the test keeps case (characterization)."""
+        self.assertFalse(idb.mac_protected('/Users/alex/documents/x', home='/Users/alex', system='Darwin'))
+        self.assertFalse(idb.mac_protected('/volumes/disk/z', home='/Users/alex', system='Darwin'))
+        self.assertFalse(idb.mac_protected('/home/alex/documents/x', home='/home/alex', system='Linux'))
+
 
 class SessionMetadata(Base):
     def test_cowork_and_protected_repo(self):
@@ -1984,6 +1990,8 @@ class HookInventory(unittest.TestCase):
         self.assertEqual(status('$HOME/bin/shebang'), (S.STORED, '~/bin/shebang'))
         self.assertEqual(status('$HOME/.SSH/id'), (S.PROTECTED, '~/.SSH/id'))
         self.assertEqual(status('$HOME/big.sh'), (S.TOO_LARGE, '~/big.sh'))
+        big = idb.hook_script({'type': 'command', 'command': '$HOME/big.sh'}, reader)
+        self.assertEqual((big['bytes'], big['text'], big['sha256']), (idb.HOOK_SCRIPT_MAX + 1, '', ''))
         self.assertEqual(status('node', args=['$HOME/s.py']), (S.STORED, '~/s.py'))
         self.assertEqual(status('echo hi'), (S.NONE, ''))
         self.assertEqual(status('/etc/hosts'), (S.PROTECTED, '/etc/hosts'))
@@ -2010,6 +2018,20 @@ class HookInventory(unittest.TestCase):
         second = {r['command']: r for _fk, kind, r in self.inventory()[0].values() if kind == 'hook'}
         self.assertEqual(second['python3 $HOME/s.py']['hook_id'], versions['python3 $HOME/s.py']['hook_id'])
         self.assertNotEqual(second['python3 $HOME/s.py']['version_id'], versions['python3 $HOME/s.py']['version_id'])
+
+    def test_url_path_segments(self):
+        """An invented webhook URL: the IDs stay. The token-like segment stays today (characterization)."""
+        url = 'https://hooks.example.net/services/T0EXAMPLE/B0EXAMPLE/exampleTok3nValue4Demo99/send'
+        self.assertEqual(idb.clean_handler({'type': 'http', 'url': url})['url'], url)
+        self.assertEqual(idb.clean_handler({'type': 'http', 'url': 'https://hooks.example.net/x/y-z'})['url'],
+                         'https://hooks.example.net/x/y-z')
+
+    def test_settings_size(self):
+        """A settings file of 5 MiB is read whole and parses today (characterization)."""
+        self.write('.claude/settings.json', '{"hooks": {}, "pad": "' + 'x' * (5 * 1024 * 1024) + '"}')
+        reader = idb.HookReader()
+        self.assertEqual(reader.load(self.home / '.claude/settings.json')['hooks'], {})
+        self.assertEqual(reader.bad, 0)
 
     def test_ship_hooks_digests_tombstones_and_rows(self):
         self.write('.claude/settings.json', self.hooks('Stop', 'python3 $HOME/s.py'))
