@@ -43,7 +43,15 @@ import {
   topRows,
   totalsSummary,
 } from './home-model'
-import { HOME_QUERY_LIMIT, HOME_SLOTS, HomeSlot, QueryQueue, QueryQueueProvider, useQueuedQuery } from './query-queue'
+import {
+  HOME_QUERY_LIMIT,
+  HOME_SLOTS,
+  HomeSlot,
+  QueryQueue,
+  QueryQueueProvider,
+  useFilterQueue,
+  useQueuedQuery,
+} from './query-queue'
 import {
   AgentsCard,
   CacheCard,
@@ -538,7 +546,7 @@ function UsageSection({ choice, costAvailable }: { choice: HomeChoice; costAvail
  * </agent>
  */
 export function HomePage() {
-  const [queue] = useState(() => new QueryQueue(HOME_SLOTS, HOME_QUERY_LIMIT))
+  const queue = useFilterQueue(HOME_SLOTS, HOME_QUERY_LIMIT)
   const search = homeRoute.useSearch()
   return (
     <QueryQueueProvider value={queue}>
