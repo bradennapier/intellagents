@@ -36,13 +36,14 @@ zsh behavior, checked with zsh 5.9 on invented commands:
 - `echo ====` in `zsh -c` and in `eval` prints `(eval):1: === not found` (or `zsh:1: ...`). zsh stops the whole command list, and the exit code is 1, also when later commands follow.
 - `ls *.none` prints `no matches found: *.none`. zsh skips that one command with status 1, then runs the next command. So the glob form is evidence, not proof, like each other rule.
 
-Measured on a large private install (the owner gave a read-only OK on 2026-11-28). Read-only client, all time, with the draft rules of Step 2. The raw output stays outside the repository. Counts of real failures (groups "Claude errors" and "Codex"):
+Measured on a large private install (the owner gave a read-only OK on 2026-11-28). Read-only client, all time. The measured draft has the same rule block and inner select as the committed query, byte for byte. The raw output stays outside the repository. Counts of real failures (groups "Claude errors" and "Codex"):
 
 | Agent       | Real failures before | "Other" before | Real failures after | "Other" after |
 | ----------- | -------------------- | -------------- | ------------------- | ------------- |
 | Claude Code | 5,438                | 2,631 (48.4%)  | 5,700               | 1,020 (17.9%) |
 | Codex       | 2,258                | 901 (39.9%)    | 2,227               | 516 (23.2%)   |
 
+- The before and after columns come from two runs about 25 minutes apart, while the install took in new rows. "No exit code: blocked or stopped" has 5,739 rows in both runs. The change of the real failures differs by 2 rows from the sum of the moves into and out of "Not real errors".
 - Each row with the zsh `=` form has exit code 1. The new shell rule takes 1,798 rows: 1,331 from "Other", 353 from "No match or difference" (the program was a search, but zsh stopped the command) and 114 from 11 other causes.
 - `fork failed: resource temporarily unavailable` explains 53 of the 54 "Resource limit" rows.
 - A chain whose last program is a search or a check, with exit code 1, explains 124 rows in "Other". As the third rule, it also moved 18 rows with real error text (for example a traceback piped into `grep`), so it goes after the text rules.
@@ -53,8 +54,8 @@ Measured on a large private install (the owner gave a read-only OK on 2026-11-28
 
 ## Plan
 
-- [ ] 1. **Guards before the change.** In `app/server/shell-failure-causes.test.ts`: pass the last program of a chain to the rule block as `last_program` (a `last` field, default the program of `head`). Add a test that `ShellCause` holds each literal of the rule block, in rule order. Add the order case "a traceback piped into a search" (`python3`, last `grep`, exit 1, traceback text) with today's output, `Script error`. Acceptance: all cases pass on today's rules. Check: the narrow test line of `## Validation`, at least 20 tests ran.
-- [ ] 2. **New rules.** First add one invented case per new or changed rule with its new cause, and run the test: each new case fails. Then change the rule block, the inner select (`if(failed = 1, programs[-1], '') AS last_program`) and the `Detail:` line of `queries/shell_failures.sql`, add the 3 causes to `ShellCause` in rule order, and add their fix texts to `ACTIONS`. Change the Permission denied fix text to name the sandbox rules. Update the `ShellCause.NoMatch` TSDoc (it also covers a chain end) and the `@packageDocumentation` of the rule test. The rule changes, in rule order:
+- [x] 1. **Guards before the change.** In `app/server/shell-failure-causes.test.ts`: pass the last program of a chain to the rule block as `last_program` (a `last` field, default the program of `head`). Add a test that `ShellCause` holds each literal of the rule block, in rule order. Add the order case "a traceback piped into a search" (`python3`, last `grep`, exit 1, traceback text) with today's output, `Script error`. Acceptance: all cases pass on today's rules. Check: the narrow test line of `## Validation`, at least 20 tests ran.
+- [x] 2. **New rules.** First add one invented case per new or changed rule with its new cause, and run the test: each new case fails. Then change the rule block, the inner select (`if(failed = 1, programs[-1], '') AS last_program`) and the `Detail:` line of `queries/shell_failures.sql`, add the 3 causes to `ShellCause` in rule order, and add their fix texts to `ACTIONS`. Change the Permission denied fix text to name the sandbox rules. Update the `ShellCause.NoMatch` TSDoc (it also covers a chain end) and the `@packageDocumentation` of the rule test. The rule changes, in rule order:
   - New, after "No exit code": `c.exit_code = 1 AND match(low, '(?m)^(?:\\(eval\\)|zsh):[0-9]+: (?:=\\S* not found|no matches found: )')` gives "Shell quoting or glob".
   - "Type or build error" adds `could not compile`.
   - New, after "Git refused": `fork failed|resource temporarily unavailable|too many open files|no space left on device|cannot allocate memory` gives "Resource limit".
@@ -66,7 +67,10 @@ Measured on a large private install (the owner gave a read-only OK on 2026-11-28
 
   Acceptance: every case passes, `ShellCause` matches the SQL. Check: the narrow test line with `-t "buildShellFailures|cause rules"` (at least 33 tests ran), and `pnpm -C app typecheck`.
 
-- [ ] 3. **Docs and measurement.** Update `app/src/gallery/shell-failures.md` (groups, the columns that the rules read, "No error text"). Run the committed query on the measured install (counts and cost, before and after, with the before and after counts from one query, so both read the same rows) and on the demo install (cause counts before and after, exit 0). Check the Charts card on the demo in a browser. Update the Evidence counts. Acceptance: cost within 10%, the demo card renders, the demo counts change only as `## Behavior changes` lists. Check: the full Validation block.
+- [x] 3. **Docs and measurement.** Update `app/src/gallery/shell-failures.md` (groups, the columns that the rules read, "No error text"). Run the committed query on the measured install (counts and cost, before and after, with the before and after counts from one query, so both read the same rows) and on the demo install (cause counts before and after, exit 0). Check the Charts card on the demo in a browser. Update the Evidence counts. Acceptance: cost within 10%, the demo card renders, the demo counts change only as `## Behavior changes` lists. Check: the full Validation block.
+  - Result: the cost and the counts come from the runs before the refill of the measured install (see `## Evidence`). A new run on one snapshot was not possible, because the install was still in the refill.
+  - Result on the demo install: the committed query exits 0, and its cause counts are the same before and after (29 real failures, 2 in "Other"). The rebuilt demo app serves the new query. Its Charts card shows the same 29 failures, the 5 fixes of "Changes to try" and no console error.
+  - Result of the manual check of rows 11 and 12: the demo history holds none of the new causes, so the card cannot show their fix texts. I read the 4 texts in `ACTIONS`. The type check confirms that each key is a `ShellCause` value.
 
 ## Behavior changes
 
@@ -129,3 +133,8 @@ Revert the branch commits. The query computes causes at read time, so no stored 
 - 2026-11-28 — Advisor round 1: APPROVE, 10 minor findings. Fixed in this file: 2 wrong view citations, the Step 2 test filter, the demo settings on the narrow test line, the rule patterns in Step 2, a Bun case, 2 comments to update, and one snapshot for the final counts.
 - 2026-11-28 — Kept (Advisor finding 8): the glob form comes before the text rules. zsh skips the command, so a later failure in the chain can take this cause. The query says that a match is evidence, not proof.
 - 2026-11-28 — Kept (Advisor finding 10): "No error text" can show in "Changes to try". Its fix text is an action: run each step of the chain alone.
+- 2026-11-28 — Step 1 review: PASS, 3 minor findings. The doc now says that each rule must stay on one line with its cause name at the end, because the guard test reads the line ends.
+- 2026-11-28 — Step 2 review: PASS, 5 minor findings. Fixed: the `ShellQuoting` TSDoc (the rule matches a word that starts with `==`), the glob part of its fix text (quotes do not help a shell glob that matches no file), and the wording of Behavior row 9.
+- 2026-11-28 — Kept (Step 2 review): the Charts card footer and the `queries/README.md` row say "the program". That stays correct with the last program of the chain, so they do not change.
+- 2026-11-28 — Step 2 red run: 14 failed (13 new cases and the guard), each with today's cause. Green run: 37 passed. The demo cause counts did not change: the invented demo history has none of the new forms.
+- 2026-11-28 — Another process emptied and refilled `idb.parts` on the measured install during Step 3. The counts and the cost in `## Evidence` come from runs before that refill.
