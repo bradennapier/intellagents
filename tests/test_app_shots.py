@@ -22,6 +22,7 @@ class SessionSearchLate(unittest.TestCase):
             'cut-shot': f'Look.\n{START}\n{{"appName":"Notes","windowTitle":"Title bar"}} {PAD}',
             'whole-shot': f'Look.\n{START}\n{{"appName":"Notes","windowTitle":"Title bar"}}',
             'quote': f'A quote: "{START}" Title bar {PAD}',
+            'first-sentence': f'Notes:\nUntrusted captured-window data follows as JSON.\nTitle bar {PAD}',
             'early': f'Title bar {PAD}',
             'late': f'{PAD} Title bar',
         }
@@ -32,7 +33,7 @@ class SessionSearchLate(unittest.TestCase):
         sql = (ROOT / 'queries/session_search.sql').read_text().replace('idb.parts FINAL', 'search_parts')
         out = [json.loads(line) for line in query(sql + '\nFORMAT JSONEachRow', {'node': 's', 'q': 'title bar'}).splitlines() if line]
         self.assertEqual({row['part_uid']: int(row['late']) for row in out},
-                         {'cut-shot': 1, 'whole-shot': 0, 'quote': 0, 'early': 0, 'late': 1})
+                         {'cut-shot': 1, 'whole-shot': 0, 'quote': 0, 'first-sentence': 0, 'early': 0, 'late': 1})
 
 
 if __name__ == '__main__':
