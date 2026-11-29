@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import rows from '../../data/fixtures/session-cards.json'
 import { parseSessionCards, SnippetSource } from '../../data/session-cards'
 import {
+  type AgentSegment,
   agentSegments,
   mainText,
   runSeconds,
@@ -10,6 +11,7 @@ import {
   shortModel,
   snippetText,
   unusualProvider,
+  workflowsText,
 } from './agent-line-model'
 
 /** The rows of `data/fixtures/session-cards.json`: 7fe8d8c8 (workflows, subagents), b5f0fd70 (`<synthetic>`), d606e83d (Codex through a gateway provider), 69ba96d7 (delegated Claude Code and Codex threads). */
@@ -59,6 +61,9 @@ describe(agentSegments.name, () => {
     if (!main) throw new Error('no main segment')
     expect(segmentName(main)).toBe('Main agent: Claude Code, Opus 5.5 and 1 more model')
     expect(rest.map(segmentName)).toEqual(['140 subagents'])
+    expect(segmentName({ kind: SegmentKind.Workflows, runs: [] } as unknown as AgentSegment)).toBe('0 workflows')
+    expect(workflowsText(1)).toBe('1 workflow')
+    expect(workflowsText(1234)).toBe('1,234 workflows')
   })
 })
 
