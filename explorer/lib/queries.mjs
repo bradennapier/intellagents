@@ -147,7 +147,18 @@ const QUERY_NAME = /^[a-z][a-z0-9_]{0,63}$/
 /** A table of an `@optional` header line: `database.table`. */
 const QUALIFIED_TABLE = /^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/i
 const PLACEHOLDER = /\{(\w+):([^{}]*)\}/g
-const MAX_STRING = 10000
+/**
+ * The largest String parameter, as its URL-encoded length (the `param_<name>` field that `clickhouse.mjs` sends).
+ * - ClickHouse refuses a URL field longer than `http_max_field_value_size` (default 131072) with "Field value too long". It counts
+ *   the encoded text: 60000 "é" (360000 encoded characters) fail, 120000 "x" pass. This limit leaves room below it.
+ * - A session node list (`nodes` of `session_hook_runs`, `session_media` and `session_media_index`) has 39 encoded characters for
+ *   each node (a comma is `%2C`), so about 3,000 nodes fit. The old limit of 10000 characters failed the Hooks and Media tabs at
+ *   about 270 nodes.
+ */
+const MAX_STRING_ENCODED = 120_000
+
+/** The length of a value in a URL query, encoded as `URL.searchParams` encodes it. */
+const encodedLength = (text) => new URLSearchParams([['', text]]).toString().length - 1
 const CHART_KINDS = new Set(['bar', 'hbar', 'line'])
 
 /** A request error that the API returns as HTTP 400 with this text. */
@@ -385,9 +396,10 @@ export function coerceParam(name, type, value) {
     }
     case 'String': {
       if (typeof value !== 'string' && typeof value !== 'number') fail('the value must be text')
-      const text = String(value)
-      if (text.length > MAX_STRING) fail(`the text is longer than ${MAX_STRING} characters`)
-      return escapeStringParam(text)
+      const escaped = escapeStringParam(String(value))
+      if (encodedLength(escaped) > MAX_STRING_ENCODED)
+        fail(`the text is longer than ${MAX_STRING_ENCODED} characters after URL encoding`)
+      return escaped
     }
     case 'Date': {
       const text = String(value)

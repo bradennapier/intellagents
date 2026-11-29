@@ -54,8 +54,19 @@ describe('parameter types', () => {
     assert.equal(escapeStringParam('a\tb\nc\rd\0'), 'a\\tb\\nc\\rd\\0')
     assert.equal(ok('String', "it's {x:String}"), "it's {x:String}")
     assert.equal(ok('String', 42), '42')
-    bad('String', 'x'.repeat(10001))
     bad('String', { a: 1 })
+  })
+
+  test('String values may fill 120000 URL-encoded characters, so a long session node list fits', () => {
+    const nodes = Array.from({ length: 3000 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`).join(
+      ',',
+    )
+    assert.equal(ok('String', nodes), nodes)
+    assert.equal(ok('String', 'x'.repeat(120_000)).length, 120_000)
+    bad('String', 'x'.repeat(120_001))
+    assert.equal(ok('String', 'é'.repeat(20_000)).length, 20_000, 'each é is %C3%A9')
+    bad('String', 'é'.repeat(20_001))
+    bad('String', '\\'.repeat(20_001))
   })
 
   test('Identifier never comes from a plain parameter', () => {
