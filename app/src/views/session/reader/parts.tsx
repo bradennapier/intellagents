@@ -1497,6 +1497,9 @@ function NodeLink({ node, children }: { node: TreeNode; children: ReactNode }) {
   )
 }
 
+/** The name of a T3 Code thread's node: its title first, because {@link nodeName} calls the tree's top "Main session". */
+const threadName = (node: TreeNode): string => node.title || nodeName(node)
+
 /** "Thread <id> is not in this session tree.": a thread that a call names but the tree does not hold. */
 function OtherThread({ thread }: { thread: string }) {
   return (
@@ -1527,7 +1530,7 @@ function T3ChildCard({ row, input, result, error, chips, call, json }: T3CardPro
   const child = thread ? context.threads.get(thread) : undefined
   const rich = Boolean(child) && !context.nested
   const summary = t3Summary(call, input, json)
-  const title = str(input?.title) || linkTitle(json) || (child ? nodeName(child) : '')
+  const title = str(input?.title) || linkTitle(json) || (child ? threadName(child) : '')
   const task = str(input?.task) || str(input?.message)
   const status = t3Status(json)
   return (
@@ -1570,7 +1573,7 @@ function T3MessageCard({ row, input, result, error, chips, call, json }: T3CardP
   const context = useReader()
   const thread = targetThreadOf(input, json)
   const target = thread ? context.threads.get(thread) : undefined
-  const title = (target ? nodeName(target) : '') || linkTitle(json) || thread
+  const title = (target ? threadName(target) : '') || linkTitle(json) || thread
   const message = str(input?.message)
   const mode = str(input?.mode)
   const delivery = str(json?.delivery)
@@ -1659,11 +1662,13 @@ function T3UserMessageCard({ row, input, result, error, chips, call, json }: T3C
 
 /** `html_preview`, `html_render`: the title or path, the size, the HTML source as folded code (never rendered), the result and its images. */
 function T3PageCard({ row, input, result, error, chips, call, json }: T3CardProps) {
-  const summary = t3Summary(call, input, json)
-  const html = str(input?.html)
-  const path = str(input?.path)
-  const width = typeof input?.width === 'number' ? input.width : null
-  const height = typeof input?.height === 'number' ? input.height : null
+  /** A long page can pass the transcript's input cut: the recorded input loads the rest when the card opens or find reaches it. */
+  const { decoded, loadInput } = useRecordedInput(row, input)
+  const summary = t3Summary(call, decoded, json)
+  const html = str(decoded?.html)
+  const path = str(decoded?.path)
+  const width = typeof decoded?.width === 'number' ? decoded.width : null
+  const height = typeof decoded?.height === 'number' ? decoded.height : null
   return (
     <ToolShell
       row={row}
@@ -1672,6 +1677,7 @@ function T3PageCard({ row, input, result, error, chips, call, json }: T3CardProp
       preview={summary.subject || oneLine(html, 120)}
       error={error}
       open={error}
+      onOpen={loadInput ? () => void loadInput() : undefined}
       badges={
         <>
           <T3Chip />
@@ -1701,14 +1707,18 @@ function T3PageCard({ row, input, result, error, chips, call, json }: T3CardProp
 
 /** Every other T3 Code call: the action and subject in the head, a status chip, and the input and result of {@link GenericCard}. */
 function T3ToolCard({ call, json, ...props }: T3CardProps) {
+  const context = useReader()
   const summary = t3Summary(call, props.input, json)
   const status = t3Status(json)
+  /** A thread action on a thread of this tree names the thread by its node, not by its long id. */
+  const thread = call.group === T3Group.ThreadActions ? targetThreadOf(props.input, json) : ''
+  const node = thread ? context.threads.get(thread) : undefined
   return (
     <GenericCard
       {...props}
       head={{
         name: summary.action,
-        preview: summary.subject,
+        preview: node ? threadName(node) : summary.subject,
         badges: (
           <>
             <T3Chip />
@@ -2551,7 +2561,7 @@ function TextPart({ row }: { row: TranscriptRow }) {
             question !== undefined
               ? 'Answer'
               : sender
-                ? `Message from ${senderNode ? nodeName(senderNode) : 'a T3 Code thread'}`
+                ? `Message from ${senderNode ? threadName(senderNode) : 'a T3 Code thread'}`
                 : label
           }
           look={cardLook}
