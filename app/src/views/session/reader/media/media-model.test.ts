@@ -27,6 +27,9 @@ import {
   pageNumbersOf,
   workflowAgentsOf,
   shotsByImage,
+  appShotCards,
+  hasPromptMedia,
+  type MediaItem,
   storedAttachment,
   AttachmentSource,
 } from './media-model'
@@ -399,14 +402,14 @@ describe('app shot images (docs/specs/app-shots)', () => {
 
   it('maps each attached image line to its inline image, and names the app shot image', () => {
     const media = parsePromptMedia(shotText)
-    expect(shotsByImage(media).map((shot) => shot?.appName ?? null)).toEqual([null, 'Weather Desk'])
+    expect(shotsByImage(media, 2).map((shot) => shot?.appName ?? null)).toEqual([null, 'Weather Desk'])
     const rows = [
       row(1, 'm1:0', { part_type: 'image' }),
       row(2, 'm1:1', { part_type: 'image' }),
       row(3, 'm1:2', { text: shotText }),
     ]
     const group = groupMessageMedia(rows).byAnchor.get(3)!
-    expect(itemsOfGroup('node', group, media.contexts, shotsByImage(media)).map((item) => item.name)).toEqual([
+    expect(itemsOfGroup('node', group, media.contexts, shotsByImage(media, 2)).map((item) => item.name)).toEqual([
       'Image 1',
       'Weather Desk, Forecast',
     ])
@@ -417,6 +420,57 @@ describe('app shot images (docs/specs/app-shots)', () => {
     expect([...groupMessageMedia(shot).byAnchor.keys()]).toEqual([2])
     const plain = [row(1, 'm2:0', { part_type: 'image' }), row(2, 'm2:1', { text: 'Look.' })]
     expect([...groupMessageMedia(plain).byAnchor.keys()]).toEqual([1])
+    const quote = [
+      row(1, 'm3:0', { part_type: 'image' }),
+      row(2, 'm3:1', { text: `The block starts with "${START}".` }),
+    ]
+    expect([...groupMessageMedia(quote).byAnchor.keys()]).toEqual([1])
+  })
+
+  it('pairs no shot with an image when the loaded window holds another number of image parts', () => {
+    expect(shotsByImage(parsePromptMedia(shotText), 1)).toEqual([])
+    expect(shotsByImage(parsePromptMedia(shotText), 3)).toEqual([])
+  })
+
+  it('leaves out a block with no attached line from the formatted prompt', () => {
+    const text = `Why grey?\n\n${START}\n${JSON.stringify({ appName: 'Notes', windowTitle: 'Todo' })}\n${END}`
+    expect(hasPromptMedia(text)).toBe(true)
+    expect(parsePromptMedia(text).body).toBe('Why grey?')
+    expect(hasPromptMedia(`A quote: "${START}"`)).toBe(false)
+  })
+
+  describe('appShotCards', () => {
+    const media = parsePromptMedia(shotText)
+    const shot = media.shots[0]!
+    const item = (key: string): MediaItem => ({ ...itemsOfAttachments(media, 0)[0]!, key })
+    const original = item('att:t3:thread-0001-shot:stored')
+
+    it('uses the stored original and replaces the image part of the shot only', () => {
+      const inline = [item('part:1'), item('part:2')]
+      const { cards, replaced } = appShotCards(media.shots, shotsByImage(media, 2), inline, [], () => original)
+      expect(cards).toEqual([{ shot, image: original }])
+      expect([...replaced]).toEqual(['part:2'])
+    })
+
+    it('uses the image part when no original is stored', () => {
+      const inline = [item('part:1'), item('part:2')]
+      const { cards } = appShotCards(media.shots, shotsByImage(media, 2), inline, [], () => undefined)
+      expect(cards[0]!.image?.key).toBe('part:2')
+    })
+
+    it('hides no image part when the counts differ, and shows the note with no original', () => {
+      const inline = [item('part:2')]
+      const { cards, replaced } = appShotCards(media.shots, shotsByImage(media, 1), inline, [], () => undefined)
+      expect(cards[0]!.image).toBeNull()
+      expect(replaced.size).toBe(0)
+    })
+
+    it('replaces the T3 Code route item but never shows it, because the route serves only a stored file', () => {
+      const attachments = [item('t3:thread-0001-plain'), item('t3:thread-0001-shot')]
+      const { cards, replaced } = appShotCards(media.shots, [], [], attachments, () => undefined)
+      expect(cards[0]!.image).toBeNull()
+      expect([...replaced]).toEqual(['t3:thread-0001-shot'])
+    })
   })
 
   it('names a T3 Code attachment item of an app shot when the transcript kept no image', () => {

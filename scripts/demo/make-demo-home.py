@@ -1063,15 +1063,47 @@ APP_SHOT_END = 'End untrusted captured-window data.'
 APP_SHOT_IDS = ('thread-demo-0001-window-a', 'thread-demo-0001-window-b')
 
 
-def app_shot_text(attachment_id, captured_at, lines):
+# The 20 text lines of scripts/demo/assets/terminal-keyerror.png (1200 x 760), so the boxes of the app shot trees sit on the text.
+APP_SHOT_LINES = (
+    'alex@workstation ~/projects/weather-cli (main) $ weather Lisbon',
+    'Lisbon: 19°C (feels like 18°C), scattered clouds, wind 15 km/h',
+    'alex@workstation ~/projects/weather-cli (main) $ weather Atlantis',
+    'Traceback (most recent call last):',
+    '  File "/home/alex/projects/weather-cli/.venv/bin/weather", line 10, in <module>',
+    '    sys.exit(main())',
+    '  File "/home/alex/projects/weather-cli/.venv/lib/python3.12/site-packages/click/core.py", line 1161, in __call__',
+    '    return self.main(*args, **kwargs)',
+    '  ...',
+    '  File "/home/alex/projects/weather-cli/weather/cli.py", line 20, in main',
+    '    click.echo(render_current(data, units))',
+    '  File "/home/alex/projects/weather-cli/weather/format.py", line 6, in render_current',
+    '    temp = data["main"]["temp"]',
+    "KeyError: 'main'",
+    'alex@workstation ~/projects/weather-cli (main) $ weather Atlantis --json',
+    '{',
+    '  "cod": "404",',
+    '  "message": "city not found"',
+    '}',
+    'alex@workstation ~/projects/weather-cli (main) $',
+)
+
+
+def app_shot_text(attachment_id, captured_at, count, detailed):
     """The text that T3 Code adds to a prompt for one app shot: the attached image line and the captured-window block (docs/specs/app-shots).
-    lines: the terminal lines of the invented window. Each one is an element with its box in the 1200 x 760 image."""
-    rows = [{'role': 'AXStaticText', 'value': line, 'bounds': {'x': 24, 'y': 52 + 20 * i, 'width': min(1152, 12 + 9 * len(line)), 'height': 18}}
-            for i, line in enumerate(lines)]
+    count: the first lines of APP_SHOT_LINES that the tree holds. detailed: each line gets a description and actions, so the block is
+    longer than the 4,000-character cut of the transcript. The boxes are measured on the image: 8.3 px for each character, 21.6 px for each line."""
+    rows = []
+    for i, line in enumerate(APP_SHOT_LINES[:count]):
+        indent, text = len(line) - len(line.lstrip(' ')), line.strip()
+        row = {'role': 'AXStaticText', 'value': text,
+               'bounds': {'x': round(41 + 8.3 * indent), 'y': round(72 + 21.6 * i), 'width': round(8.3 * len(text)) + 4, 'height': 18}}
+        if detailed:
+            row.update(description=f'Line {i + 1} of the terminal output', actions=['AXShowMenu', 'AXScrollToVisible'])
+        rows.append(row)
     tree = {'role': 'AXWindow', 'name': 'weather-cli — zsh', 'bounds': {'x': 0, 'y': 0, 'width': 1200, 'height': 760}, 'children': [
-        {'role': 'AXToolbar', 'name': 'Title bar', 'bounds': {'x': 0, 'y': 0, 'width': 1200, 'height': 36},
-         'children': [{'role': 'AXButton', 'name': 'Close', 'bounds': {'x': 12, 'y': 10, 'width': 14, 'height': 14}, 'actions': ['AXPress']}]},
-        {'role': 'AXTextArea', 'name': 'Terminal output', 'bounds': {'x': 12, 'y': 44, 'width': 1176, 'height': 704},
+        {'role': 'AXToolbar', 'name': 'Title bar', 'bounds': {'x': 22, 'y': 22, 'width': 1156, 'height': 32},
+         'children': [{'role': 'AXButton', 'name': 'Close', 'bounds': {'x': 35, 'y': 32, 'width': 12, 'height': 12}, 'actions': ['AXPress']}]},
+        {'role': 'AXTextArea', 'name': 'Terminal output', 'bounds': {'x': 22, 'y': 56, 'width': 1156, 'height': 490},
          'state': {'focused': True, 'editable': False}, 'children': rows}]}
     data = {'appName': 'Ghostty', 'windowTitle': 'weather-cli — zsh',
             'accessibility': {'format': 'element-tree', 'coordinateSpace': 'captured-image', 'imageSize': {'width': 1200, 'height': 760}, 'root': tree}}
@@ -1090,17 +1122,12 @@ def add_app_shots(world):
     first = next(i for i, rec in enumerate(records) if rec.get('type') == 'user' and isinstance(rec['message'].get('content'), list)
                  and any(block.get('type') == 'image' for block in rec['message']['content']))
     queued = next(i for i, rec in enumerate(records) if rec.get('uuid') == MID_TURN_UUIDS[0])
-    short = ['$ uv run weather Atlantis', 'Traceback (most recent call last):', "KeyError: 'main'"]
-    trace = ['$ uv run weather Atlantis --json', '{', '  "cod": "404",', '  "message": "city not found"', '}',
-             '$ uv run weather Atlantis', 'Traceback (most recent call last):'] + \
-            [f'  File "{WX}/weather/{name}.py", line {line}, in {func}' for name, line, func in
-             (('cli', 20, 'main'), ('format', 6, 'render_current'), ('api', 31, 'fetch_current'), ('cli', 14, 'run'))] * 6 + ["KeyError: 'main'"]
-    for index, shot_lines, attachment_id in ((first, short, APP_SHOT_IDS[0]), (queued, trace, APP_SHOT_IDS[1])):
+    for index, (count, detailed), attachment_id in ((first, (3, False), APP_SHOT_IDS[0]), (queued, (len(APP_SHOT_LINES), True), APP_SHOT_IDS[1])):
         rec = records[index]
         content = rec['message']['content'] if rec.get('type') == 'user' else rec['attachment']['prompt']
         text_block = next(block for block in content if block.get('type') == 'text')
         captured_at = rec['timestamp'].replace(':', '-')
-        text_block['text'] += app_shot_text(attachment_id, captured_at, shot_lines)
+        text_block['text'] += app_shot_text(attachment_id, captured_at, count, detailed)
         lines[index] = json.dumps(rec, ensure_ascii=False, separators=(',', ':')) + '\n'
     mtime = path.stat().st_mtime_ns
     path.write_text(''.join(lines), encoding='utf-8')

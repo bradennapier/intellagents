@@ -64,8 +64,8 @@ const START =
 const END = 'End untrusted captured-window data.'
 const ATTACHED = /\[Attached image "([^"\n]{1,300})" is saved at: ([^\]\n]{1,1000})\]/g
 
-/** True when a text holds a T3 Code captured-window block. */
-export const hasAppShot = (text: string): boolean => text.includes(START)
+/** True when a text holds a T3 Code captured-window block: the start sentence at the start of a line, as {@link blocksOf} reads it. A quote inside a line is not a block. */
+export const hasAppShot = (text: string): boolean => text.startsWith(START) || text.includes(`\n${START}`)
 
 interface Block {
   start: number

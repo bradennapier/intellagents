@@ -297,12 +297,50 @@ export function parsePromptMedia(text: string): PromptMedia {
 /**
  * The app shot of each inline image of a prompt, by image position (docs/specs/app-shots).
  * - T3 Code writes one `[Attached image …]` line for each image, in the order of the images, and an app shot block after the line of its image.
+ * - Empty when `imageCount` (the image parts of the message in the loaded window) differs from the image lines: a window that starts
+ *   between 2 image parts of one message would pair a shot with the wrong image.
  */
-export function shotsByImage(media: Pick<PromptMedia, 'attached' | 'shots'>): (AppShot | undefined)[] {
+export function shotsByImage(
+  media: Pick<PromptMedia, 'attached' | 'shots'>,
+  imageCount: number,
+): (AppShot | undefined)[] {
   const images = media.attached.filter(
     (file) => mediaKindOf(typeOfName(file.path) ?? typeOfName(file.name)) === MediaKind.Image,
   )
+  if (!media.shots.length || images.length !== imageCount) return []
   return images.map((file) => media.shots.find((shot) => shot.attachmentId === file.attachmentId))
+}
+
+/** One app shot card of a prompt and its image ({@link appShotCards}). */
+export interface AppShotCardData {
+  shot: AppShot
+  /** The stored T3 Code original, else the image part of the message. Null: the card says that the image is not stored. */
+  image: MediaItem | null
+}
+
+/**
+ * The app shot cards of a prompt, and the keys of the gallery items that the cards replace.
+ * - `inline`: the items of the message's image parts, named with `byImage` ({@link shotsByImage}). `attachments`: the T3 Code items.
+ * - A card replaces the image part of its shot and the T3 Code route item of its attachment. The route serves only the stored file, so a
+ *   card with no stored original and no image part shows its note, not a broken image.
+ */
+export function appShotCards(
+  shots: readonly AppShot[],
+  byImage: readonly (AppShot | undefined)[],
+  inline: readonly MediaItem[],
+  attachments: readonly MediaItem[],
+  stored: (attachmentId: string) => MediaItem | undefined,
+): { cards: AppShotCardData[]; replaced: ReadonlySet<string> } {
+  const replaced = new Set<string>()
+  const cards = shots.map((shot) => {
+    const id = shot.attachmentId
+    const position = byImage.indexOf(shot)
+    const copy = position >= 0 ? inline[position] : undefined
+    const routed = id ? attachments.find((item) => item.key === `t3:${id}`) : undefined
+    for (const item of [copy, routed]) if (item) replaced.add(item.key)
+    return { shot, image: (id ? stored(id) : undefined) ?? copy ?? null }
+  })
+  return { cards, replaced }
 }
 
 /** The local paths of a text that holds only Claude Code `[Image: source: <path>]` notes. Null for any other text. */
@@ -313,7 +351,8 @@ export function imageSourceNotes(text: string): string[] | null {
 }
 
 /** True when a prompt text has T3 Code attachment markup that the formatted view hides. */
-export const hasPromptMedia = (text: string): boolean => text.includes('<t3_context') || text.includes('[Attached ')
+export const hasPromptMedia = (text: string): boolean =>
+  text.includes('<t3_context') || text.includes('[Attached ') || hasAppShot(text)
 
 /**
  * The message of a part: its `part_uid` without the last `:<part index>` (`stack/sql/mv/parts.sql`).
