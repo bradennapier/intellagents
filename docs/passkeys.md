@@ -23,7 +23,7 @@ A passkey belongs to a host name (the relying party ID), not to a port.
 <details>
 <summary><b>🔍 How the server checks a passkey</b></summary>
 
-The app uses Better Auth `1.7.25` and its official passkey plugin, which uses SimpleWebAuthn.
+The app uses Better Auth `1.7.28` and its official passkey plugin, which uses SimpleWebAuthn.
 
 - **Registration** needs a session from an interactive sign-in in the last five minutes. The device must verify the user. The server keeps the credential ID, the public key, the counter and device details in the private identity database (`/var/lib/intelligents` in the `app` container). The private key stays on your device.
 - **Sign-in** signs a fresh challenge. The server checks the signature, the origin, the host name, the counter and the user-verification flag, then checks that the key belongs to the owner. A passkey cannot create an account.
