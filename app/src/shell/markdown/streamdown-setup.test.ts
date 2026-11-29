@@ -1,10 +1,45 @@
+import type { Element, Root } from 'hast'
+import { fromHtml } from 'hast-util-from-html'
+import { toText } from 'hast-util-to-text'
 import katex from 'katex'
 import mermaid from 'mermaid'
 import { type ComponentProps, createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { defaultRehypePlugins, Streamdown } from 'streamdown'
 import { describe, expect, it } from 'vitest'
-import { KATEX_OPTIONS, MERMAID_CONFIG, MERMAID_SECURE, SANITIZE_PLUGIN } from './streamdown-setup'
+import { KATEX_OPTIONS, MERMAID_CONFIG, MERMAID_SECURE, SANITIZE_PLUGIN, STREAMDOWN_PLUGINS } from './streamdown-setup'
+
+/** The MathML elements of MathML Core, and `menclose` (KaTeX's `\boxed`). */
+const MATHML_TAGS = [
+  'math',
+  'maction',
+  'menclose',
+  'merror',
+  'mfrac',
+  'mi',
+  'mmultiscripts',
+  'mn',
+  'mo',
+  'mover',
+  'mpadded',
+  'mphantom',
+  'mprescripts',
+  'mroot',
+  'mrow',
+  'ms',
+  'mspace',
+  'msqrt',
+  'mstyle',
+  'msub',
+  'msubsup',
+  'msup',
+  'mtable',
+  'mtd',
+  'mtext',
+  'mtr',
+  'munder',
+  'munderover',
+]
 
 /**
  * The KaTeX markup without its `<annotation>`.
@@ -84,5 +119,94 @@ describe('SANITIZE_PLUGIN', () => {
     expect(html).not.toMatch(/id="location"|name="cookie"/)
     expect(html).toContain('id="user-content-fn-1"')
     expect(html).toContain('id="footnote-label"')
+  })
+})
+
+describe('STREAMDOWN_PLUGINS.math', () => {
+  /** The top-level `.katex` and `.katex-error` nodes of one Markdown text, rendered as the views render it and parsed again. */
+  const formulas = (markdown: string): Element[] => {
+    const html = renderToStaticMarkup(
+      createElement(Streamdown, { mode: 'static', plugins: { math: STREAMDOWN_PLUGINS.math } }, markdown),
+    )
+    const found: Element[] = []
+    const walk = (node: Root | Element) => {
+      for (const child of node.children) {
+        if (child.type !== 'element') continue
+        const classes = child.properties.className
+        if (Array.isArray(classes) && (classes.includes('katex') || classes.includes('katex-error'))) found.push(child)
+        else walk(child)
+      }
+    }
+    walk(fromHtml(html, { fragment: true }))
+    return found
+  }
+  const display = (tex: string) => formulas(`$$\n${tex}\n$$`)
+  const elementsOf = (node: Element): Element[] =>
+    node.children.flatMap((child) => (child.type === 'element' ? [child, ...elementsOf(child)] : []))
+  const tagsOf = (nodes: readonly Element[]) =>
+    new Set(nodes.flatMap((node) => [node, ...elementsOf(node)]).map((node) => node.tagName))
+
+  it('renders MathML with no semantics and no TeX annotation', () => {
+    const nodes = [
+      ...display(String.raw`\gamma(T, RH) = \ln\left(\frac{RH}{100}\right) + \frac{b\,T}{c + T}`),
+      ...display(String.raw`\sqrt{x^2 + y^2}`),
+      ...display(String.raw`\begin{pmatrix} a & b \\ c & d \end{pmatrix}`),
+      ...formulas(String.raw`Formula: $$x \overset{?}{=} y$$ end.`),
+    ]
+    expect(nodes).toHaveLength(4)
+    const tags = tagsOf(nodes)
+    expect(tags).toContain('math')
+    expect(tags).not.toContain('semantics')
+    expect(tags).not.toContain('annotation')
+    expect(toText(nodes[0]!)).not.toContain(String.raw`\ln`)
+  })
+
+  it('keeps the MathML that DOMPurify removed: children of mo, and linebreak on mspace', () => {
+    const [overset] = formulas(String.raw`Formula: $$x \overset{?}{=} y$$ end.`)
+    const mo = elementsOf(overset!).filter((node) => node.tagName === 'mo')
+    expect(mo.some((node) => elementsOf(node).some((child) => child.tagName === 'mover'))).toBe(true)
+    const [breakLine] = display(String.raw`a \\ b`)
+    const spaces = elementsOf(breakLine!).filter((node) => node.tagName === 'mspace')
+    expect(spaces.some((node) => node.properties.linebreak === 'newline')).toBe(true)
+  })
+
+  it('gives no link, image, id, data, class or style from the formula text', () => {
+    const hostile = [
+      String.raw`\href{javascript:alert(1)}{x}`,
+      String.raw`\url{javascript:alert(1)}`,
+      String.raw`\includegraphics{https://example.com/a.png}`,
+      String.raw`\htmlClass{evil}{x}`,
+      String.raw`\htmlId{evil}{x}`,
+      String.raw`\htmlStyle{position:fixed;inset:0}{x}`,
+      String.raw`\htmlData{foo=bar}{x}`,
+      String.raw`\text{<script>alert(1)</script>}`,
+      String.raw`\color{red;background:url(https://example.com/a.png)}{x}`,
+    ]
+    const allowed = new Set(['span', 'svg', 'path', 'line', ...MATHML_TAGS])
+    for (const tex of hostile) {
+      const nodes = display(tex)
+      expect(nodes, tex).toHaveLength(1)
+      const all = nodes.flatMap((node) => [node, ...elementsOf(node)])
+      for (const node of all) {
+        expect(allowed.has(node.tagName), `${tex}: <${node.tagName}>`).toBe(true)
+        for (const key of Object.keys(node.properties))
+          expect(/^on|^href$|^src$|^id$|^data[A-Z]/.test(key), `${tex}: ${key}`).toBe(false)
+        const classes = node.properties.className
+        expect(Array.isArray(classes) ? classes : [], tex).not.toEqual(expect.arrayContaining(['enclosing']))
+        expect(Array.isArray(classes) ? classes : [], tex).not.toEqual(expect.arrayContaining(['evil']))
+        expect(String(node.properties.style ?? ''), tex).not.toMatch(/position|url\(/)
+      }
+      const command = /^\\[a-zA-Z]+/.exec(tex)?.[0]
+      if (command && command !== String.raw`\text` && command !== String.raw`\color`)
+        expect(toText(nodes[0]!), tex).toContain(command)
+    }
+  })
+
+  it('shows a bad formula as an error span with its message', () => {
+    for (const tex of [String.raw`\frac{1}{`, String.raw`x ]> \frac{`]) {
+      const [node] = display(tex)
+      expect(node?.properties.className, tex).toEqual(['katex-error'])
+      expect(String(node?.properties.title), tex).toMatch(/^ParseError: /)
+    }
   })
 })
