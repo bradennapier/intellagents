@@ -13,8 +13,14 @@ import {
   samePasskeyOrigin,
 } from '../shared/passkeys'
 import { authCookiePrefix, localReturnPath } from './explorer-sign-in'
-import { signInFrame, signInStyles, siteIconLinks } from './sign-in-frame'
+import { signInFrame, signInStyles, signInTransitionScript, siteIconLinks } from './sign-in-frame'
 import loginScript from './passkey-login.js?raw'
+
+/**
+ * The passkey script as the server sends it at `passkeyRoutes.script`: {@link signInTransitionScript}, then `passkey-login.js`.
+ * - A passkey sign-in, and Google One Tap on the OIDC page, lead from a sign-in page into the app.
+ */
+export const passkeyLoginScript = signInTransitionScript + loginScript
 
 type PermitUser = (userId: string) => boolean
 
@@ -127,7 +133,7 @@ export async function handlePasskey(
     res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error }))
   if (req.method === 'GET' && path === passkeyRoutes.login) return showLogin(res, url)
   if (req.method === 'GET' && path === passkeyRoutes.script)
-    return res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }).end(loginScript)
+    return res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' }).end(passkeyLoginScript)
   const endpoint = endpoints.get(path)
   if (!endpoint) return fail(404, 'Unknown passkey operation.')
   if (req.method !== 'POST') return fail(405, 'Use a passkey button on this site.')
