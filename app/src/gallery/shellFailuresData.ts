@@ -43,7 +43,7 @@ const ACTIONS: Readonly<Record<string, string>> = {
   [ShellCause.NoExitCode]:
     'Check the permission rules and the hooks that stopped these calls. These calls did not run.',
   [ShellCause.ShellQuoting]:
-    'Put quotes around each word that starts with = and around each glob pattern. In zsh, these words stop or skip the command.',
+    'Put quotes around each word that starts with =. Check that each glob matches a file, or quote it when the program reads the pattern.',
   [ShellCause.NoMatch]: 'No change needed: a search with no match is an expected result.',
   [ShellCause.CommandNotFound]:
     'Install the program, or call it through the package runner of the project (for example pnpm exec).',
