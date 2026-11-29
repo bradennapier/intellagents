@@ -337,7 +337,7 @@
   color: var(--fg-subtle);
 }
 
-/* Ticket and pull request chips: one quiet border, no fill. */
+/* Ticket and pull request chips: one quiet border and a light fill. At 8%, the accent text keeps 4.5:1 on the lightest row fill. */
 .results-props .chip {
   gap: var(--space-0_5);
   block-size: 1.125rem;
@@ -345,7 +345,7 @@
   padding: 0 var(--space-1);
   border-color: color-mix(in oklab, var(--accent) 38%, var(--border));
   border-radius: var(--radius-sm);
-  background: color-mix(in oklab, var(--accent-line) 14%, transparent);
+  background: color-mix(in oklab, var(--accent-line) 8%, transparent);
   color: var(--accent);
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;

@@ -2,10 +2,11 @@
  * @packageDocumentation
  * The text tooltip of the app: one HTML tooltip that takes the place of every native `title` tooltip.
  * - Owner rule (2026-11-19): only HTML tooltips show. A native tooltip opened on top of a hover card and covered it.
- * - Call sites keep the plain `title` attribute. While the pointer or keyboard focus is on an element, this module removes its `title` and shows the text in the tooltip. It puts the `title` back when interest ends, so assistive technology still reads it.
+ * - Call sites keep the plain `title` attribute. While the pointer or keyboard focus is on an element, this module holds back its `title` and shows the text in the tooltip. It gives the `title` back when the pointer has left the element and interest ends, so assistive technology still reads it.
+ * - An SVG `<title>` child (Mermaid writes them) is held back the same way: it leaves the DOM during the hover and goes back to its old place.
  * - An element inside a hover card trigger (`interestfor`) or a `DetailsTooltip` gets no text tooltip: the card is its tooltip.
  *
- * <agent>Do not add a tooltip component for plain text: write `title="…"` and this module shows it. Use `HoverCard` for structured content and `Tip` for a glossary term. An SVG `<title>` child is not covered and makes a native tooltip: give the `<svg>` a `title` attribute and an `aria-label` (see `AgentMarks.tsx`).</agent>
+ * <agent>Do not add a tooltip component for plain text: write `title="…"` and this module shows it. Use `HoverCard` for structured content and `Tip` for a glossary term. Prefer a `title` attribute and an `aria-label` on an `<svg>` (see `AgentMarks.tsx`) to a `<title>` child: a `<title>` child is covered only while the pointer or focus is on it.</agent>
  */
 import './text-tip.css'
 
@@ -110,13 +111,30 @@ function isCut(element: Element): boolean {
   return false
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
 /**
- * The element with interest, its tooltip text, and each `title` that this module removed for the time of the interest.
+ * A title that this module holds back from the browser: a `title` attribute, or an SVG `<title>` child.
+ * - `child`: the `<title>` element, out of the DOM, and the node before which it goes back (null: last).
+ */
+interface Withheld {
+  text: string
+  child?: { node: Element; before: Node | null }
+}
+
+/**
+ * The element with interest, its tooltip text, and the titled elements from it up to the root, each held back ({@link Withheld}).
  */
 interface Interest {
   element: Element
   text: string
-  removed: { element: Element; title: string }[]
+  chain: Element[]
+}
+
+/** The direct SVG `<title>` child of an element, or undefined. */
+function svgTitle(element: Element): Element | undefined {
+  for (const child of element.children) if (child.localName === 'title' && child.namespaceURI === SVG_NS) return child
+  return undefined
 }
 
 let installed = false
@@ -125,10 +143,10 @@ let installed = false
  * Starts the text tooltip for the whole document. Call it one time, before the app renders.
  * - It adds listeners to `document` only: no element needs its own wiring, and content from a library is covered too.
  * - The tooltip is one `popover="hint"` element: it never closes a menu or a dialog popover. A browser without `hint` reads it as `manual`, which is correct here, because this module opens and closes the tooltip itself.
- * - The tooltip has `aria-hidden`: the `title` is back on the element when interest ends, and that is what assistive technology reads.
+ * - The tooltip has `aria-hidden`: the `title` is back on the element when interest ends and the pointer has left it, and that is what assistive technology reads.
  * - The tooltip moves into the open modal `<dialog>` of its element. A modal dialog makes the rest of the page inert, and an inert tooltip cannot take the pointer.
  * - No text tooltip for an element with a rich tooltip ({@link RICH_TOOLTIP}), or inside a hover card trigger when the browser has native interest invokers. Without them no card opens (project rule: no polyfill), so the `title` shows.
- * - Escape, a press and any scroll close the tooltip but keep the interest: the `title` stays removed, so no native tooltip follows.
+ * - Escape, a press and any scroll close the tooltip but keep the interest: the `title` stays held back, so no native tooltip follows. A title stays held back while the pointer is on its element, also after `focusin` or `focusout` ends the interest.
  */
 export function installTextTips(): void {
   if (installed || typeof document === 'undefined' || !('showPopover' in HTMLElement.prototype)) return
@@ -146,6 +164,87 @@ export function installTextTips(): void {
   let hideTimer = 0
   let closedAt = 0
   let pointerX: number | null = null
+  /** Each title that this module holds back now. An element stays here while the pointer is on it, also after interest ends. */
+  const withheld = new Map<Element, Withheld>()
+
+  /**
+   * Removes a title that React sets again on a held element at once, and keeps the new text for the give-back.
+   * - A native tooltip follows the next pointer move, and an observer callback runs before the next event.
+   */
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      const element = record.target
+      const entry = element instanceof Element ? withheld.get(element) : undefined
+      if (!entry || !(element instanceof Element)) continue
+      if (element.hasAttribute('title')) {
+        entry.text = element.getAttribute('title') ?? ''
+        element.removeAttribute('title')
+      }
+      const child = svgTitle(element)
+      if (child && entry.child) {
+        entry.child = { node: child, before: child.nextSibling }
+        entry.text = child.textContent ?? ''
+        child.remove()
+      }
+      if (interest?.element === element) {
+        interest.text = entry.text.trim()
+        if (isOpen()) tip.textContent = interest.text
+      }
+    }
+  })
+  const watch = (element: Element) =>
+    observer.observe(element, { attributes: true, attributeFilter: ['title'], childList: true })
+
+  /** The title text of an element: its `title` attribute, its held-back title, or its SVG `<title>` child. Null when it has none. */
+  const titleOf = (element: Element): string | null =>
+    element.getAttribute('title') ?? withheld.get(element)?.text ?? svgTitle(element)?.textContent ?? null
+
+  /** The titled elements from `target` up to the root, the nearest first. */
+  const titledChain = (target: Element): Element[] => {
+    const chain: Element[] = []
+    for (let element: Element | null = target; element; element = element.parentElement)
+      if (titleOf(element) !== null) chain.push(element)
+    return chain
+  }
+
+  /** Takes the title of an element from the browser: the attribute goes, or the SVG `<title>` child leaves the DOM. */
+  const withhold = (element: Element) => {
+    if (withheld.has(element)) return
+    const attribute = element.getAttribute('title')
+    const child = attribute === null ? svgTitle(element) : undefined
+    if (attribute !== null) {
+      withheld.set(element, { text: attribute })
+      element.removeAttribute('title')
+    } else if (child) {
+      withheld.set(element, { text: child.textContent ?? '', child: { node: child, before: child.nextSibling } })
+      child.remove()
+    } else return
+    watch(element)
+  }
+
+  /** Gives the held-back titles of these elements back, unless React set a new `title` in the meantime. */
+  const giveBack = (elements: Element[]) => {
+    if (!elements.length) return
+    for (const element of elements) {
+      const entry = withheld.get(element)
+      withheld.delete(element)
+      if (!entry) continue
+      if (entry.child) {
+        const { node, before } = entry.child
+        if (!svgTitle(element)) element.insertBefore(node, before?.parentNode === element ? before : null)
+      } else if (!element.hasAttribute('title')) element.setAttribute('title', entry.text)
+    }
+    observer.disconnect()
+    for (const element of withheld.keys()) watch(element)
+  }
+
+  /** Gives back each held title that is not part of the interest and not at or above `next`, the element that the pointer is on now. */
+  const sweep = (next: Node | null) =>
+    giveBack(
+      [...withheld.keys()].filter(
+        (element) => !interest?.chain.includes(element) && !(next instanceof Node && element.contains(next)),
+      ),
+    )
 
   const isOpen = () => tip.isConnected && tip.matches(':popover-open')
 
@@ -158,13 +257,13 @@ export function installTextTips(): void {
   }
 
   /**
-   * Ends the interest: closes the tooltip and puts each removed `title` back, unless React set a new one in the meantime.
+   * Ends the interest: closes the tooltip and gives back each held title of an element that the pointer is not on.
+   * - The title of an element under the pointer stays held until the pointer leaves it ({@link sweep}): `focusin`, `focusout` and Escape never put a `title` under the pointer.
    */
   const end = () => {
     close()
-    for (const { element, title } of interest?.removed ?? [])
-      if (element.isConnected && !element.hasAttribute('title')) element.setAttribute('title', title)
     interest = null
+    giveBack([...withheld.keys()].filter((element) => !element.matches(':hover')))
   }
 
   /**
@@ -192,26 +291,19 @@ export function installTextTips(): void {
   }
 
   /**
-   * Starts interest in the nearest element with a `title` at or above `target`.
-   * - Removes the `title` of that element and of each ancestor, so the browser has no native tooltip to show.
+   * Starts interest in the nearest titled element at or above `target` ({@link titleOf}).
+   * - Holds back the title of that element and of each titled ancestor, so the browser has no native tooltip to show.
    * - Opens no tooltip for empty text, for an element with a card, or for text that only repeats text that is fully on screen.
    */
   const begin = (target: Element, delay: number) => {
-    const removed: Interest['removed'] = []
-    for (
-      let element = target.closest('[title]');
-      element;
-      element = element.parentElement?.closest('[title]') ?? null
-    ) {
-      removed.push({ element, title: element.getAttribute('title') ?? '' })
-      element.removeAttribute('title')
-    }
-    const first = removed[0]
+    const chain = titledChain(target)
+    const first = chain[0]
     if (!first) return
-    const text = first.title.trim()
-    interest = { element: first.element, text, removed }
+    const text = (titleOf(first) ?? '').trim()
+    for (const element of chain) withhold(element)
+    interest = { element: first, text, chain }
     const hasCard = target.closest(RICH_TOOLTIP) !== null || (cardsOpen && target.closest('[interestfor]') !== null)
-    if (!text || hasCard || (repeatsText(text, visibleText(first.element)) && !isCut(first.element))) return
+    if (!text || hasCard || (repeatsText(text, visibleText(first)) && !isCut(first))) return
     window.clearTimeout(showTimer)
     showTimer = window.setTimeout(open, isOpen() || performance.now() - closedAt < WARM_MS ? 0 : delay)
   }
@@ -222,7 +314,8 @@ export function installTextTips(): void {
       const target = event.target
       if (!(target instanceof Element) || event.pointerType === 'touch') return
       pointerX = event.clientX
-      if (tip.contains(target) || (interest?.element.contains(target) && !target.closest('[title]'))) {
+      sweep(target)
+      if (tip.contains(target) || (interest && titledChain(target)[0] === interest.element)) {
         window.clearTimeout(hideTimer)
         return
       }
@@ -235,8 +328,10 @@ export function installTextTips(): void {
   document.addEventListener(
     'pointerout',
     (event) => {
-      if (!interest || event.pointerType === 'touch') return
+      if (event.pointerType === 'touch') return
       const next = event.relatedTarget
+      sweep(next instanceof Node ? next : null)
+      if (!interest) return
       if (next instanceof Node && (interest.element.contains(next) || tip.contains(next))) return
       window.clearTimeout(showTimer)
       window.clearTimeout(hideTimer)
@@ -247,7 +342,7 @@ export function installTextTips(): void {
 
   document.addEventListener('focusin', (event) => {
     const target = event.target
-    if (!(target instanceof Element) || !target.hasAttribute('title') || !target.matches(':focus-visible')) return
+    if (!(target instanceof Element) || titleOf(target) === null || !target.matches(':focus-visible')) return
     if (interest) end()
     pointerX = null
     begin(target, 0)
