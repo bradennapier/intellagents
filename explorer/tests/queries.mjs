@@ -170,7 +170,8 @@ describe('the repository queries folder', () => {
   test('the session hook runs include the agents of a Workflow run, as the media index does (spec hook-inventory)', async () => {
     const { readFile } = await import('node:fs/promises')
     const read = (name) => readFile(new URL(`../../queries/${name}.sql`, import.meta.url), 'utf8')
-    const expansion = "kind = 'workflow_agent' AND parent_id IN (SELECT arrayJoin(given)) AND startsWith(parent_id, 'wf_')"
+    const expansion =
+      "kind = 'workflow_agent' AND parent_id IN (SELECT arrayJoin(given)) AND startsWith(parent_id, 'wf_')"
     assert.ok((await read('session_media_index')).includes(expansion))
     assert.ok((await read('session_hook_runs')).includes(expansion))
   })
