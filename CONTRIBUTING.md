@@ -17,6 +17,7 @@ You need Node.js 26 and pnpm 12.15, plus the user requirements in the [README](R
 ./intellagents up --no-capture     # the database and the app, without collection on this computer
 ./intellagents demo                # optional: a second install with invented sessions
 pnpm -C app install --frozen-lockfile
+pnpm install --frozen-lockfile     # the formatter that pnpm fmt runs
 ```
 
 When another install runs on this computer, set a unique `COMPOSE_PROJECT_NAME` in `.env` before the first `up`, and in `.env.demo` before the first `demo`. If you do not, the command recreates the containers of that install with new passwords. For example: `(umask 077; printf 'COMPOSE_PROJECT_NAME=intellagents-dev\n' > .env)`.
@@ -37,4 +38,17 @@ When another install runs on this computer, set a unique `COMPOSE_PROJECT_NAME` 
 1. Work on a branch. Keep each change small enough to review.
 2. Run the tests above for each part that you changed.
 3. Check the changed screen in a browser, with the keyboard too.
-4. In the pull request, say what changed, how you tested it, and what you did not test.
+4. Write each commit subject as one plain sentence that starts with a verb, like the subjects in `git log --oneline`. Do not add links to agent sessions.
+5. In the pull request, say what changed, how you tested it, and what you did not test.
+
+## Agent skills
+
+The repository gives Claude Code, Codex and other agents the skills in `.agents/skills/`. Ask your agent for a skill by its name, for example "use simplespec for issue 42".
+
+- **`simplespec`**: use it for one issue that one pull request solves. The agent writes a short spec, a fresh reviewer checks it, and then the agent makes the change.
+- **`superspec-mini`**: use it for a bounded change with real risk, for example a deletion or a change to shared code. When you are not sure which skill fits, start here. Its routing table picks the tier.
+- **`superspec`**: use it for large work, for example a schema change, 3 or more milestones, or more than one pull request.
+- **`gather-context`**: use it to collect the facts of an issue or a pull request before you plan. The spec skills run it for you.
+- **`asd-ste100`**: use it to write docs, screen text, messages and comments in ASD-STE100.
+
+The spec skills write to `docs/specs/<spec-name>/`, and you commit those files with your change. They are public. Read [docs/specs/README.md](docs/specs/README.md) before your first spec. [AGENTS.md](AGENTS.md) has the details.

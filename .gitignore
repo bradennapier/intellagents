@@ -3,7 +3,10 @@
 .env.demo
 .secrets/
 .demo/
-docs/specs/
 __pycache__/
 *.pyc
 node_modules/
+# Personal Claude Code files. .claude/skills is part of the repository.
+.claude/settings.local.json
+.claude/hooks/superspec-gate.sh
+.claude/superspec-gate.command

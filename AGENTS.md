@@ -24,4 +24,20 @@ To show the app without the user's history, run `./intellagents demo`. It uses i
 - **Layout.** `explorer/` is the Node server. `app/` is the React app and the Ask server module (`app/server`). `queries/` holds the saved SQL. `stack/` holds the ClickHouse users, the OpenTelemetry collector settings and the schema. `bin/idb` is the collector. `intellagents` and `scripts/stack.py` manage an install.
 - **Schema changes.** Put them in `stack/sql/`. `./intellagents migrate` applies every file again, so each statement must be safe to repeat. After a change to `stack/sql/mv/`, run `./intellagents rebuild`.
 - **Checks.** Run the checks in [CONTRIBUTING.md](CONTRIBUTING.md) before you finish.
-- **Writing.** Use ASD-STE100 Simplified Technical English in docs, screens, messages and comments: short sentences, active voice, one instruction per sentence, one name for each thing.
+- **Writing.** Use ASD-STE100 Simplified Technical English in docs, screens, messages and comments: short sentences, active voice, one instruction per sentence, one name for each thing. The `asd-ste100` skill applies the rules.
+
+## Agent skills
+
+The skills are in `.agents/skills/<name>/SKILL.md`. Codex reads that folder. `.claude/skills` (for Claude Code) and `.codex/skills` are relative links to it. Change a skill only in `.agents/skills/`. `tests/test_agent_skills.py` checks the links and the front matter of each skill.
+
+| Skill            | Use it for                                                                                                                                                |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `simplespec`     | One issue and one PR. It writes one `SPEC.md`, gets a fresh reviewer to approve it, then makes the change.                                                |
+| `superspec-mini` | A bounded change with real risk, for example a deletion or a change to shared code. Its routing table picks the tier. Start here when you are not sure.   |
+| `superspec`      | Large work, for example a schema migration in `stack/sql/` or work that needs more than one PR.                                                           |
+| `gather-context` | Read an issue, a PR or a task and its linked sources, and write a neutral `CONTEXT.md`. The spec skills run it first.                                     |
+| `asd-ste100`     | Write docs, screens, messages, comments and specs in ASD-STE100. Do not add the ASD-STE100 dictionary to the repository: ASD does not allow copies of it. |
+
+- **Specs.** The spec skills write each spec to `docs/specs/<spec-name>/`. Commit the spec files with the work, on the same branch. They are public: read [docs/specs/README.md](docs/specs/README.md) first.
+- **Routing.** The routing table in `.agents/skills/superspec-mini/SKILL.md` decides between no spec, `simplespec` or `superspec-mini`, and `superspec`. The rows above give examples only. A small change with no ambiguity needs no spec.
+- **Optional tools.** `superspec` can keep its task graph in the `dex` CLI when `command -v dex` finds it. Without `dex`, the task table in `05-EXEC.md` is the task graph. No check needs `dex`.
