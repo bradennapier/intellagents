@@ -1096,7 +1096,7 @@ def app_shot_text(attachment_id, captured_at, count, detailed):
     for i, line in enumerate(APP_SHOT_LINES[:count]):
         indent, text = len(line) - len(line.lstrip(' ')), line.strip()
         row = {'role': 'AXStaticText', 'value': text,
-               'bounds': {'x': round(41 + 8.3 * indent), 'y': round(72 + 21.6 * i), 'width': round(8.3 * len(text)) + 4, 'height': 18}}
+               'bounds': {'x': round(37 + 8.3 * indent), 'y': round(71 + 21.6 * i), 'width': round(8.3 * len(text)) + 8, 'height': 20}}
         if detailed:
             row.update(description=f'Line {i + 1} of the terminal output', actions=['AXShowMenu', 'AXScrollToVisible'])
         rows.append(row)
