@@ -1,7 +1,7 @@
 import { displayTitle, formatCompact, formatNumber, formatSeconds, parseTime, toNumber } from '../../data/format'
 import { GlossaryTerm } from '../../data/glossary'
 import { openIds, setOpen } from '../search/search-model'
-import type { SessionRangeKey, SessionsSearch } from './search'
+import { SessionGrouping, type SessionRangeKey, type SessionsSearch } from './search'
 import type { SessionRow } from './SessionResult'
 
 /**
@@ -111,6 +111,14 @@ export function rangeNote(search: SessionsSearch): string | null {
 }
 
 /** The range params that are set, as query params. */
+/**
+ * The grouping that the list shows.
+ * - An absent `group` param groups by parent session, so a reader opts out with "None" (`?group=flat`).
+ * - A tag list is always flat: `sessions_by_tag.sql` has no `members`.
+ */
+export const sessionGrouping = (search: Pick<SessionsSearch, 'group' | 'tag'>): SessionGrouping =>
+  !search.tag && search.group !== SessionGrouping.Flat ? SessionGrouping.Parent : SessionGrouping.Flat
+
 export function rangeParams(search: SessionsSearch): Partial<Record<SessionRangeKey, number>> {
   const out: Partial<Record<SessionRangeKey, number>> = {}
   for (const range of RANGES) {
