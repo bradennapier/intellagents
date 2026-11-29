@@ -179,14 +179,16 @@ def view_columns(query, name):
 def backfill_queries(parts_columns, media_columns, raw='idb.raw_lines', parts='idb.parts', media='idb.media'):
     """The statements of one backfill batch: the lines of BACKFILL_TYPES of one host ({host:String}) and one file bucket ({bucket:UInt8}).
     - A temporary table holds the batch lines once. The parts insert and the media insert read it.
+    - The table is a MergeTree with 1 MiB granules, so the views read it in small blocks, as they read idb.raw_lines. A Memory table
+      returned one block of 148 MiB for 140 Codex compacted lines, and the parts insert then needed more than 2.6 GiB (81 MiB now).
     - Each insert leaves out the keys that exist, so a second run adds no row. The key sets read only the sessions and lines of the batch.
     - The tests point raw, parts and media at temporary tables."""
     keys = "session_id IN (SELECT session_id FROM history_batch) AND (file_key, offset) IN (SELECT file_key, offset FROM history_batch)"
     pcols, mcols = ', '.join(parts_columns), ', '.join(media_columns)
     return [
         'DROP TEMPORARY TABLE IF EXISTS history_batch',
-        'CREATE TEMPORARY TABLE history_batch AS idb.raw_lines ENGINE = Memory',
-        f'INSERT INTO history_batch SELECT * FROM {raw} FINAL WHERE host = {{host:String}} AND cityHash64(file_key) % 32 = {{bucket:UInt8}} AND {backfill_filter()}',
+        'CREATE TEMPORARY TABLE history_batch AS idb.raw_lines ENGINE = MergeTree ORDER BY tuple() SETTINGS index_granularity_bytes = 1048576',
+        f'INSERT INTO history_batch SELECT * FROM {raw} FINAL WHERE host = {{host:String}} AND cityHash64(file_key) % 32 = {{bucket:UInt8}} AND {backfill_filter()} SETTINGS max_threads = 4',
         f'INSERT INTO {parts} ({pcols}) SELECT {pcols} FROM ({view_body("parts", "history_batch")}) '
         f'WHERE (session_id, host, file_key, offset, part_index) NOT IN (SELECT session_id, host, file_key, offset, part_index FROM {parts} WHERE {keys})',
         f'INSERT INTO {media} ({mcols}) SELECT {mcols} FROM ({view_body("media", "history_batch")}) '
