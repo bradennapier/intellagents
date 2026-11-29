@@ -71,9 +71,11 @@ export function SessionCostCard({ trees, origin: selectedOrigin }: { trees: read
 
   const takeaway = useMemo(() => {
     const big = rows.filter((row) => row.total >= 1e9)
-    const share = sum(big.map((row) => row.cache_read)) / sum(rows.map((row) => row.cache_read))
+    const share = sum(big.map((row) => row.cache_read)) / Math.max(1, sum(rows.map((row) => row.cache_read)))
     const medianRequests = [...rows.map((row) => row.requests)].sort((a, b) => a - b)[Math.floor(rows.length / 2)] ?? 0
     const bigRequests = [...big.map((row) => row.requests)].sort((a, b) => a - b)[Math.floor(big.length / 2)] ?? 0
+    if (big.length === 0)
+      return `None of ${treesPhrase(formatCount(rows.length), origin)} passed 1B input tokens. The median tree ran ${formatCount(medianRequests)} requests.`
     return (
       `${formatCount(big.length)} of ${treesPhrase(formatCount(rows.length), origin)} passed 1B input tokens and made ` +
       `${formatPercent(share)} of all cache reads. They ran a median of ${formatCount(bigRequests)} requests, against ${formatCount(medianRequests)} for all trees.`
@@ -83,7 +85,7 @@ export function SessionCostCard({ trees, origin: selectedOrigin }: { trees: read
   const insight = useMemo(() => {
     const wide = rows.filter((row) => row.avg_context > WIDE_CONTEXT)
     if (wide.length === 0) return null
-    const share = sum(wide.map((row) => row.cache_read)) / sum(rows.map((row) => row.cache_read))
+    const share = sum(wide.map((row) => row.cache_read)) / Math.max(1, sum(rows.map((row) => row.cache_read)))
     return {
       text:
         `${formatCount(wide.length)} trees ran with an average context above ${formatCompact(WIDE_CONTEXT)} tokens and made ${formatPercent(share)} of the cache reads. ` +

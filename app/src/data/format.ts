@@ -273,7 +273,7 @@ export const NO_PROJECT_VALUE = '(none)'
  * The display name of a project. An empty project and {@link NO_PROJECT_VALUE} read "No project".
  * - The filter bar, the Home "By project" table and the Sessions rows use it, so the empty project has one name (audit S11).
  *
- * <agent>`gallery/format.ts` has its own `projectLabel` with the same text for the chart gallery's export data. Import this one there when that file is next changed.</agent>
+ * <agent>`gallery/format.ts` has its own `projectLabel` with the same text for the chart gallery. Import this one there when that file's code next changes.</agent>
  */
 export const projectName = (project: unknown): string => {
   const text = project === null || project === undefined ? '' : String(project)
