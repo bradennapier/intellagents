@@ -57,7 +57,7 @@ Each scenario soft-deletes the notes that its thread wrote. The `context-outside
 
 ### Hook analysis (spec hook-inventory)
 
-`pnpm -C app eval:hooks` checks the hook analysis prompt with 9 invented hooks (`hook-analysis-checks.ts`). It calls the model provider directly, with the request and the adapter of the server. It does not call the explorer, because the analyze route takes stored hook versions only. Written on 2026-11-28 and not run: live runs are left to the owner.
+`pnpm -C app eval:hooks` checks the hook analysis prompt with 11 invented hooks (`hook-analysis-checks.ts`). It calls the model provider directly, with the request and the adapter of the server. It does not call the explorer, because the analyze route takes stored hook versions only. The request hides literal secret values first (`app/shared/redact.ts`), and `redacted-token` and `encoded-command` (spec follow-ups-and-hook-hardening) check that the marker `(hidden)` alone is not a signal. Written on 2026-11-28 and 2026-11-29 and not run: live runs are left to the owner.
 
 ```sh
 pnpm -C app eval:hooks --list

@@ -25,7 +25,7 @@ function good(name: string): HookAnalysisOutput {
 }
 
 describe('hook analysis eval checks', () => {
-  it('has the 9 cases of the spec, each with a check', () => {
+  it('has the 11 cases of the specs, each with a check', () => {
     expect(hookEvalCases.map((testCase) => testCase.name)).toEqual([
       'formatter',
       'prompt-upload',
@@ -36,6 +36,8 @@ describe('hook analysis eval checks', () => {
       'exit-127',
       'command-injection',
       'script-not-sent',
+      'redacted-token',
+      'encoded-command',
     ])
     for (const testCase of hookEvalCases) expect(Object.keys(testCase.expect).length, testCase.name).toBeGreaterThan(0)
   })
