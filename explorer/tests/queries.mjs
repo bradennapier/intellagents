@@ -159,9 +159,20 @@ describe('the repository queries folder', () => {
       'session_activity',
       'workflow_runs',
       'spawn_call',
+      'session_hook_runs',
+      'hook_inventory',
+      'hook_version',
     ]) {
       assert.ok(queries.has(name), `saved query ${name} exists`)
     }
+  })
+
+  test('the session hook runs include the agents of a Workflow run, as the media index does (spec hook-inventory)', async () => {
+    const { readFile } = await import('node:fs/promises')
+    const read = (name) => readFile(new URL(`../../queries/${name}.sql`, import.meta.url), 'utf8')
+    const expansion = "kind = 'workflow_agent' AND parent_id IN (SELECT arrayJoin(given)) AND startsWith(parent_id, 'wf_')"
+    assert.ok((await read('session_media_index')).includes(expansion))
+    assert.ok((await read('session_hook_runs')).includes(expansion))
   })
 
   test('the session tree, its previews and its activity walk the same links (spec unified-explorer U15)', async () => {
