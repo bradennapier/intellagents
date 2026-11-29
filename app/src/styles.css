@@ -269,6 +269,11 @@ body {
   align-items: start;
 }
 
+/* A chart card while its query loads (`LiveChart`): about the height of a drawn chart, so the page does not move when the chart arrives. */
+.gallery .chart-status[aria-busy='true'] {
+  min-block-size: 36rem;
+}
+
 /* Charts beyond the first section can defer drawing until they near the viewport. */
 .gallery-section + .gallery-section .card {
   content-visibility: auto;
