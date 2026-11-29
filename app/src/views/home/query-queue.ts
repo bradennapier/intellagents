@@ -77,6 +77,30 @@ export class QueryQueue<Slot extends string = string> {
   }
 }
 
+/** What the gate reads of one slot in a render: its wish, its place in the queue and the state of its query. */
+export interface SlotState {
+  /** The page wants the query now (`enabled`). */
+  wanted: boolean
+  /** The queue lets the slot run ({@link QueryQueue.allowed}). */
+  allowed: boolean
+  /** The query or the query catalog failed. */
+  failed: boolean
+  /** The catalog has no such query. */
+  missing: boolean
+  /** The query has data. */
+  data: boolean
+  /** The data is the previous key's data (`keepPreviousData`). */
+  placeholder: boolean
+  /** A fetch runs. */
+  fetching: boolean
+}
+
+/** True while a slot holds a place in its queue: it waits or runs. A failed, missing or settled query holds no place. */
+export function slotPending(slot: SlotState): boolean {
+  const settled = slot.failed || slot.missing || (slot.data && !slot.placeholder && !slot.fetching)
+  return slot.wanted && !settled
+}
+
 const QueueContext = createContext<QueryQueue | null>(null)
 export const QueryQueueProvider = QueueContext.Provider
 
@@ -90,11 +114,15 @@ export function useQueuedQuery(slot: string, name: string, options: SavedQueryOp
   const wanted = options.enabled ?? true
   const allowed = queue ? queue.allowed(slot) : true
   const state = useSavedQuery(name, { ...options, enabled: wanted && allowed })
-  const settled =
-    Boolean(state.error ?? state.catalogError) ||
-    state.missing ||
-    (state.data !== undefined && !state.isPlaceholderData && !state.isFetching)
-  const pending = wanted && !settled
+  const pending = slotPending({
+    wanted,
+    allowed,
+    failed: Boolean(state.error ?? state.catalogError),
+    missing: state.missing,
+    data: state.data !== undefined,
+    placeholder: state.isPlaceholderData,
+    fetching: state.isFetching,
+  })
   useEffect(() => {
     queue?.report(slot, pending)
   }, [queue, slot, pending])
