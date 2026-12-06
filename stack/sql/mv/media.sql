@@ -5,6 +5,9 @@
 -- - Claude Code mid-turn message (docs/specs/app-shots): attachment.prompt[part_index] of a queued_command line is an image or a document.
 -- - Codex: payload.content[part_index] of a message is an input_image (item 0), or the payload.output array of a tool output holds
 --   input_image items (part 0, item k).
+-- - Pi: message.content[part_index] of a user or assistant message is an image (item 0), or the content of a tool result or an
+--   extension message (a custom_message entry, or the role custom) holds images (part 0, item k), as bin/idb line_media numbers
+--   them. A copied line (the start of a fork, copied = 1) gives no row: parts.sql gives it no part.
 -- bytes is the decoded size of the base64 data (idb_b64_bytes). A source URL or an outside image has bytes 0.
 -- A cut line (truncated = 1) is not valid JSON: its images are in idb.blobs when the client stored them (bin/idb).
 SELECT ts, host, harness, session_id, if(parent_session_id != '', parent_session_id, session_id) AS root_session_id,
@@ -17,9 +20,10 @@ SELECT ts, host, harness, session_id, if(parent_session_id != '', parent_session
                    JSONExtractString(line, 'attachment', 'commandMode') = 'task-notification', 'task-notification', 'human') IN ('human', 'task-notification'),
            'user', 'agent'),
         JSONExtractString(line, 'message', 'role')),
-     if(m.7 != '', 'tool', JSONExtractString(line, 'payload', 'role'))) AS role,
+     multiIf(m.7 != '', 'tool', harness = 'pi', if(JSONExtractString(line, 'message', 'role') IN ('user', 'assistant'), JSONExtractString(line, 'message', 'role'), 'system'),
+             JSONExtractString(line, 'payload', 'role'))) AS role,
   m.7 AS tool_call_id, m.3 AS kind, m.4 AS mime, m.5 AS bytes, m.6 AS name, ingested_at
-FROM (SELECT * FROM __SRC__ WHERE harness IN ('claude-code', 'codex') AND truncated = 0
+FROM (SELECT * FROM __SRC__ WHERE harness IN ('claude-code', 'codex', 'pi') AND truncated = 0
       AND (position(line, '"type":"image"') > 0 OR position(line, '"type":"document"') > 0 OR position(line, '"input_image"') > 0))
 ARRAY JOIN multiIf(
   harness = 'claude-code' AND JSONExtractString(line, 'type') IN ('user', 'assistant') AND JSONType(line, 'message', 'content') = 'Array',
@@ -59,5 +63,19 @@ ARRAY JOIN multiIf(
         JSONExtractString(line, 'payload', 'call_id')),
       arrayFilter(c -> JSONExtractString(c, 'type') = 'input_image', JSONExtractArrayRaw(line, 'payload', 'output')),
       range(1, toUInt64(length(arrayFilter(c -> JSONExtractString(c, 'type') = 'input_image', JSONExtractArrayRaw(line, 'payload', 'output')))) + 1)),
+  harness = 'pi' AND copied = 0 AND JSONExtractString(line, 'type') = 'message' AND JSONExtractString(line, 'message', 'role') IN ('user', 'assistant')
+    AND JSONType(line, 'message', 'content') = 'Array',
+    arrayFlatten(arrayMap((b, i) -> if(JSONExtractString(b, 'type') = 'image',
+        [(toUInt32(i - 1), toUInt32(0), 'image', JSONExtractString(b, 'mimeType'), idb_b64_bytes(JSONExtractString(b, 'data')), '', '')],
+        CAST([], 'Array(Tuple(UInt32, UInt32, String, String, UInt64, String, String))')),
+      JSONExtractArrayRaw(line, 'message', 'content'), arrayEnumerate(JSONExtractArrayRaw(line, 'message', 'content')))),
+  harness = 'pi' AND copied = 0 AND ((JSONExtractString(line, 'type') = 'message' AND JSONExtractString(line, 'message', 'role') IN ('toolResult', 'custom', 'hookMessage')
+      AND JSONType(line, 'message', 'content') = 'Array') OR (JSONExtractString(line, 'type') = 'custom_message' AND JSONType(line, 'content') = 'Array')),
+    arrayMap((c, j) -> (toUInt32(0), toUInt32(j - 1), 'image', JSONExtractString(c, 'mimeType'), idb_b64_bytes(JSONExtractString(c, 'data')), '',
+        JSONExtractString(line, 'message', 'toolCallId')),
+      arrayFilter(c -> JSONExtractString(c, 'type') = 'image',
+        if(JSONExtractString(line, 'type') = 'custom_message', JSONExtractArrayRaw(line, 'content'), JSONExtractArrayRaw(line, 'message', 'content'))),
+      range(1, toUInt64(length(arrayFilter(c -> JSONExtractString(c, 'type') = 'image',
+        if(JSONExtractString(line, 'type') = 'custom_message', JSONExtractArrayRaw(line, 'content'), JSONExtractArrayRaw(line, 'message', 'content'))))) + 1)),
   CAST([], 'Array(Tuple(UInt32, UInt32, String, String, UInt64, String, String))')
 ) AS m

@@ -54,7 +54,7 @@ try:
 except ImportError:
     tomllib = None  # Codex telemetry is then NOT_CHECKED: capture on and capture off leave ~/.codex/config.toml as it is
 
-VERSION = '0.5.0'
+VERSION = '0.6.0'
 ZSTD_FIX = 'Install Python 3.14 or later to read compressed Codex files.'
 # Tailscale address ranges. ISP CGNAT also uses 100.64.0.0/10, so an address in it is safe only while Tailscale runs.
 TAILNET_NETS = (ipaddress.ip_network('100.64.0.0/10'), ipaddress.ip_network('fd7a:115c:a1e0::/48'))
@@ -80,7 +80,7 @@ COLUMNS = ('host', 'harness', 'profile', 'file_key', 'offset', 'ts', 'session_id
 # Context kept per file between sweeps, so that each shipped row parses alone.
 CTX_KEYS = ('session_id', 'parent_session_id', 'parent_agent_id', 'spawn_tool_call_id', 'agent_type', 'agent_description',
             'client', 'client_version', 'provider', 'model', 'cwd', 'git_branch', 'last_ts', 'first_mtime',
-            'boundary', 'boundary_reached', 'has_tur', 'last_total', 'repo_url')
+            'boundary', 'boundary_reached', 'has_tur', 'last_total', 'repo_url', 'fork_ts', 'pi_head', 'pi_lines')
 
 
 # ---------- small helpers ----------
@@ -394,6 +394,7 @@ def codex_file_key(path):
 def iter_files(max_age_days, codex_since=0.0):
     """Yield (harness, profile, path, file_key). file_key is the path without .zst, so a compressed file keeps its offset.
     - Antigravity transcripts come from antigravity_roots, keyed by their path.
+    - Pi sessions come from PI_SESSIONS, keyed by their path.
     - A Codex file last written before codex_since (client.json) is skipped. The default is 0: all Codex history (user decision
       2026-11-16, which ended "forward only"; capture on keeps a value that client.json already has).
     - Codex files come from sessions/ and archived_sessions/, with the key of codex_file_key. When one key has two files
@@ -425,6 +426,9 @@ def iter_files(max_age_days, codex_since=0.0):
         for path in sorted((root / 'brain').glob('*/' + AGY_TRANSCRIPT)):
             if (mtime(path) or -1) >= cutoff:
                 yield ANTIGRAVITY, profile, path, str(path)
+    for path in sorted((HOME / PI_SESSIONS).glob('*/*.jsonl')):
+        if (mtime(path) or -1) >= cutoff:
+            yield PI, PI_PROFILE, path, str(path)
 
 
 def skipped_compressed(codex_since=0.0):
@@ -539,12 +543,12 @@ def t3_metadata(path):
         for row in db.execute('SELECT thread_id, payload_json FROM orchestration_v2_projection_provider_threads ORDER BY updated_at'):
             ref = json.loads(row['payload_json']).get('nativeThreadRef') or {}
             if ref.get('nativeId'):
-                native.setdefault(row['thread_id'], set()).add(ref['nativeId'])
+                native.setdefault(row['thread_id'], set()).add(native_session_id(ref['nativeId']))
         for row in db.execute('SELECT thread_id, resume_cursor_json FROM provider_session_runtime'):
             cursor = json.loads(row['resume_cursor_json'] or '{}')
             sid = cursor.get('resume') or cursor.get('sessionId') or cursor.get('threadId')
             if sid:
-                native.setdefault(row['thread_id'], set()).add(sid)
+                native.setdefault(row['thread_id'], set()).add(native_session_id(sid))
         for row in db.execute('SELECT thread_id, project_id, title, payload_json FROM orchestration_v2_projection_threads ORDER BY updated_at'):
             obj = json.loads(row['payload_json'])
             obj['title'] = row['title']
@@ -618,7 +622,8 @@ def t3_links(path):
             ref = data.get('nativeThreadRef') if isinstance(data.get('nativeThreadRef'), dict) else {}
             if ref.get('nativeId'):
                 driver = row.get('driver') or data.get('driver') or ref.get('driver') or ''
-                session = (ordinal(row.get('first_run_ordinal'), 1 << 60), ordinal(row.get('last_run_ordinal'), 1 << 60), ref['nativeId'], driver, data.get('createdAt') or '')
+                session = (ordinal(row.get('first_run_ordinal'), 1 << 60), ordinal(row.get('last_run_ordinal'), 1 << 60),
+                           native_session_id(ref['nativeId']), driver, data.get('createdAt') or '')
                 threads.setdefault(row['thread_id'], []).append(session)
                 by_provider[row.get('provider_thread_id')] = session
         for sessions in threads.values():
@@ -1045,7 +1050,7 @@ def hook_script(handler, reader, folder='', project_dir='', plugin_root=''):
 
 def state_folders(state):
     """(claude, codex): the sorted session folders of the state files table. A file key under HOME/.codex/ is a Codex file.
-    An Antigravity file is in neither list: agy reads no Claude Code or Codex hook files."""
+    An Antigravity or Pi file is in neither list: agy and Pi read no Claude Code or Codex hook files."""
     claude, codex = set(), set()
     codex_prefix = str(HOME / '.codex') + '/'
     for file_key, ctx in state.db.execute('SELECT file_key, ctx FROM files'):
@@ -1053,7 +1058,7 @@ def state_folders(state):
             cwd = json.loads(ctx or '{}').get('cwd')
         except ValueError:
             continue
-        if isinstance(cwd, str) and os.path.isabs(cwd) and not is_antigravity_key(file_key):
+        if isinstance(cwd, str) and os.path.isabs(cwd) and not is_antigravity_key(file_key) and not is_pi_key(file_key):
             (codex if file_key.startswith(codex_prefix) else claude).add(cwd)
     return sorted(claude), sorted(codex)
 
@@ -1378,6 +1383,9 @@ def line_media(obj):
             if isinstance(source, dict) and source.get('type') == 'base64' and isinstance(source.get('data'), str):
                 mime = source.get('media_type')
                 return [(mime if isinstance(mime, str) and mime else 'application/octet-stream', source['data'])]
+            if block.get('type') == 'image' and isinstance(block.get('data'), str):  # Pi: {type, data, mimeType}
+                mime = block.get('mimeType')
+                return [(mime if isinstance(mime, str) and mime else 'application/octet-stream', block['data'])]
             return []
         if block.get('type') == 'input_image':
             url = block.get('image_url')
@@ -1391,6 +1399,10 @@ def line_media(obj):
         return found
     message, payload = obj.get('message'), obj.get('payload')
     blocks = message.get('content') if isinstance(message, dict) else None
+    if isinstance(message, dict) and message.get('role') in PI_ONE_PART_ROLES and isinstance(blocks, list):
+        blocks = [{'type': 'tool_result', 'content': blocks}]  # one part (index 0), as stack/sql/mv/parts.sql makes it
+    elif obj.get('type') == 'custom_message' and isinstance(obj.get('content'), list):
+        blocks = [{'type': 'tool_result', 'content': obj['content']}]  # a Pi extension message entry: one part, too
     if not isinstance(blocks, list) and isinstance(queued_prompt(obj), list):
         blocks = queued_prompt(obj)
     if not isinstance(blocks, list) and isinstance(payload, dict):
@@ -1547,9 +1559,22 @@ def queue_media_history(state, codex_since=0.0):
         offset, ctx, _size, _mtime = state.get(file_key)
         if not offset:
             continue
+        position, pi_ctx = 0, {}
         for start, raw in open_lines(path, 0):
             if start >= offset:
                 break
+            row_offset = start
+            if harness == PI:
+                # As ship_file: a kept line has the next position as its offset, and a copied fork line has no media (the Pi section).
+                if not pi_kept(raw):
+                    continue
+                row_offset, position = position, position + 1
+                try:
+                    copied = pi_row(json.loads(raw), pi_ctx, path)['copied']
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    copied = 0
+                if copied:
+                    continue
             agy = harness == ANTIGRAVITY and b'"GENERIC"' in raw
             if not agy and not any(hint in raw for hint in MEDIA_HINTS) and len(raw) <= MAX_LINE + 1:
                 continue
@@ -1559,7 +1584,7 @@ def queue_media_history(state, codex_since=0.0):
                 continue
             ts = to_ch_time(obj.get(LINE_TIME_KEY.get(harness, 'timestamp'))) if isinstance(obj, dict) else ''
             try:
-                queued += queue_line_media(state, obj, raw, ctx, file_key, start, ts or ctx.get('last_ts', ''))
+                queued += queue_line_media(state, obj, raw, ctx, file_key, row_offset, ts or ctx.get('last_ts', ''))
             except Exception as failure:  # noqa: BLE001 — one odd line never stops the backfill
                 state.media_errors.append(f'{file_key}:{start}: {type(failure).__name__}: {failure}'[:300])
     return queued
@@ -1924,6 +1949,119 @@ def antigravity_metadata():
                 yield root / 'conversation_summaries.db', metadata_record({'title': title}, ANTIGRAVITY, conversation_id, project_root=agy_cwd(row))
 
 
+# ---------- Pi ----------
+# One section per harness: its folder (PI_SESSIONS), its file name rule (pi_session_id) and its context reader (pi_row).
+# The view branches are in stack/sql/mv/. A session is PI_SESSIONS/--<cwd>--/<time>_<session id>.jsonl. Pi appends to it, except
+# that Pi rewrites a file of session format 1 or 2 when it loads it: the same entries in the same order, one per line, with a new
+# header line (migrateToCurrentVersion and _rewriteFile in Pi's session-manager.ts).
+# So the offset column of a Pi row is the position of its line among the kept lines of the file (pi_kept: 0 for the header, then
+# 1, 2, ...), not a byte offset. After a rewrite, ship_file reads the file again from the start, and each new row replaces the row
+# of its line: the raw_lines, parts and usage keys hold the offset. The stored read offset in offsets.sqlite3 stays a byte offset.
+# Its lines form a tree (id, parentId): a branch that the user leaves stays in the file, and the views show every line in file order.
+
+PI = 'pi'  # the harness name of Pi coding agent sessions (pi.dev) in idb.raw_lines
+PI_PROFILE = '.pi'
+PI_ONE_PART_ROLES = ('toolResult', 'custom', 'hookMessage')
+"""Pi message roles whose whole content is one part in stack/sql/mv/parts.sql. hookMessage is the name of custom before format 3.
+A custom_message entry (an extension message that Pi 1.8 writes) is one part too."""
+PI_SESSIONS = Path('.pi/agent/sessions')  # below HOME: Pi's default folder. PI_CODING_AGENT_DIR and --session-dir are not read
+PI_NAME = re.compile(r'^\d{4}-\d\d-\d\dT[\d-]+Z_([^/]+)\.jsonl$')  # <ISO time with - for : and .>_<session id>.jsonl
+
+
+def pi_session_id(path):
+    """The session id in a Pi session file name, or '' for another name."""
+    match = PI_NAME.match(Path(str(path)).name)
+    return match[1] if match else ''
+
+
+def is_pi_key(file_key):
+    """True for the file key of a Pi session: a .jsonl file in a folder of PI_SESSIONS, the files that iter_files yields as PI."""
+    path = Path(file_key)
+    return path.suffix == '.jsonl' and path.parent.parent == HOME / PI_SESSIONS
+
+
+def pi_line_hash(raw):
+    """A short hash of the first whole line of a Pi file, kept or not (pi_head_hash): the rewrite check of ship_file compares it."""
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def pi_head_hash(path):
+    """The hash of the first whole line of a Pi file, or '' when the file has no whole line yet."""
+    first = next(open_lines(path, 0), None)
+    return pi_line_hash(first[1]) if first else ''
+
+
+def pi_kept(raw):
+    """True for a line that Pi keeps when it loads a file. Pi reads the file as UTF-8 and keeps each line that JSON.parse reads as a
+    truthy value: it drops blank and bad lines, and the values null, false, 0 and "". JSON.parse knows no NaN or Infinity."""
+    def no_constant(name):
+        raise ValueError(name)
+    try:
+        value = json.loads(raw.decode('utf-8', errors='replace'), parse_constant=no_constant)
+    except ValueError:
+        return False
+    return not (value is None or value is False or value == '' or (type(value) in (int, float) and value == 0))
+
+
+def native_session_id(value):
+    """A T3 Code native session id, as the transcript lines carry it. T3 Code names a Pi session by its file path, which gives
+    the id in the file name. Every other value stays as it is."""
+    return (pi_session_id(value) or value) if isinstance(value, str) and value.endswith('.jsonl') else value
+
+
+def pi_row(obj, ctx, path):
+    """Update ctx from one Pi line and return the context columns for it.
+    - The header (type session, line 1) gives session_id and cwd. A /fork or /clone header names its source in parentSession:
+      links.sql reads that link from the header line, so the fork stays its own root (as a T3 Code continuation).
+    - A fork starts with copies of the source lines, which keep their own times: a line older than the fork header is copied = 1,
+      so that the views count it once, in the source session.
+    - provider and model: the last model_change, then each assistant line. model is responseModel when Pi has it (the model that
+      answered a virtual model such as ~x-ai/grok-latest), else model.
+    - usage_line = 1 on each line that is not a copy and has usage: an assistant message, a usage entry, a compaction and a branch
+      summary. Pi counts all of them in its session totals. The usage of a tool result (nested model work of a tool) has no model,
+      so it does not count here."""
+    if not isinstance(obj, dict):
+        obj = {}
+    kind = obj.get('type')
+    if kind == 'session':
+        ctx['session_id'] = str(obj.get('id') or '') or pi_session_id(path)
+        if isinstance(obj.get('cwd'), str) and obj['cwd']:
+            ctx['cwd'] = obj['cwd']
+        if pi_session_id(obj.get('parentSession') or '') not in ('', ctx['session_id']):
+            ctx['fork_ts'] = to_ch_time(obj.get('timestamp'))
+    if not ctx.get('session_id'):
+        ctx['session_id'] = pi_session_id(path) or path.stem
+    line_ts = to_ch_time(obj.get('timestamp'))
+    copied = int(kind != 'session' and bool(ctx.get('fork_ts')) and line_ts != '' and line_ts < ctx['fork_ts'])
+    message = obj.get('message') if isinstance(obj.get('message'), dict) else {}
+    if kind == 'model_change':
+        ctx['provider'], ctx['model'] = str(obj.get('provider') or ''), str(obj.get('modelId') or '')
+    model, provider = ctx.get('model', ''), ctx.get('provider', '')
+    if message.get('role') == 'assistant':
+        model = str(message.get('responseModel') or message.get('model') or model)
+        provider = str(message.get('provider') or provider)
+        ctx['model'], ctx['provider'] = model, provider
+    elif kind == 'usage':
+        model, provider = str(obj.get('model') or model), str(obj.get('provider') or provider)
+    usage = obj.get('usage') if kind in ('usage', 'compaction', 'branch_summary') else message.get('usage') if message.get('role') == 'assistant' else None
+    return {'model': model, 'provider': provider, 'copied': copied, 'usage_line': int(not copied and isinstance(usage, dict))}
+
+
+# ---------- history catch-up ----------
+
+def history_current():
+    """True when STATE/history_done names this VERSION: a clean full-history sweep of this collector version ran.
+    - Each sweep before that reads all history. So the first sweep of a new version also sends the older history of each harness
+      or folder that the version adds. A collector before 0.6.0 wrote an empty history_done, which counts as not current.
+    - A second pass sends no line twice: the stored offsets skip the shipped lines, and raw_lines keeps one row per
+      (host, file_key, offset).
+    - An older collector after a downgrade checks only that history_done exists."""
+    try:
+        return (STATE / 'history_done').read_text().strip() == VERSION
+    except OSError:
+        return False
+
+
 # ---------- shipping ----------
 
 def post_rows(payload, password, url=None):
@@ -1942,10 +2080,16 @@ LINE_TIME_KEY = {ANTIGRAVITY: 'created_at'}
 
 
 def ship_file(harness, profile, path, file_key, state, host, password, post=None):
-    """Ship the new whole lines of one file. Returns (lines, bytes). Advances the stored offset only after a 2xx."""
+    """Ship the new whole lines of one file. Returns (lines, bytes). Advances the stored offset only after a 2xx, except past the
+    new lines of a Pi file when Pi drops them all (they have no row to send)."""
     post = post or post_rows
     offset, ctx, old_size, old_mtime = state.get(file_key)
+    head = pi_head_hash(path) if harness == PI else ''  # read once, before the size: flush compares it again before each post
     stat = path.stat()
+    if harness == PI and offset and ('pi_lines' not in ctx or (ctx.get('pi_head') and head != ctx['pi_head'])):
+        # Pi rewrote the file, or an older collector stored byte offsets: read it again from 0, and each row replaces the row of
+        # its line (the Pi section).
+        offset, ctx = 0, {}
     size = logical_size(path)
     if size is not None and size < offset:
         offset, ctx = 0, {}  # the file was replaced or cut; resends dedupe through FINAL
@@ -1970,15 +2114,32 @@ def ship_file(harness, profile, path, file_key, state, host, password, post=None
             state.media_errors.append(f'{file_key}: uploads: {type(failure).__name__}: {failure}'[:300])
     batch, batch_bytes, shipped_lines, shipped_bytes = [], 0, 0, 0
     end = offset
+    stopped = False
+    pi_media = []  # Pi: the media of the lines in the batch, queued after its post, so that a stopped read queues nothing
+    if harness == PI:
+        ctx.setdefault('pi_lines', 0)
+        if offset == 0:
+            ctx['pi_head'] = head  # the first whole line, kept or not, as the rewrite check reads it
 
     def flush():
-        nonlocal batch, batch_bytes
+        nonlocal batch, batch_bytes, stopped, pi_media
         if batch:
+            if harness == PI and pi_head_hash(path) != head:
+                stopped, batch, batch_bytes = True, [], 0  # Pi rewrites the file now: send nothing more; the next sweep reads it again
+                return
             post(b''.join(batch), password)
+            for args in pi_media:  # before the offset moves, so that a stop here leaves the lines to send again (queue_media dedupes)
+                try:
+                    queue_line_media(state, *args)
+                except Exception as failure:  # noqa: BLE001 — a media failure never stops transcript capture
+                    state.media_errors.append(f'{file_key}:{args[4]}: {type(failure).__name__}: {failure}'[:300])
             state.put(file_key, end, {k: ctx.get(k) for k in CTX_KEYS if ctx.get(k) is not None}, stat.st_size, stat.st_mtime)
-            batch, batch_bytes = [], 0
+            batch, batch_bytes, pi_media = [], 0, []
 
     for start, raw in open_lines(path, offset):
+        if harness == PI and not pi_kept(raw):
+            end = start + len(raw)  # Pi drops this line when it loads the file, so it gets no position (the Pi section)
+            continue
         try:
             obj = json.loads(raw)
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -1992,13 +2153,17 @@ def ship_file(harness, profile, path, file_key, state, host, password, post=None
             extra = codex_row(obj or {}, ctx)
         elif harness == ANTIGRAVITY:
             extra = antigravity_row(obj or {}, ctx)
+        elif harness == PI:
+            extra = pi_row(obj or {}, ctx, path)
         else:
             extra = claude_row(obj or {}, ctx, path, profile, claude_kind)
         line_ts = to_ch_time(obj.get(LINE_TIME_KEY.get(harness, 'timestamp'))) if isinstance(obj, dict) else ''
         if line_ts:
             ctx['last_ts'] = line_ts
         text = raw.rstrip(b'\n')
-        if isinstance(obj, dict) and (len(text) > MAX_LINE or any(hint in raw for hint in MEDIA_HINTS) or (harness == ANTIGRAVITY and obj.get('type') == 'GENERIC')):
+        media = isinstance(obj, dict) and not (harness == PI and extra.get('copied')) and (
+            len(text) > MAX_LINE or any(hint in raw for hint in MEDIA_HINTS) or (harness == ANTIGRAVITY and obj.get('type') == 'GENERIC'))
+        if media and harness != PI:
             try:
                 queue_line_media(state, obj, raw, ctx, file_key, start, line_ts or ctx.get('last_ts', ''))
             except Exception as failure:  # noqa: BLE001 — a media failure never stops transcript capture
@@ -2007,7 +2172,8 @@ def ship_file(harness, profile, path, file_key, state, host, password, post=None
         if truncated:
             text = text[:MAX_LINE]
         row = {
-            'host': host, 'harness': harness, 'profile': profile, 'file_key': file_key, 'offset': start,
+            'host': host, 'harness': harness, 'profile': profile, 'file_key': file_key,
+            'offset': int(ctx.get('pi_lines') or 0) if harness == PI else start,
             'ts': line_ts or ctx.get('last_ts') or ctx['first_mtime'],
             'session_id': ctx.get('session_id', ''), 'parent_session_id': ctx.get('parent_session_id', ''),
             'parent_agent_id': ctx.get('parent_agent_id', ''), 'spawn_tool_call_id': ctx.get('spawn_tool_call_id', ''),
@@ -2020,14 +2186,24 @@ def ship_file(harness, profile, path, file_key, state, host, password, post=None
         encoded = (json.dumps(row, ensure_ascii=False) + '\n').encode()
         if batch and batch_bytes + len(encoded) > MAX_REQUEST:
             flush()
+            if stopped:
+                return 0, 0
         batch.append(encoded)
         batch_bytes += len(encoded)
         end = start + len(raw)
+        if harness == PI:  # after the flush above, so that a saved pi_lines never counts a line that is not sent yet
+            if media:
+                pi_media.append((obj, raw, ctx, file_key, row['offset'], line_ts or ctx.get('last_ts', '')))
+            ctx['pi_lines'] = int(ctx.get('pi_lines') or 0) + 1
         shipped_lines += 1
         shipped_bytes += len(raw)
     flush()
+    if stopped:
+        return 0, 0
     if shipped_lines == 0:
-        state.put(file_key, offset, {k: ctx.get(k) for k in CTX_KEYS if ctx.get(k) is not None}, stat.st_size, stat.st_mtime)
+        # Pi: past the new lines when Pi drops them all. They have no row, so no post confirms them. (After a post, flush saved end.)
+        state.put(file_key, end if harness == PI else offset, {k: ctx.get(k) for k in CTX_KEYS if ctx.get(k) is not None},
+                  stat.st_size, stat.st_mtime)
     return shipped_lines, shipped_bytes
 
 
@@ -2063,13 +2239,13 @@ def sweep(max_age_days=SWEEP_DAYS, wait=False, prepare=None):
     state = State(STATE / 'offsets.sqlite3')
     if prepare:
         prepare(state)
-    history_done, skipped_marker = STATE / 'history_done', STATE / 'compressed_skipped'
+    skipped_marker = STATE / 'compressed_skipped'
     if ZSTD and skipped_marker.exists():
         # An earlier sweep had no compression.zstd and skipped .jsonl.zst files. The 14-day window would never visit old ones.
-        history_done.unlink(missing_ok=True)
+        (STATE / 'history_done').unlink(missing_ok=True)
         skipped_marker.unlink()
-    if max_age_days and not history_done.exists():
-        max_age_days = 0  # until one full sweep finishes cleanly, every sweep covers all history (background priority)
+    if max_age_days and not history_current():
+        max_age_days = 0  # until one full sweep of this VERSION finishes cleanly, every sweep covers all history (background priority)
     started, files, lines, size, network_error, file_errors = time.time(), 0, 0, 0, None, []
     for harness, profile, path, file_key in iter_files(max_age_days, float(client.get('codex_since') or 0)):
         try:
@@ -2107,7 +2283,7 @@ def sweep(max_age_days=SWEEP_DAYS, wait=False, prepare=None):
             media_error = f'media: {type(failure).__name__}'
     media_error = media_error or (f'media queue: {state.media_errors[0]}' if state.media_errors else None)
     if max_age_days == 0 and not network_error and not file_errors:
-        history_done.touch()
+        write_private(STATE / 'history_done', VERSION + '\n')
     compressed = skipped_compressed(float(client.get('codex_since') or 0))
     if compressed:
         skipped_marker.touch()
@@ -2224,9 +2400,9 @@ def reconcile_check(host, password, codex_since, fetch=None):
     offsets = state.offsets()  # first: a line that the store calls shipped was on the server before the query below
     server = (fetch or fetch_progress)(host, password)
     window = time.time() - SWEEP_DAYS * 86400
-    history_done = (STATE / 'history_done').exists()
+    history_done = history_current()
     result = {name: [] for name in CLASSES}
-    for _harness, _profile, path, file_key in iter_files(0, codex_since):
+    for harness, _profile, path, file_key in iter_files(0, codex_since):
         try:
             scan, mtime = cached_scan(state, path, file_key)
         except FileNotFoundError:
@@ -2234,6 +2410,16 @@ def reconcile_check(host, password, codex_since, fetch=None):
         except OSError as error:
             result[UNREADABLE].append((file_key, type(error).__name__))
             continue
+        if harness == PI:
+            # The server offset of a Pi row is the position of its line among the kept lines (the Pi section).
+            try:  # only the lines inside the scan, so that a line that Pi appends during the check is not counted
+                kept = sum(pi_kept(raw) for start, raw in open_lines(path, 0) if start < scan[3])
+            except FileNotFoundError:
+                continue  # removed during the scan
+            except OSError as error:
+                result[UNREADABLE].append((file_key, type(error).__name__))
+                continue
+            scan = (scan[0], kept, kept - 1, scan[3])
         name, detail = classify(scan, offsets.get(file_key, 0), server.get(file_key), path.name.endswith('.zst'),
                                 sweep_visits=not history_done or mtime >= window)
         result[name].append((file_key, detail))
@@ -2267,6 +2453,8 @@ def stored_check(host, password, fetch=None):
             kind, candidates = 'metadata', [Path(key.rsplit('#', 1)[0])]
         elif is_antigravity_key(key):
             kind, candidates = ANTIGRAVITY, [Path(key)]
+        elif is_pi_key(key):
+            kind, candidates = PI, [Path(key)]
         elif key.startswith(str(HOME / '.codex') + '/'):
             archived = HOME / '.codex/archived_sessions' / Path(key).name
             kind, candidates = 'codex', [Path(key), Path(key + '.zst'), archived, Path(str(archived) + '.zst')]

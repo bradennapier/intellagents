@@ -149,6 +149,21 @@ describe('media item extraction', () => {
     assert.equal(blockOf(output, 1), null)
   })
 
+  test('a Pi image block of a prompt, and the images of a Pi tool result as one part', () => {
+    const image = { type: 'image', data: PNG_BASE64, mimeType: 'image/png' }
+    const prompt = { type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'x' }, image] } }
+    assert.deepEqual(mediaItemsOf(blockOf(prompt, 0)), [])
+    assert.deepEqual(mediaItemsOf(blockOf(prompt, 1)), [{ type: 'image/png', base64: PNG_BASE64, name: undefined }])
+    const result = {
+      type: 'message',
+      message: { role: 'toolResult', toolCallId: 'c1', content: [{ type: 'text', text: 'x' }, image] },
+    }
+    assert.deepEqual(mediaItemsOf(blockOf(result, 0)), [{ type: 'image/png', base64: PNG_BASE64, name: undefined }])
+    assert.equal(blockOf(result, 1), null)
+    const extension = { type: 'custom_message', customType: 'shot', content: [{ type: 'text', text: 'x' }, image] }
+    assert.deepEqual(mediaItemsOf(blockOf(extension, 0)), [{ type: 'image/png', base64: PNG_BASE64, name: undefined }])
+  })
+
   test('data URLs, types and file names', () => {
     assert.deepEqual(parseDataUrl('data:text/plain,a%20b'), {
       type: 'text/plain',

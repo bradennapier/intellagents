@@ -31,7 +31,7 @@ export const LinkToCard: ToolCallMessagePartComponent<{ view?: string; label?: s
     >
       {id ? (
         <>
-          <HarnessMark harness={session.harness} title />{' '}
+          <HarnessMark harness={session.harness} model={session.model} title />{' '}
         </>
       ) : null}
       {label}
@@ -45,7 +45,7 @@ export const LinkToCard: ToolCallMessagePartComponent<{ view?: string; label?: s
         <>
           {id ? (
             <>
-              <HarnessMark harness={session.harness} title />{' '}
+              <HarnessMark harness={session.harness} model={session.model} title />{' '}
             </>
           ) : null}
           {label}

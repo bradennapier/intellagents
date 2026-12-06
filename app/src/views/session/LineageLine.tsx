@@ -85,7 +85,12 @@ function StepLink({
       style={{ '--lineage-anchor': anchor, '--span-color': nodeColor(step.node) } as CSSProperties}
       {...(cardId ? hoverTrigger(cardId) : {})}
     >
-      {isWorkflow(step.node) ? <WorkflowMark /> : <HarnessMark harness={step.node.harness} title />} {step.name}
+      {isWorkflow(step.node) ? (
+        <WorkflowMark />
+      ) : (
+        <HarnessMark harness={step.node.harness} model={step.node.model} title />
+      )}{' '}
+      {step.name}
     </Link>
   )
   return cardId ? (

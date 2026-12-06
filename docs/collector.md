@@ -13,6 +13,7 @@ The collector is one Python file, `bin/idb`. It reads the history files that Cla
 | Claude Code          | `~/.claude*/projects/**/*.jsonl`, with subagent and Workflow agent files below `subagents/`                                 |
 | Codex                | `~/.codex/sessions/**` and `~/.codex/archived_sessions/`                                                                    |
 | Antigravity          | `<root>/brain/<id>/.system_generated/logs/transcript_full.jsonl`                                                            |
+| Pi                   | `~/.pi/agent/sessions/<folder>/<time>_<session id>.jsonl`                                                                   |
 | T3 Code              | Session titles, worktrees and agent links from its SQLite database, read-only                                               |
 | Claude Desktop (Mac) | Code-tab titles, and Cowork transcripts below `~/Library/Application Support/Claude/local-agent-mode-sessions/`             |
 | Telemetry (optional) | Cost, tool time, permission decisions, API errors and lines changed, sent by Claude Code and Codex over OpenTelemetry       |
@@ -77,7 +78,7 @@ On each sweep, the collector reads the hook settings and sends each hook that is
 3. The sweep reads only new lines. It keeps an offset for each file in `~/.local/state/intellagents/`.
 4. When the database is down, nothing is lost. The files are the queue. The next sweep continues from the stored offsets.
 
-The first sweep imports all your history. A file older than 14 days is read again only by `idb backfill` or `idb reconcile --fix`.
+The first sweep imports all your history. After that, a file older than 14 days is read again only by `idb backfill` or `idb reconcile --fix`. The first sweep of each new collector version reads all history once more, so an update that adds a program or a folder also sends its older history. That pass sends no line twice: the collector skips each line that it sent before.
 
 <details>
 <summary><b>🔒 Where it may send data</b></summary>

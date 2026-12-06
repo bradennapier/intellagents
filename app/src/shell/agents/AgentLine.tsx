@@ -267,7 +267,7 @@ export function segmentCard(card: SessionCard, segment: AgentSegment): SegmentCa
         ) : segment.kind === SegmentKind.Agents ? (
           <ProgramMarks programs={segment.programs} />
         ) : (
-          <HarnessMark harness={segment.harness} />
+          <HarnessMark harness={segment.harness} model={segment.models[0]?.model ?? ''} />
         ),
       ...(meta ? { meta } : {}),
       body: () => (

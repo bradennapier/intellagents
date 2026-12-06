@@ -1303,8 +1303,8 @@ function SubagentInline({ child }: { child: TreeNode }) {
         </button>
         <TreeNodePreview node={child}>
           <Link to="/session/$id" params={{ id: parent.routeId }} search={{ node: child.session_id }}>
-            <HarnessMark harness={child.harness} title /> Open the subagent transcript ({formatNumber(child.parts)}{' '}
-            parts)
+            <HarnessMark harness={child.harness} model={child.model} title /> Open the subagent transcript (
+            {formatNumber(child.parts)} parts)
           </Link>
         </TreeNodePreview>
       </div>
@@ -1320,8 +1320,8 @@ function SubagentInline({ child }: { child: TreeNode }) {
               <p>
                 <TreeNodePreview node={child}>
                   <Link to="/session/$id" params={{ id: parent.routeId }} search={{ node: child.session_id, page: 1 }}>
-                    <HarnessMark harness={child.harness} title /> Open the subagent transcript to read all{' '}
-                    {formatNumber(total)} parts
+                    <HarnessMark harness={child.harness} model={child.model} title /> Open the subagent transcript to
+                    read all {formatNumber(total)} parts
                   </Link>
                 </TreeNodePreview>
               </p>
@@ -1405,7 +1405,7 @@ function AgentCard({ row, input, result, error, chips }: CardProps) {
       row={row}
       look={ToolLook.Agent}
       name={row.tool_name === ToolName.Agent || row.tool_name === ToolName.Task ? 'Subagent' : row.tool_name}
-      mark={child ? <HarnessMark harness={child.harness} title /> : undefined}
+      mark={child ? <HarnessMark harness={child.harness} model={child.model} title /> : undefined}
       preview={description}
       error={error}
       open={error || rich}
@@ -1526,7 +1526,7 @@ function NodeLink({ node, children }: { node: TreeNode; children: ReactNode }) {
         params={{ id: context.routeId }}
         search={nodeSearch(node.session_id, context.defaultNode)}
       >
-        <HarnessMark harness={node.harness} title /> {children}
+        <HarnessMark harness={node.harness} model={node.model} title /> {children}
       </Link>
     </TreeNodePreview>
   )
@@ -1573,7 +1573,7 @@ function T3ChildCard({ row, input, result, error, chips, call, json }: T3CardPro
       row={row}
       look={ToolLook.Agent}
       name={summary.action}
-      mark={child ? <HarnessMark harness={child.harness} title /> : undefined}
+      mark={child ? <HarnessMark harness={child.harness} model={child.model} title /> : undefined}
       preview={title}
       error={error}
       open={error || rich}
@@ -2499,7 +2499,8 @@ function TaskNoticePart({
                           </>
                         ) : (
                           <>
-                            <HarnessMark harness={child.harness} title /> Open the subagent transcript
+                            <HarnessMark harness={child.harness} model={child.model} title /> Open the subagent
+                            transcript
                           </>
                         )}
                       </Link>
@@ -3035,7 +3036,7 @@ function TurnHead({ turn }: { turn: Turn }) {
   return (
     <header className="turn-head">
       <span className="role-badge">
-        {user ? <UserIcon aria-hidden /> : <HarnessMark harness={first.harness} title />}
+        {user ? <UserIcon aria-hidden /> : <HarnessMark harness={first.harness} model={first.model} title />}
         {user ? 'User' : 'Agent'}
       </span>
       <time dateTime={first.ts} className="turn-time">
@@ -3086,7 +3087,7 @@ function TurnAgents({ turn }: { turn: Turn }) {
           <span className="agent-mark-stack" aria-hidden="true">
             {agents.slice(0, 3).map((agent) => (
               <span key={agent.session_id}>
-                <HarnessMark harness={agent.harness} />
+                <HarnessMark harness={agent.harness} model={agent.model} />
               </span>
             ))}
           </span>
@@ -3097,7 +3098,7 @@ function TurnAgents({ turn }: { turn: Turn }) {
             <li key={agent.session_id}>
               <TreeNodePreview node={agent}>
                 <Link to="/session/$id" params={{ id: routeId }} search={nodeSearch(agent.session_id, defaultNode)}>
-                  <HarnessMark harness={agent.harness} title />
+                  <HarnessMark harness={agent.harness} model={agent.model} title />
                   {nodeName(agent)}
                 </Link>
               </TreeNodePreview>

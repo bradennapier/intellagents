@@ -179,7 +179,7 @@ export function SessionPage() {
   const mainLink = root ? (
     <TreeNodePreview title={title} node={root}>
       <Link className="crumb-main" to="/session/$id" params={{ id }} search={nodeSearch(root.session_id, defaultNode)}>
-        <HarnessMark harness={root.harness} title /> {title}
+        <HarnessMark harness={root.harness} model={root.model} title /> {title}
       </Link>
     </TreeNodePreview>
   ) : null
@@ -206,7 +206,13 @@ export function SessionPage() {
           style={onChild ? undefined : titleStyle}
         >
           <span className="session-title-content" ref={title3.content}>
-            {node ? isWorkflow(node) ? <WorkflowMark /> : <HarnessMark harness={node.harness} title /> : null}
+            {node ? (
+              isWorkflow(node) ? (
+                <WorkflowMark />
+              ) : (
+                <HarnessMark harness={node.harness} model={node.model} title />
+              )
+            ) : null}
             {node ? ' ' : null}
             {heading}
           </span>

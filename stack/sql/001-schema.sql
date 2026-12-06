@@ -44,6 +44,8 @@ CREATE OR REPLACE FUNCTION idb_pr_refs AS (s) ->
 -- - parent_session_id: the root conversation of a child node (Claude main session, Codex root thread), '' for a root.
 -- - parent_agent_id: the direct parent when it is not the root (a nested agent's parent agent, a Workflow run wf_…).
 -- - harness meta: a metadata record (idb.session_meta_mv). harness link: a T3 Code link record (idb.links_mv).
+-- - offset: the byte offset of the line in its file. For harness pi: the position of the line among the lines that Pi keeps
+--   (0 for the header, then 1, 2, ...), because Pi rewrites files of older formats in place (bin/idb, section Pi).
 CREATE TABLE IF NOT EXISTS idb.raw_lines (
   host LowCardinality(String), harness LowCardinality(String), profile LowCardinality(String),
   file_key String, offset UInt64, ts DateTime64(3, 'UTC'),
