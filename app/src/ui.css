@@ -155,11 +155,13 @@
 
   /*
    * ---- Brand colors of the agent marks. ----
-   * - Only for the Claude and OpenAI marks (`shell/agents/AgentMarks.tsx`), never for text, chrome or data.
+   * - Only for the Claude, OpenAI and one-color Antigravity marks (`shell/agents/AgentMarks.tsx`), never for text, chrome or data.
    * - A mark is a graphic: it needs 3:1 on --surface, --surface-2 and --surface-3.
    */
   --brand-claude: #e8825f;
   --brand-openai: var(--fg);
+  /* The color of the Antigravity driver in T3 Code. */
+  --brand-antigravity: #5b87bf;
 
   /*
    * The small upper case label (a property cell, a stat, a rail section, a column name): 11 px, with letter spacing. The upper case comes from CSS: the text in the code stays in sentence case.

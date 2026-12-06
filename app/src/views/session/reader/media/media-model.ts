@@ -588,6 +588,12 @@ export const AttachmentSource = {
   ImagePath: 'image-path',
   /** An image of a transcript line that the collector cut. */
   CutLine: 'cut-line',
+  /** A file that an Antigravity tool result names in `media`: a generated or read image. The key is the path. */
+  AntigravityMedia: 'antigravity-media',
+  /** The whole output of an Antigravity tool result that agy cut at about 10,000 characters (`steps/<n>/output.txt`). */
+  AntigravityOutput: 'antigravity-output',
+  /** A file in the `.user_uploaded` folder of an Antigravity conversation. */
+  AntigravityUpload: 'antigravity-upload',
 } as const
 export type AttachmentSource = (typeof AttachmentSource)[keyof typeof AttachmentSource]
 

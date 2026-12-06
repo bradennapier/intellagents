@@ -99,12 +99,15 @@ export function modelVersion(model: string): number {
 export const Harness = {
   claude_code: 'claude-code',
   codex: 'codex',
+  /** Google Antigravity (agy): its transcripts, from the CLI and from T3 Code (bin/idb ANTIGRAVITY). */
+  antigravity: 'antigravity',
 } as const
 export type Harness = (typeof Harness)[keyof typeof Harness]
 
 export function harnessLabel(harness: string): string {
   if (harness === Harness.claude_code) return 'Claude Code'
   if (harness === Harness.codex) return 'Codex'
+  if (harness === Harness.antigravity) return 'Antigravity'
   return harness
 }
 
