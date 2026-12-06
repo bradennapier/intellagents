@@ -191,7 +191,7 @@ export function AntigravityMark({ title, className = '' }: MarkProps) {
       </mask>
       <g mask={`url(#${id}-mask)`}>
         {ANTIGRAVITY_BLOBS.map((blob, index) => (
-          <g key={blob.d} filter={`url(#${id}-blur-${index})`}>
+          <g key={index} filter={`url(#${id}-blur-${index})`}>
             <path d={blob.d} fill={blob.fill} />
           </g>
         ))}
@@ -199,7 +199,7 @@ export function AntigravityMark({ title, className = '' }: MarkProps) {
       <defs>
         {ANTIGRAVITY_BLOBS.map((blob, index) => (
           <filter
-            key={blob.d}
+            key={index}
             id={`${id}-blur-${index}`}
             colorInterpolationFilters="sRGB"
             filterUnits="userSpaceOnUse"
