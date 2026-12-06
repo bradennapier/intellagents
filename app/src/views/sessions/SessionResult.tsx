@@ -131,7 +131,11 @@ export function SessionResult({ row, card, showOrigin, showFlags = true, titleId
           }}
         >
           <span className="sr-title-mark">
-            <HarnessMark harness={text(row.harness) || card?.main.harness || ''} title />
+            <HarnessMark
+              harness={text(row.harness) || card?.main.harness || ''}
+              model={text(row.model) || card?.main.models[0]?.model || ''}
+              title
+            />
           </span>{' '}
           <span className="sr-title-text">{title}</span>
         </Link>

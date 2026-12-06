@@ -32,4 +32,26 @@ describe('HarnessMark', () => {
     expect(markup).toContain('agent-mark-antigravity-color')
     expect(markup).toContain('aria-label="Antigravity"')
   })
+
+  it('shows the vendor of the model of a Pi session, and names Pi and the model', () => {
+    const markup = renderToStaticMarkup(
+      createElement(HarnessMark, { harness: Harness.pi, model: '~x-ai/grok-latest', title: true }),
+    )
+    expect(markup).toContain('agent-mark-vendor')
+    expect(markup).toContain('aria-label="Pi, Grok Latest"')
+  })
+
+  it('shows the Claude mark for a Pi session on a Claude model', () => {
+    const markup = renderToStaticMarkup(createElement(HarnessMark, { harness: Harness.pi, model: 'claude-sonnet-5-5' }))
+    expect(markup).toContain('agent-mark-claude')
+    expect(markup).toContain('aria-hidden="true"')
+  })
+
+  it('shows the Pi mark when the model has no known vendor', () => {
+    for (const props of [{ model: 'stealth/tinsel-alpha' }, {}]) {
+      const markup = renderToStaticMarkup(createElement(HarnessMark, { harness: Harness.pi, title: true, ...props }))
+      expect(markup).toContain('agent-mark-pi')
+      expect(markup).toContain('aria-label="Pi"')
+    }
+  })
 })

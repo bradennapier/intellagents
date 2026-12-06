@@ -272,7 +272,7 @@ function SearchGroup({ group, needle, label, rootLabel, returningPart, onOpen }:
         <h2 className="result-title">
           <SessionPreview title={title} facts={sessionFacts}>
             <Link to="/session/$id" params={{ id: sessionId }} style={morph}>
-              <HarnessMark harness={text(first, 'harness')} title /> {oneLine(title, 140)}
+              <HarnessMark harness={text(first, 'harness')} model={text(first, 'model')} title /> {oneLine(title, 140)}
             </Link>
           </SessionPreview>
         </h2>
@@ -283,7 +283,8 @@ function SearchGroup({ group, needle, label, rootLabel, returningPart, onOpen }:
         {sub ? (
           <SessionPreview title={rootTitle} facts={rootLabel}>
             <Link className="search-group-root" to="/session/$id" params={{ id: rootId }}>
-              <HarnessMark harness={rootLabel?.harness ?? ''} title /> {oneLine(rootTitle, 140)}
+              <HarnessMark harness={rootLabel?.harness ?? ''} model={rootLabel?.model ?? ''} title />{' '}
+              {oneLine(rootTitle, 140)}
             </Link>
           </SessionPreview>
         ) : null}
@@ -549,7 +550,7 @@ function SessionRow({ hit, needle, params, label, rootLabel, open, onToggle, ret
           <h2 className="result-title">
             <SessionPreview title={title} facts={sessionFacts}>
               <Link to="/session/$id" params={{ id: sessionId }} style={morph}>
-                <HarnessMark harness={hit.harness} title /> {oneLine(title, 140)}
+                <HarnessMark harness={hit.harness} model={hit.model} title /> {oneLine(title, 140)}
               </Link>
             </SessionPreview>
           </h2>
@@ -561,7 +562,8 @@ function SessionRow({ hit, needle, params, label, rootLabel, open, onToggle, ret
             <span className="search-session-root">
               <SessionPreview title={rootTitle} facts={rootLabel}>
                 <Link className="search-group-root" to="/session/$id" params={{ id: hit.rootId }}>
-                  <HarnessMark harness={rootLabel?.harness ?? ''} title /> {oneLine(rootTitle, 140)}
+                  <HarnessMark harness={rootLabel?.harness ?? ''} model={rootLabel?.model ?? ''} title />{' '}
+                  {oneLine(rootTitle, 140)}
                 </Link>
               </SessionPreview>
             </span>

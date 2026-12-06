@@ -443,7 +443,7 @@ const TreeGridRow = memo(function TreeGridRow({
           <span className="tt-toggle" aria-hidden="true" />
         )}
         <span className="tt-mark" aria-hidden="true">
-          {isWorkflow(node) ? <WorkflowIcon /> : <HarnessMark harness={node.harness} />}
+          {isWorkflow(node) ? <WorkflowIcon /> : <HarnessMark harness={node.harness} model={node.model} />}
         </span>
         <Link
           className="tt-title"

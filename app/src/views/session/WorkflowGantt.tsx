@@ -133,7 +133,7 @@ const AgentRow = memo(function AgentRow({
     <>
       <span className="tree-row-main">
         <span className="tree-row-title">
-          <HarnessMark harness={run.harness} title />
+          <HarnessMark harness={run.harness} model={run.model} title />
           <span className="tree-row-name">{name}</span>
           <span className="tree-row-duration">{elapsed}</span>
         </span>

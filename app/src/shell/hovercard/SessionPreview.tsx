@@ -55,7 +55,7 @@ export function SessionDetails({
   return (
     <span className="hc-card session-preview">
       <strong className="hc-title">
-        <HarnessMark harness={facts?.harness || ''} title /> {title}
+        <HarnessMark harness={facts?.harness || ''} model={facts?.model ?? ''} title /> {title}
       </strong>
       {summary && summary !== title ? <span className="session-preview-summary">{summary}</span> : null}
       {rows.map(([label, value]) => (

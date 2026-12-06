@@ -101,6 +101,12 @@ export const Harness = {
   codex: 'codex',
   /** Google Antigravity (agy): its transcripts, from the CLI and from T3 Code (bin/idb ANTIGRAVITY). */
   antigravity: 'antigravity',
+  /**
+   * The Pi coding agent (pi.dev): its sessions, from the terminal and from T3 Code (bin/idb PI).
+   * - One Pi session can use models of many vendors (OpenRouter, Anthropic, OpenAI and others), so its mark is the vendor of the
+   *   model (`HarnessMark` in shell/agents/AgentMarks.tsx).
+   */
+  pi: 'pi',
 } as const
 export type Harness = (typeof Harness)[keyof typeof Harness]
 
@@ -108,6 +114,7 @@ export function harnessLabel(harness: string): string {
   if (harness === Harness.claude_code) return 'Claude Code'
   if (harness === Harness.codex) return 'Codex'
   if (harness === Harness.antigravity) return 'Antigravity'
+  if (harness === Harness.pi) return 'Pi'
   return harness
 }
 
