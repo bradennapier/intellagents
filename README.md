@@ -134,11 +134,11 @@ To collect telemetry, it adds settings to `~/.claude/settings.json` and `~/.code
 
 Ask needs a model API that speaks the OpenAI format. Run `./intellagents ask` and enter the address and key.
 
-| Provider                                                                                               | Address                     |
-| ------------------------------------------------------------------------------------------------------ | --------------------------- |
-| [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (uses your Claude or ChatGPT subscription) | `http://localhost:8317`     |
-| [OpenRouter](https://openrouter.ai)                                                                    | `https://openrouter.ai/api` |
-| [Ollama](https://ollama.com) (local models)                                                            | `http://localhost:11434`    |
+| Provider                                                                                                            | Address                     |
+| ------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (uses your Claude, ChatGPT or Antigravity subscription) | `http://localhost:8317`     |
+| [OpenRouter](https://openrouter.ai)                                                                                 | `https://openrouter.ai/api` |
+| [Ollama](https://ollama.com) (local models)                                                                         | `http://localhost:11434`    |
 
 Then ask things like _"Which project had the most failed tests last week?"_ or _"Make a dashboard of daily cost by model."_ Details: [Connect Ask](docs/setup.md#connect-ask).
 
