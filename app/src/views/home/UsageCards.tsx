@@ -586,7 +586,7 @@ export function ModelsCard({ choice }: { choice: HomeChoice }) {
   )
 }
 
-/** "Agents": Claude Code, Codex and Antigravity, in the same donut form as "Models". */
+/** "Agents": Claude Code, Codex, Antigravity and Pi, in the same donut form as "Models". */
 export function AgentsCard({ choice }: { choice: HomeChoice }) {
   const build = useMemo(
     () => (rows: readonly Row[]) =>

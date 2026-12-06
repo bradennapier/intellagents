@@ -93,6 +93,8 @@ interface PaletteItem {
   look: ItemLook
   title: string
   harness?: string
+  /** The main model of a session item, for the mark of a Pi session (`HarnessMark`). */
+  model?: string
   icon?: LucideIcon
   detail?: string
   meta?: string
@@ -149,7 +151,8 @@ function OptionBody({ item, needle, onLeave }: { item: PaletteItem; needle: stri
   return (
     <div className="result-compact">
       <span className="result-title">
-        <HarnessMark harness={item.harness ?? ''} title /> <MarkedText value={item.title} needle={needle} />
+        <HarnessMark harness={item.harness ?? ''} model={item.model ?? ''} title />{' '}
+        <MarkedText value={item.title} needle={needle} />
       </span>
       <ResultFacts
         facts={item.facts ?? []}
@@ -327,6 +330,7 @@ export function CommandPalette() {
         look: ItemLook.Result,
         title,
         harness: label?.harness ?? '',
+        model: label?.model ?? '',
         facts: factsLine({
           tickets: label?.tickets ?? [],
           project: label?.project ?? row.project,

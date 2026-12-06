@@ -45,7 +45,18 @@ function loadLabel(id: string): Promise<SessionLabel | undefined> {
   })
 }
 
-export function useSessionLink(sessionId: string | undefined, fallback?: string, harness?: string) {
+/** The facts of a linked session for its link text and mark ({@link useSessionLink}). */
+export interface SessionLinkFacts {
+  facts: SessionLabel | { harness: string } | undefined
+  /** The session id while its label loads, else `undefined`. */
+  pendingId: string | undefined
+  title: string
+  harness: string
+  /** The main model of the session, for the mark of a Pi session (`HarnessMark`). `''` until the label loads. */
+  model: string
+}
+
+export function useSessionLink(sessionId: string | undefined, fallback?: string, harness?: string): SessionLinkFacts {
   const result = useQuery({
     queryKey: sessionLinkLabelKey(sessionId),
     queryFn: () => (sessionId ? loadLabel(sessionId).then((label) => label ?? null) : null),
@@ -56,6 +67,7 @@ export function useSessionLink(sessionId: string | undefined, fallback?: string,
     pendingId: result.isLoading ? sessionId : undefined,
     title: sessionLinkTitle(sessionId ?? '', result.data?.title, fallback),
     harness: result.data?.harness || harness || '',
+    model: result.data?.model ?? '',
   }
 }
 
@@ -71,7 +83,7 @@ export function SessionLinkText({
   const link = useSessionLink(sessionId, title, harness)
   return (
     <>
-      <HarnessMark harness={link.harness} title /> {link.title}
+      <HarnessMark harness={link.harness} model={link.model} title /> {link.title}
     </>
   )
 }
@@ -101,7 +113,7 @@ export function SessionLink({ sessionId, title, harness, search, onClick, ...pro
           follow(event, href)
         }}
       >
-        <HarnessMark harness={link.harness} title /> {link.title}
+        <HarnessMark harness={link.harness} model={link.model} title /> {link.title}
       </a>
     </SessionPreview>
   )

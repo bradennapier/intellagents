@@ -20,7 +20,14 @@ WITH
   -- bin/idb antigravity_context gives spawn_tool_call_id the same form. agy wraps the person's prompt in <USER_REQUEST>.
   JSONExtractString(line, 'type') AS agy_type,
   JSONExtractString(line, 'content') AS agy_content,
-  JSONExtractInt(line, 'step_index') AS agy_step
+  JSONExtractInt(line, 'step_index') AS agy_step,
+  -- Pi (pi.dev): one session entry per line (bin/idb pi_row). The text of a message block list or a string, and the object that
+  -- holds an extension message: the message of role custom, or the custom_message entry itself.
+  JSONExtractString(line, 'type') AS pi_type,
+  JSONExtractString(line, 'message', 'role') AS pi_role,
+  if(pi_type = 'custom_message', line, JSONExtractRaw(line, 'message')) AS pi_custom,
+  if(JSONType(pi_custom, 'content') = 'String', JSONExtractString(pi_custom, 'content'),
+     arrayStringConcat(arrayMap(c -> JSONExtractString(c, 'text'), arrayFilter(c -> JSONExtractString(c, 'type') = 'text', JSONExtractArrayRaw(pi_custom, 'content'))), '\n')) AS pi_text
 SELECT ts, host, harness, client, client_version, provider, profile, model,
   session_id, parent_session_id, if(parent_session_id != '', parent_session_id, session_id) AS root_session_id,
   cwd, repo, idb_project_of(repo, cwd) AS project, git_branch, idb_worktree_name(cwd, git_branch) AS worktree, file_key, offset,
@@ -199,5 +206,62 @@ ARRAY JOIN arrayMap((x, i) -> (i - 1, x.1, x.2, x.3, x.4, x.5, x.6, x.7, x.8, x.
     -- A step type that this file does not know stays visible as one part with its content, or the whole line.
     harness = 'antigravity',
       [('system', 'other', if(JSONType(line, 'content') = 'String', agy_content, line), 0, 0, '', '', agy_type, 0)],
+    -- Pi: a user or assistant message makes one part per content block, so the part index is the block index (bin/idb line_media).
+    -- An assistant error follows the blocks as a note. A copied line (the start of a fork, bin/idb pi_row) makes no part: the
+    -- source session shows it. A cut line (truncated) is not JSON and makes no part, as for Claude Code and Codex. The entries that
+    -- only set state (session, model_change, thinking_level_change, session_info, label, custom, usage, context_edit) make no part.
+    harness = 'pi' AND (copied = 1 OR truncated = 1 OR pi_type IN ('session', 'model_change', 'thinking_level_change', 'session_info', 'label', 'custom', 'usage', 'context_edit')),
+      CAST([], 'Array(Tuple(String, String, String, UInt8, UInt64, String, String, String, UInt8))'),
+    harness = 'pi' AND pi_type = 'message' AND pi_role IN ('user', 'assistant'),
+      arrayConcat(
+        if(JSONType(line, 'message', 'content') = 'String',
+          [(pi_role, 'text', JSONExtractString(line, 'message', 'content'), 0, 0, '', '', '', 0)],
+          arrayMap(b -> (pi_role,
+              multiIf(JSONExtractString(b, 'type') = 'text', 'text', JSONExtractString(b, 'type') = 'thinking', 'thinking',
+                      JSONExtractString(b, 'type') = 'toolCall', 'tool_call', JSONExtractString(b, 'type') = 'image', 'image', 'other'),
+              multiIf(JSONExtractString(b, 'type') = 'text', JSONExtractString(b, 'text'),
+                      JSONExtractString(b, 'type') = 'thinking', JSONExtractString(b, 'thinking'), ''),
+              -- A redacted block keeps only its encrypted payload in thinkingSignature. A block with text keeps opaque replay data there.
+              toUInt8(JSONExtractString(b, 'type') = 'thinking' AND JSONExtractString(b, 'thinking') = ''
+                      AND (JSONExtractBool(b, 'redacted') OR JSONExtractString(b, 'thinkingSignature') != '')),
+              if(JSONExtractString(b, 'type') = 'thinking' AND JSONExtractString(b, 'thinking') = '', length(JSONExtractString(b, 'thinkingSignature')), 0),
+              if(JSONExtractString(b, 'type') = 'toolCall', JSONExtractString(b, 'id'), ''),
+              if(JSONExtractString(b, 'type') = 'toolCall', JSONExtractString(b, 'name'), ''),
+              if(JSONExtractString(b, 'type') = 'toolCall', JSONExtractRaw(b, 'arguments'), ''),
+              0),
+            JSONExtractArrayRaw(line, 'message', 'content'))),
+        if(JSONExtractString(line, 'message', 'errorMessage') = '', CAST([], 'Array(Tuple(String, String, String, UInt8, UInt64, String, String, String, UInt8))'),
+           [('system', 'note', JSONExtractString(line, 'message', 'errorMessage'), 0, 0, '', '', 'error', 1)])),
+    harness = 'pi' AND pi_type = 'message' AND pi_role = 'toolResult',
+      [('tool', 'tool_result', pi_text, 0, 0, JSONExtractString(line, 'message', 'toolCallId'), '', '', toUInt8(JSONExtractBool(line, 'message', 'isError')))],
+    -- The system prompt and its tools: the first request writes all sections, a later system message changes only some (null removes one).
+    harness = 'pi' AND pi_type = 'message' AND pi_role = 'system',
+      [('system', 'note',
+        arrayStringConcat(arrayFilter(s -> s != '', arrayConcat(
+          [pi_text],
+          arrayMap(kv -> if(kv.2 = 'null', concat('## ', kv.1, ' (removed)'), concat('## ', kv.1, '\n\n', JSONExtractString(kv.2))),
+            JSONExtractKeysAndValuesRaw(line, 'message', 'sections')),
+          [if(length(JSONExtractArrayRaw(line, 'message', 'toolsAdded')) = 0, '',
+              concat('Tools added: ', arrayStringConcat(arrayMap(t -> JSONExtractString(t, 'name'), JSONExtractArrayRaw(line, 'message', 'toolsAdded')), ', '))),
+           if(length(JSONExtractArrayRaw(line, 'message', 'toolsRemoved')) = 0, '',
+              concat('Tools removed: ', arrayStringConcat(arrayMap(t -> JSONExtractString(t, 'name'), JSONExtractArrayRaw(line, 'message', 'toolsRemoved')), ', ')))])), '\n\n'),
+        0, 0, '', '', 'system_prompt', 0)],
+    -- A shell command that the person ran (! in the terminal, or the RPC bash command). Pi gives it to the model as user text.
+    harness = 'pi' AND pi_type = 'message' AND pi_role = 'bashExecution',
+      [('system', 'note',
+        concat('$ ', JSONExtractString(line, 'message', 'command'),
+               if(JSONExtractString(line, 'message', 'output') = '', '', concat('\n', JSONExtractString(line, 'message', 'output')))),
+        0, 0, '', '', 'bash_execution',
+        toUInt8(JSONExtractBool(line, 'message', 'cancelled') OR (JSONType(line, 'message', 'exitCode') IN ('Int64', 'UInt64') AND JSONExtractInt(line, 'message', 'exitCode') != 0)))],
+    -- A context message of an extension: Pi gives it to the model as user text. hookMessage is its role before session format 3.
+    harness = 'pi' AND ((pi_type = 'message' AND pi_role IN ('custom', 'hookMessage')) OR pi_type = 'custom_message'),
+      [('system', 'note', pi_text, 0, 0, '', '', concat('custom:', JSONExtractString(pi_custom, 'customType')), 0)],
+    harness = 'pi' AND pi_type = 'message' AND pi_role IN ('branchSummary', 'compactionSummary'),
+      [('system', 'note', JSONExtractString(line, 'message', 'summary'), 0, 0, '', '', if(pi_role = 'branchSummary', 'branch_summary', 'compacted'), 0)],
+    harness = 'pi' AND pi_type IN ('compaction', 'branch_summary'),
+      [('system', 'note', JSONExtractString(line, 'summary'), 0, 0, '', '', if(pi_type = 'compaction', 'compacted', 'branch_summary'), 0)],
+    -- An entry type or a message role that this file does not know stays visible as one part with the whole line.
+    harness = 'pi',
+      [('system', 'other', line, 0, 0, '', '', if(pi_type = 'message', concat('role:', pi_role), pi_type), 0)],
     CAST([], 'Array(Tuple(String, String, String, UInt8, UInt64, String, String, String, UInt8))')
   ) AS arr, arrayEnumerate(arr)) AS p

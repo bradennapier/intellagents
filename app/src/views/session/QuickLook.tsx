@@ -374,7 +374,7 @@ export function QuickLookInfo({
     <HoverInfoButton
       name={head.title}
       title={head.title}
-      icon={isWorkflow(node) ? <WorkflowMark /> : <HarnessMark harness={node.harness} title />}
+      icon={isWorkflow(node) ? <WorkflowMark /> : <HarnessMark harness={node.harness} model={node.model} title />}
       meta={meta || undefined}
       dot={color}
       chips={head.chips.filter((chip) => chip !== node.model)}
@@ -428,7 +428,7 @@ export function QuickLook({
       placement={placement}
       size={HoverCardSize.Wide}
       title={head.title}
-      icon={isWorkflow(node) ? <WorkflowMark /> : <HarnessMark harness={node.harness} title />}
+      icon={isWorkflow(node) ? <WorkflowMark /> : <HarnessMark harness={node.harness} model={node.model} title />}
       {...(meta ? { meta } : {})}
       dot={color}
       chips={head.chips}
@@ -509,7 +509,7 @@ export function QuickLookPane({
   return (
     <HoverCardContent
       title={head.title}
-      icon={isWorkflow(node) ? <WorkflowMark /> : <HarnessMark harness={node.harness} title />}
+      icon={isWorkflow(node) ? <WorkflowMark /> : <HarnessMark harness={node.harness} model={node.model} title />}
       meta={meta || undefined}
       dot={color}
       chips={head.chips}

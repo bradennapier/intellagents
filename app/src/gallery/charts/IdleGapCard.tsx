@@ -38,8 +38,8 @@ const X_DOMAIN = [1, 700_000] as const
 const RULE_LABEL_MIN_WIDTH = 560
 
 const HARNESS_COLOR = {
-  domain: [Harness.claude_code, Harness.codex, Harness.antigravity],
-  range: [SERIES[0], SERIES[1], SERIES[2]],
+  domain: [Harness.claude_code, Harness.codex, Harness.antigravity, Harness.pi],
+  range: [SERIES[0], SERIES[1], SERIES[2], SERIES[3]],
 }
 
 interface IdleBin extends IdleGapRow {
@@ -313,6 +313,7 @@ export function IdleGapCard({ rows }: { rows: readonly IdleGapRow[] }) {
             { label: 'Claude Code', color: SERIES[0], shape: SwatchShape.line },
             { label: 'Codex', color: SERIES[1], shape: SwatchShape.line },
             { label: 'Antigravity', color: SERIES[2], shape: SwatchShape.line },
+            { label: 'Pi', color: SERIES[3], shape: SwatchShape.line },
             { label: 'Cache lifetime', color: 'var(--fg-subtle)', shape: SwatchShape.dash },
           ]}
         />

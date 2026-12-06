@@ -869,7 +869,41 @@ class Sandbox(unittest.TestCase):
         self.assertTrue((idb.STATE / 'history_done').exists())
         self.assertEqual(len(self.posted), 3)
 
+    def sent_keys(self):
+        return {json.loads(raw)['file_key'] for payload in self.posted for raw in payload.decode().splitlines()}
 
+    def test_a_new_collector_version_reads_all_history_once(self):
+        """An older collector wrote an empty history_done. The first sweep of this VERSION reads all history, so an old file that no
+        sweep sent (for example of a harness that this version adds) ships. Later sweeps read only the last SWEEP_DAYS days."""
+        self.on()
+        idb.STATE.mkdir(parents=True, exist_ok=True)
+        (idb.STATE / 'history_done').touch()
+        old = self.write_transcripts(1)[0]
+        idb.post_rows = lambda payload, password: self.posted.append(payload)
+        idb.sweep()
+        self.assertEqual(self.sent_keys(), {str(old)})
+        self.assertEqual((idb.STATE / 'history_done').read_text().strip(), idb.VERSION)
+        self.assertTrue(idb.history_current())
+        self.posted.clear()
+        late = old.parent / 'late.jsonl'
+        late.write_bytes(line({'type': 'user', 'sessionId': 'late'}))
+        stamp = time.time() - 30 * 86400
+        os.utime(late, (stamp, stamp))
+        idb.sweep()
+        self.assertEqual(self.sent_keys(), set())
+
+    def test_a_failed_sweep_keeps_the_full_history_pass(self):
+        self.on()
+        idb.STATE.mkdir(parents=True, exist_ok=True)
+        (idb.STATE / 'history_done').write_text('0.0.1\n')
+        old = self.write_transcripts(1)[0]
+        idb.post_rows = lambda payload, password: (_ for _ in ()).throw(urllib.error.URLError('down'))
+        idb.sweep()
+        self.assertFalse(idb.history_current())
+        idb.post_rows = lambda payload, password: self.posted.append(payload)
+        idb.sweep()
+        self.assertEqual(self.sent_keys(), {str(old)})
+        self.assertTrue(idb.history_current())
 
     def test_capture_on_needs_a_db_url_and_writes_nothing_without_one(self):
         for db_url in (None, 'localhost:8123'):
@@ -1644,6 +1678,28 @@ class T3Links(Base):
             db.close()
         self.assertEqual((links['node:workflow']['kind'], links['node:workflow']['child_id']), (idb.LinkKind.WORKFLOW, 'wf_85a9d6ec-8e7'))
         self.assertNotIn('node:background', links)
+
+    def test_a_pi_thread_links_and_titles_by_its_session_id(self):
+        """T3 Code names a Pi session by its file path (nativeThreadRef.nativeId). Each record names the session id of the file name."""
+        path, db = self.fixture()
+        pi_file = '/home/u/.pi/agent/sessions/--work--/2026-11-16T04-00-00-000Z_pppp1111-0000-4000-8000-000000000009.jsonl'
+        pi_id = 'pppp1111-0000-4000-8000-000000000009'
+        try:
+            db.execute('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                       ('pt-pi', 'Q', 'pi', 'pi', 1, 2, json.dumps({'nativeThreadRef': {'driver': 'pi', 'nativeId': pi_file},
+                                                                    'createdAt': '2026-11-16T04:00:00.000Z'}), '2026'))
+            db.execute('INSERT INTO orchestration_v2_projection_threads VALUES (?, ?, ?, ?, ?)',
+                       ('Q', 'p', 'Pi task', json.dumps({'lineage': {'parentThreadId': 'P', 'relationshipToParent': 'subagent'},
+                                                           'createdAt': '2026-11-16T04:00:00.000Z'}), '2026'))
+            db.commit()
+            links = list(idb.t3_links(path))
+            titles = {record['session_id']: record['title'] for record in idb.t3_metadata(path)}
+        finally:
+            db.close()
+        self.assertIn((idb.LinkKind.DELEGATED, pi_id), {(r['kind'], r['child_id']) for r in links})
+        self.assertNotIn(pi_file, {r['child_id'] for r in links} | {r['parent_id'] for r in links})
+        self.assertEqual(titles.get(pi_id), 'Pi task')
+        self.assertNotIn(pi_file, titles)
 
     def test_older_t3_without_orchestration_tables_gives_no_links(self):
         import sqlite3

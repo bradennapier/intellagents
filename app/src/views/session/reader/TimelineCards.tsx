@@ -681,7 +681,7 @@ function AgentBody({
   return (
     <CardContent
       title={head.title}
-      icon={isWorkflow(child) ? <WorkflowMark /> : <HarnessMark harness={child.harness} title />}
+      icon={isWorkflow(child) ? <WorkflowMark /> : <HarnessMark harness={child.harness} model={child.model} title />}
       dot={runDot(event, child)}
       chips={head.chips}
       stats={head.stats}

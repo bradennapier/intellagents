@@ -88,7 +88,7 @@ function Link({
     >
       {id ? (
         <>
-          <HarnessMark harness={session.harness} title /> {session.title}
+          <HarnessMark harness={session.harness} model={session.model} title /> {session.title}
         </>
       ) : (
         children

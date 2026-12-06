@@ -200,11 +200,14 @@ class Inventory(AgyCase):
     def test_reconcile_lists_old_unsent_files_as_missing_after_history_is_done(self):
         state = self.tmp / 'state'
         state.mkdir()
-        (state / 'history_done').touch()
         old = time.time() - (idb.SWEEP_DAYS + 1) * 86400
         for conversation in (PARENT, CHILD):
             os.utime(transcript(self.home, conversation), (old, old))
         with patch.object(idb, 'STATE', state):
+            (state / 'history_done').touch()  # an older collector: the next sweep of this version reads all history
+            result = idb.reconcile_check('box', 'pw', 0, fetch=lambda host, password: {})
+            self.assertEqual(sorted(Path(key).parents[2].name for key, _detail in result[idb.PENDING]), [PARENT, CHILD])
+            (state / 'history_done').write_text(idb.VERSION + '\n')
             result = idb.reconcile_check('box', 'pw', 0, fetch=lambda host, password: {})
         self.assertEqual(sorted(Path(key).parents[2].name for key, _detail in result[idb.MISSING]), [PARENT, CHILD])
 

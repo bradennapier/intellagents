@@ -606,8 +606,8 @@
   outline-offset: 2px;
 }
 
-/* The note that the row's numbers are group totals, and the mark of a session that matches the search: icon and label on one line (follow-up 7). */
-:is(.sr-group-note, .sr-group-match) {
+/* The mark of a session that matches the search: icon and label on one line (follow-up 7). */
+.sr-group-match {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
@@ -616,13 +616,16 @@
   white-space: nowrap;
 }
 
-:is(.sr-group-note, .sr-group-match) svg {
+.sr-group-match svg {
   flex: none;
   inline-size: var(--icon-sm);
   block-size: var(--icon-sm);
 }
 
+/* The note that the row's numbers include the child sessions: plain words with no icon, which can wrap on a narrow screen. */
 .sr-group-note {
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
   color: var(--fg-subtle);
 }
 

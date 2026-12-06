@@ -1,7 +1,9 @@
 import './agents.css'
 import { BotIcon, WorkflowIcon } from 'lucide-react'
 import { useId } from 'react'
-import { Harness, harnessLabel } from '../../gallery/format'
+import { Harness, harnessLabel, modelLabel } from '../../gallery/format'
+import { BrandVendor, modelVendor, type Vendor, vendorLabel } from './model-vendor'
+import { VENDOR_ICONS } from './vendor-icons'
 
 interface MarkProps {
   /** The accessible name. Omit it when visible text next to the mark already names the program: the mark is then hidden from assistive technology. */
@@ -238,15 +240,60 @@ export function GitHubMark(props: MarkProps) {
   )
 }
 
+/** The letter π, drawn for this app: the Pi mark when the model of a Pi session has no known vendor. */
+const PI_PATH =
+  'M3 5h18v2.6H3zM7.2 7.6h2.7v6.2c0 2.6-.6 4.6-1.9 6.2H5.1c1.4-1.6 2.1-3.6 2.1-6.2zM14.2 7.6h2.7v9.1c0 .9.4 1.3 1.2 1.3h1.6v2.5h-2.4c-2.1 0-3.1-1.1-3.1-3.3z'
+
+/** The mark of Pi (pi.dev) for a session whose model has no known vendor. It takes the text color. */
+export function PiMark(props: MarkProps) {
+  return <Mark {...props} className={`agent-mark-pi ${props.className ?? ''}`} path={PI_PATH} />
+}
+
+/**
+ * The mark of a model vendor ({@link modelVendor}).
+ * - A {@link BrandVendor} shows the Claude or OpenAI mark, with its brand color.
+ * - Any other vendor shows its one-color icon of {@link VENDOR_ICONS} in the text color.
+ */
+export function VendorMark({ vendor, title, className = '' }: MarkProps & { vendor: Vendor }) {
+  if (vendor === BrandVendor.claude) return <ClaudeMark className={className} {...(title ? { title } : {})} />
+  if (vendor === BrandVendor.openai) return <OpenAIMark className={className} {...(title ? { title } : {})} />
+  const icon = VENDOR_ICONS[vendor]
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      preserveAspectRatio="xMidYMid"
+      fill="currentColor"
+      fillRule={icon.fillRule}
+      className={`agent-mark agent-mark-vendor ${className}`}
+      {...(title ? { role: 'img', 'aria-label': title, title } : { 'aria-hidden': true })}
+    >
+      {icon.paths.map((d) => (
+        <path key={d} d={d} />
+      ))}
+    </svg>
+  )
+}
+
 /**
  * The mark of an agent program (`harness`): Claude for Claude Code, OpenAI for Codex, the color Antigravity mark for Antigravity, a neutral robot for any other program.
  * - The Claude and OpenAI marks take the brand tokens `--brand-claude` and `--brand-openai` (`ui.css`, through `.agent-mark-claude` and `.agent-mark-openai` in agents.css). The robot takes the text color.
+ * - Pi runs models of many vendors: a Pi session shows the {@link VendorMark} of its `model`, else the {@link PiMark}. With a known
+ *   vendor, its accessible name also names the model, for example "Pi, Grok Latest". Else the name is "Pi".
  */
-export function HarnessMark({ harness, title }: { harness: string; title?: boolean }) {
+export function HarnessMark({ harness, title, model = '' }: { harness: string; title?: boolean; model?: string }) {
   const name = title ? harnessLabel(harness) || 'Agent' : undefined
   if (harness === Harness.claude_code) return <ClaudeMark {...(name ? { title: name } : {})} />
   if (harness === Harness.codex) return <OpenAIMark {...(name ? { title: name } : {})} />
   if (harness === Harness.antigravity) return <AntigravityMark {...(name ? { title: name } : {})} />
+  if (harness === Harness.pi) {
+    const vendor = modelVendor(model)
+    const piName = name && vendor ? `${name}, ${modelLabel(model) || vendorLabel(vendor)}` : name
+    return vendor ? (
+      <VendorMark vendor={vendor} {...(piName ? { title: piName } : {})} />
+    ) : (
+      <PiMark {...(piName ? { title: piName } : {})} />
+    )
+  }
   return name ? (
     <BotIcon className="agent-mark" role="img" aria-label={name} />
   ) : (

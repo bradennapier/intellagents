@@ -832,7 +832,7 @@ const AgentIcon = memo(function AgentIcon({
       {onlyWorkflows ? (
         <WorkflowMark />
       ) : child ? (
-        <HarnessMark harness={child.harness} />
+        <HarnessMark harness={child.harness} model={child.model} />
       ) : (
         <BotIcon aria-hidden="true" />
       )}

@@ -56,6 +56,8 @@ export const LinkSource = {
   Codex: 'codex',
   /** An Antigravity subagent transcript (`stack/sql/mv/links.sql`). Its `spawn_tool_call_id` is `<parent>:<result step>` of the invoke_subagent call. */
   Antigravity: 'antigravity',
+  /** A Pi /fork or /clone (`stack/sql/mv/links.sql`): kind continuation, with no `spawn_tool_call_id`. */
+  Pi: 'pi',
   /** T3 Code's orchestration state. Its `spawn_tool_call_id` is a T3 node or thread id, not a tool call in a transcript. */
   T3Code: 't3-code',
 } as const
