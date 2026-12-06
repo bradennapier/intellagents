@@ -96,6 +96,7 @@ export function parseDataUrl(url) {
  * The media items of one transcript content block, in order.
  * - Claude Code: an `image` or `document` block, or the `image` and `document` items of a `tool_result` block.
  * - Codex: an `input_image` item (a `data:` URL), or the `input_image` items of a tool output array.
+ * - Pi: an `image` block `{ type, data, mimeType }` (base64 `data`), or the images of a tool result ({@link blockOf}).
  * - Each item is `{ type, base64 }` for stored bytes, `{ type, url }` for an outside URL, or `{ type, text }` for a text document.
  */
 export function mediaItemsOf(block) {
@@ -111,6 +112,8 @@ export function mediaItemsOf(block) {
         return { type: cleanType(source.media_type ?? 'application/octet-stream'), url: source.url, name }
       if (source.type === 'text' && typeof source.data === 'string')
         return { type: 'text/plain', text: source.data, name }
+      if (item.type === 'image' && typeof item.data === 'string')
+        return { type: cleanType(item.mimeType ?? 'application/octet-stream'), base64: item.data, name }
       return null
     }
     if (item.type === 'input_image') {
@@ -126,11 +129,16 @@ export function mediaItemsOf(block) {
   return single ? [single] : []
 }
 
+/** Pi message roles whose whole content is one part (bin/idb `PI_ONE_PART_ROLES`). `hookMessage` is `custom` before format 3. */
+const PI_ONE_PART_ROLES = ['toolResult', 'custom', 'hookMessage']
+
 /**
  * The content block of part `partIndex` of one parsed transcript line, as `stack/sql/mv/parts.sql` numbers them.
  * - Claude Code: `message.content[partIndex]`.
  * - Claude Code mid-turn message: `attachment.prompt[partIndex]` of a `queued_command` line (docs/specs/app-shots).
  * - Codex: `payload.content[partIndex]` for a message, and the `payload.output` array for a tool output (one part, index 0).
+ * - Pi: `message.content[partIndex]` for a user or assistant message. The content of a tool result or an extension message (role
+ *   `custom`, or a `custom_message` entry) is one part (index 0), as in parts.sql and bin/idb `PI_ONE_PART_ROLES`.
  */
 export function blockOf(line, partIndex) {
   if (!line || typeof line !== 'object') return null
@@ -138,6 +146,10 @@ export function blockOf(line, partIndex) {
     line.type === 'attachment' && line.attachment?.type === 'queued_command' ? line.attachment.prompt : undefined
   if (Array.isArray(queued)) return queued[partIndex] ?? null
   const content = line.message?.content
+  if (Array.isArray(content) && line.type === 'message' && PI_ONE_PART_ROLES.includes(line.message?.role))
+    return partIndex === 0 ? { type: 'tool_result', content } : null
+  if (line.type === 'custom_message' && Array.isArray(line.content))
+    return partIndex === 0 ? { type: 'tool_result', content: line.content } : null
   if (Array.isArray(content)) return content[partIndex] ?? null
   const payload = line.payload
   if (payload && typeof payload === 'object') {
