@@ -197,6 +197,43 @@ describe('helpers', () => {
 })
 
 describe('media index', () => {
+  it('files an Antigravity tool result file under its result part only', () => {
+    const index = mediaIndexOf(
+      parseIndexRows([
+        {
+          source: 'attachment',
+          node: 'child',
+          part_uid: '/b/c/logs/transcript_full.jsonl:900:0',
+          ts: 't',
+          mime: 'image/jpeg',
+          bytes: 0,
+          name: 'lighthouse.jpg',
+          source_kind: 'antigravity-media',
+          source_key: '/b/p/lighthouse.jpg',
+          sha256: 'a'.repeat(64),
+          status: 'stored',
+        },
+        {
+          source: 'attachment',
+          node: 'child',
+          ts: 't',
+          mime: 'image/png',
+          bytes: 0,
+          name: 'sketch.png',
+          source_kind: 'antigravity-upload',
+          source_key: '/b/c/.user_uploaded/sketch.png',
+          sha256: 'b'.repeat(64),
+          status: 'stored',
+        },
+      ]),
+    )
+    const items = index.byPart.get('/b/c/logs/transcript_full.jsonl:900:0') ?? []
+    expect(items.map((item) => [item.name, item.partUid, item.url !== null])).toEqual([
+      ['lighthouse.jpg', '/b/c/logs/transcript_full.jsonl:900:0', true],
+    ])
+    expect(index.attachments.map((item) => item.name)).toEqual(['sketch.png'])
+  })
+
   it('groups part items by part UID and turns stored attachments into blob links', () => {
     const index = mediaIndexOf(
       parseIndexRows([

@@ -55,6 +55,7 @@ class AntigravityViews(unittest.TestCase):
         ])
         self.assertEqual(parts[0]['text'], 'Draw a lighthouse at dusk.')
         self.assertEqual(parts[5]['tool_input'], 'system_message')
+        self.assertEqual(parts[5]['text'], 'Subagent image-generator finished: the image is lighthouse.jpg.')
         self.assertEqual(parts[-1]['tool_input'], 'CHECKPOINT')
         self.assertEqual(parts[-1]['text'], 'A step type that this collector does not know.')
 

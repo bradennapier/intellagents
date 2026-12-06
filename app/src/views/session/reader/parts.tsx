@@ -94,6 +94,16 @@ import {
   type Turn,
   TurnSide,
 } from './transcript-model'
+import {
+  AgyCard,
+  type AgyResultText,
+  agyCardOf,
+  agyDisplay,
+  agyInput,
+  agyReadLines,
+  agyRow,
+  isAgyRow,
+} from './antigravity-tools'
 import { EventLook, MCP_PREFIX, SHELL_TOOLS, ToolLook, ToolName } from './event-look'
 import {
   answersFromResult,
@@ -345,6 +355,7 @@ function ToolOutput({
   terminalLanguage,
   markdownFile = false,
   switchable = true,
+  display,
 }: {
   result: ToolResult | null
   label?: string
@@ -355,6 +366,11 @@ function ToolOutput({
   terminalLanguage?: CodeLang | null
   markdownFile?: boolean
   switchable?: boolean
+  /**
+   * The text to show in the Formatted view, from the recorded text: an Antigravity result without its time header (`antigravity-tools.ts` {@link agyDisplay}).
+   * - It replaces {@link shellResult}. The recorded text stays for the cut check, copy, find, the Raw view and the line count.
+   */
+  display?: ((text: string) => AgyResultText) | undefined
 }) {
   const context = useReader()
   const [text, setFull] = useFullText(result?.text ?? '')
@@ -370,7 +386,7 @@ function ToolOutput({
   useLoadForFind(result?.uid ?? '', loadRest)
   const partial = Boolean(loadRest)
   const presentation = useMemo(() => {
-    const { details, output } = terminal ? shellResult(text) : { details: '', output: text }
+    const { details, output } = display ? display(text) : terminal ? shellResult(text) : { details: '', output: text }
     const visible = terminal ? terminalText(output) : output
     const fence = !partial && !markdown && !numbered ? fencedSource(visible) : null
     const body = fence?.text ?? visible
@@ -391,7 +407,18 @@ function ToolOutput({
     const formatted =
       markdown || page !== null || Boolean(diff) || Boolean(lang) || Boolean(details) || Boolean(read) || shown !== text
     return { body: shown, details, diff, lang, numbers: read?.numbers, page, formatted, json: json !== null }
-  }, [colors?.lang, markdown, markdownFile, numbered, partial, result?.error, terminal, terminalLanguage, text])
+  }, [
+    colors?.lang,
+    display,
+    markdown,
+    markdownFile,
+    numbered,
+    partial,
+    result?.error,
+    terminal,
+    terminalLanguage,
+    text,
+  ])
   if (!result) return <p className="t-muted">No result for this call in the transcript.</p>
   const cut = loadRest ? `, cut at ${formatNumber([...text].length)} characters` : ''
   const wrap = result.error || presentation.json || looksLikeJson(presentation.body)
@@ -420,7 +447,7 @@ function ToolOutput({
         <RawText text={text} loadRest={loadRest} />
       ) : markdown ? (
         <>
-          <Markdown text={text} />
+          <Markdown text={display ? display(text).output : text} />
           <FullTextButton {...source} />
         </>
       ) : presentation.page !== null ? (
@@ -476,11 +503,19 @@ function InputCut({ row }: { row: TranscriptRow }) {
   )
 }
 
+/** The decoded input of a call. An Antigravity call also gets the keys that its card reads (`antigravity-tools.ts` {@link agyInput}). */
+const decodeInput = (row: TranscriptRow, text: string): Record<string, unknown> | null =>
+  isAgyRow(row) ? agyInput(row.tool_name, parseObject(text)) : parseObject(text)
+
+/** The Formatted text of a result of an Antigravity call, else undefined: other cards show the recorded text. */
+const agyDisplayOf = (row: TranscriptRow): ((text: string) => AgyResultText) | undefined =>
+  isAgyRow(row) ? agyDisplay(row.tool_name) : undefined
+
 /** Tool inputs can be cut before JSON decoding. Re-read them when opened or found. */
 function useRecordedInput(row: TranscriptRow, input: CardProps['input']) {
   const { nodeId } = useReader()
   const [text, setFull] = useFullText(row.tool_input)
-  const decoded = useMemo(() => (text === row.tool_input ? input : parseObject(text)), [input, row.tool_input, text])
+  const decoded = useMemo(() => (text === row.tool_input ? input : decodeInput(row, text)), [input, row, text])
   const loadInput = fullTextLoader({
     chars: row.tool_input_chars,
     shown: text,
@@ -500,7 +535,7 @@ function ShellCard({ row, input, result, error, chips }: CardProps) {
   const loadCommand = loadInput
     ? async () => {
         const full = await loadInput()
-        return commandForTool(exec ? null : parseObject(full), row.shell_command || full).text
+        return commandForTool(exec ? null : decodeInput(row, full), row.shell_command || full).text
       }
     : undefined
   const lines = result?.lines ?? 0
@@ -535,7 +570,8 @@ function ShellCard({ row, input, result, error, chips }: CardProps) {
           loadRest={loadCommand}
         />
       </Section>
-      <ToolOutput result={result} terminal terminalLanguage={lang} />
+      <ToolOutput result={result} terminal terminalLanguage={lang} display={agyDisplayOf(row)} />
+      {isAgyRow(row) ? <ToolResultMedia row={row} /> : null}
     </ToolShell>
   )
 }
@@ -689,7 +725,7 @@ function EditCard({ row, input, result, error, chips }: CardProps) {
           />
         </Section>
       ) : null}
-      {result?.error ? <ToolOutput result={result} label="Result" /> : null}
+      {result?.error ? <ToolOutput result={result} label="Result" display={agyDisplayOf(row)} /> : null}
     </ToolShell>
   )
 }
@@ -824,7 +860,7 @@ function WriteCard({ row, input, result, error, chips }: CardProps) {
   const loadContent = loadInput
     ? async () => {
         const raw = await loadInput()
-        const loaded = parseObject(raw)?.content
+        const loaded = decodeInput(row, raw)?.content
         return typeof loaded === 'string' ? loaded : raw
       }
     : undefined
@@ -884,7 +920,7 @@ function WriteCard({ row, input, result, error, chips }: CardProps) {
           )}
         </Section>
       )}
-      {result?.error ? <ToolOutput result={result} label="Result" /> : null}
+      {result?.error ? <ToolOutput result={result} label="Result" display={agyDisplayOf(row)} /> : null}
     </ToolShell>
   )
 }
@@ -909,7 +945,9 @@ function ReadCard({ row, input, result, chips }: CardProps) {
       badges={
         <>
           {range ? <Chip>{range}</Chip> : null}
-          {result && !result.error ? <Chip>{formatNumber(result.lines)} lines</Chip> : null}
+          {result && !result.error ? (
+            <Chip>{formatNumber(isAgyRow(row) ? agyReadLines(result) : result.lines)} lines</Chip>
+          ) : null}
           {chips}
         </>
       }
@@ -917,7 +955,8 @@ function ReadCard({ row, input, result, chips }: CardProps) {
       <ToolOutput
         result={result}
         colors={lang ? { lang } : null}
-        numbered={row.tool_name === ToolName.Read}
+        numbered={row.tool_name === ToolName.Read || isAgyRow(row)}
+        display={agyDisplayOf(row)}
         markdownFile={isMarkdownPath(path)}
         switchable={isMarkdownPath(path)}
       />
@@ -972,12 +1011,18 @@ const TodoStatus = {
   Pending: 'pending',
   InProgress: 'in_progress',
   Completed: 'completed',
+  /** An Antigravity `update_steps` step that failed. */
+  Failed: 'failed',
+  /** An Antigravity `update_steps` step that the agent skipped. */
+  Skipped: 'skipped',
 } as const
 
 const TODO_TEXT: Readonly<Record<string, string>> = {
   [TodoStatus.Pending]: 'To do',
   [TodoStatus.InProgress]: 'In progress',
   [TodoStatus.Completed]: 'Done',
+  [TodoStatus.Failed]: 'Failed',
+  [TodoStatus.Skipped]: 'Skipped',
 }
 
 function TodoCard({ row, input }: CardProps) {
@@ -987,7 +1032,7 @@ function TodoCard({ row, input }: CardProps) {
     <ToolShell
       row={row}
       look={ToolLook.Todo}
-      name="Task list"
+      name={isAgyRow(row) ? 'Steps' : 'Task list'}
       open
       badges={<Chip>{`${formatNumber(done)} of ${formatNumber(todos.length)} done`}</Chip>}
     >
@@ -1033,7 +1078,7 @@ interface GenericHead {
 }
 
 function GenericCard({ row, input, result, error, chips, head }: CardProps & { head?: GenericHead }) {
-  const mcp = row.tool_name.startsWith(MCP_PREFIX)
+  const mcp = row.tool_name.startsWith(MCP_PREFIX) || (isAgyRow(row) && agyCardOf(row.tool_name) === AgyCard.Mcp)
   const look = mcp
     ? ToolLook.Mcp
     : row.tool_name === ToolName.WebFetch
@@ -1067,7 +1112,7 @@ function GenericCard({ row, input, result, error, chips, head }: CardProps & { h
         <FoldedCode text={pretty} keep={60} className="code" colors={input ? JSON_COLORS : null} />
       </Section>
       <InputCut row={row} />
-      <ToolOutput result={result} terminal={row.tool_name === ToolName.WriteStdin} />
+      <ToolOutput result={result} terminal={row.tool_name === ToolName.WriteStdin} display={agyDisplayOf(row)} />
       <ToolResultMedia row={row} />
     </ToolShell>
   )
@@ -1384,7 +1429,7 @@ function AgentCard({ row, input, result, error, chips }: CardProps) {
       {child && rich ? <SubagentInline child={child} /> : null}
       <details className="disclose t-fold">
         <summary>Report from the subagent{result ? `, ${countOf(result.lines, 'line', 'lines')}` : ''}</summary>
-        <ToolOutput result={result} label="Report" markdown />
+        <ToolOutput result={result} label="Report" markdown display={agyDisplayOf(row)} />
       </details>
     </ToolShell>
   )
@@ -1751,10 +1796,12 @@ interface CardProps {
   chips: ReactNode
 }
 
-function ToolCard({ row }: { row: TranscriptRow }) {
+function ToolCard({ row: recorded }: { row: TranscriptRow }) {
   const context = useReader()
   const runs = useContext(CodeRunsContext)
-  const input = useMemo(() => parseObject(row.tool_input), [row.tool_input])
+  /** An Antigravity call gets the exit code, the run time and the path that the cards read (`antigravity-tools.ts`). Other rows stay as they are. */
+  const row = useMemo(() => agyRow(recorded), [recorded])
+  const input = useMemo(() => decodeInput(row, row.tool_input), [row])
   const run = runs.byCall.get(row.n)
   if (run) return <CodeCard run={run} />
   if (isPollCall(row)) return <PollRow row={row} />
@@ -1770,6 +1817,7 @@ function ToolCard({ row }: { row: TranscriptRow }) {
   )
   const props: CardProps = { row, input, result, error, chips }
   const name = row.tool_name
+  if (isAgyRow(row)) return <AgyToolCard props={props} />
   if (name === CodeTool.Repl && row.tool_call_id.startsWith(CodeCallId.ErrorPrefix)) return <CodeErrorCard {...props} />
   if (SHELL_TOOLS.has(name)) return <ShellCard {...props} />
   if (name === ToolName.ApplyPatch) return <PatchCard {...props} />
@@ -1785,6 +1833,119 @@ function ToolCard({ row }: { row: TranscriptRow }) {
   if (name === ToolName.TodoWrite && Array.isArray(input?.todos)) return <TodoCard {...props} />
   if (isQuestionTool(name)) return <QuestionCard {...props} />
   return <GenericCard {...props} />
+}
+
+/* ---------- Antigravity (agy) tools ---------- */
+
+/**
+ * The card of an Antigravity call: the card of the matching Claude Code tool for a shell command, a file read, write or edit, the
+ * step list and a subagent, and a card of its own for a message, a web search and an image.
+ * <agent>`antigravity-tools.ts` maps the names and keys. A new agy tool shows in {@link GenericCard}.</agent>
+ */
+function AgyToolCard({ props }: { props: CardProps }) {
+  const { input } = props
+  switch (agyCardOf(props.row.tool_name)) {
+    case AgyCard.Shell:
+      return <ShellCard {...props} />
+    case AgyCard.Read:
+      return input ? <ReadCard {...props} /> : <GenericCard {...props} />
+    case AgyCard.Write:
+      return <WriteCard {...props} />
+    case AgyCard.Edit:
+      return <EditCard {...props} />
+    case AgyCard.Steps:
+      return Array.isArray(input?.todos) ? <TodoCard {...props} /> : <GenericCard {...props} />
+    case AgyCard.Subagent:
+      return <AgentCard {...props} />
+    case AgyCard.Message:
+      return <AgyMessageCard {...props} />
+    case AgyCard.WebSearch:
+      return <AgyWebSearchCard {...props} />
+    case AgyCard.Image:
+      return <AgyImageCard {...props} />
+    default:
+      return <GenericCard {...props} />
+  }
+}
+
+/** `send_message`: a message to another conversation, for example a subagent's report to its parent. The message shows as Markdown. */
+function AgyMessageCard({ row, input, result, error, chips }: CardProps) {
+  const recipient = str(input?.Recipient)
+  const message = str(input?.Message)
+  return (
+    <ToolShell
+      row={row}
+      look={ToolLook.Agent}
+      name={<UseTool name={row.tool_name} />}
+      preview={oneLine(message, 120)}
+      error={error}
+      open={error}
+      badges={
+        <>
+          {recipient ? <Chip mono>{`to ${recipient.slice(0, 8)}`}</Chip> : null}
+          {chips}
+        </>
+      }
+    >
+      <Section
+        label={`Message, ${countOf(lineCount(message), 'line', 'lines')}`}
+        copy={{ text: message, label: 'Copy the message' }}
+      >
+        <Markdown text={message} />
+      </Section>
+      <ToolOutput result={result} label="Result" display={agyDisplayOf(row)} />
+    </ToolShell>
+  )
+}
+
+/** `search_web`: the query, the site filter and the answer as Markdown with its links. */
+function AgyWebSearchCard({ row, input, result, error, chips }: CardProps) {
+  const query = str(input?.query)
+  const domain = str(input?.domain)
+  return (
+    <ToolShell
+      row={row}
+      look={ToolLook.Search}
+      name={<UseTool name={row.tool_name} />}
+      preview={oneLine(query, 120)}
+      error={error}
+      open={error}
+      badges={
+        <>
+          {domain ? <Chip mono>{domain}</Chip> : null}
+          {chips}
+        </>
+      }
+    >
+      <ToolOutput result={result} label="Results" markdown display={agyDisplayOf(row)} />
+    </ToolShell>
+  )
+}
+
+/** `generate_image`: the prompt, the image name and the aspect ratio, and the image that the collector stored (`antigravity-media`). */
+function AgyImageCard({ row, input, result, error, chips }: CardProps) {
+  const prompt = str(input?.Prompt)
+  const ratio = str(input?.AspectRatio)
+  return (
+    <ToolShell
+      row={row}
+      look={ToolLook.Image}
+      name={<UseTool name={row.tool_name} />}
+      preview={str(input?.ImageName) || oneLine(prompt, 120)}
+      error={error}
+      open
+      badges={
+        <>
+          {ratio ? <Chip mono>{ratio}</Chip> : null}
+          {chips}
+        </>
+      }
+    >
+      {prompt ? <p className="tcard-desc">{prompt}</p> : null}
+      <ToolResultMedia row={row} />
+      <ToolOutput result={result} label="Result" display={agyDisplayOf(row)} />
+    </ToolShell>
+  )
 }
 
 /* ---------- Code Mode (U18) ---------- */

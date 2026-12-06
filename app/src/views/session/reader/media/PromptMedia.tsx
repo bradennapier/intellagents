@@ -2,6 +2,7 @@ import { type UseQueryResult, useQueries, useQuery } from '@tanstack/react-query
 import { createContext, useContext, useMemo } from 'react'
 import { z } from 'zod'
 import { dataKeys, fetchJson, runSavedQuery } from '../../../../data/client'
+import { Harness } from '../../../../gallery/format'
 import { useReader } from '../context'
 import { PartRole, PartType, type TranscriptRow } from '../transcript-model'
 import { AppShotCard } from './AppShotCard'
@@ -228,7 +229,13 @@ export function ToolResultMedia({ row }: { row: TranscriptRow }) {
   return (
     <MediaGallery
       items={items}
-      label={read?.kind === ReadKind.Pdf ? `Pages of ${fileNameOf(read.path)}` : 'Images in the tool result'}
+      label={
+        read?.kind === ReadKind.Pdf
+          ? `Pages of ${fileNameOf(read.path)}`
+          : row.harness === Harness.antigravity && items.some((item) => item.kind !== MediaKind.Image)
+            ? 'Files in the tool result'
+            : 'Images in the tool result'
+      }
     />
   )
 }

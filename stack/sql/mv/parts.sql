@@ -195,7 +195,7 @@ ARRAY JOIN arrayMap((x, i) -> (i - 1, x.1, x.2, x.3, x.4, x.5, x.6, x.7, x.8, x.
         concat(session_id, ':', toString(agy_step)), '', '',
         toUInt8(JSONExtractString(line, 'status') = 'ERROR' OR JSONExtractString(line, 'error') != ''))],
     harness = 'antigravity' AND agy_type = 'SYSTEM_MESSAGE',
-      [('system', 'note', agy_content, 0, 0, '', '', 'system_message', 0)],
+      [('system', 'note', replaceRegexpAll(agy_content, '^\\s*<SYSTEM_MESSAGE>\\s*|\\s*</SYSTEM_MESSAGE>\\s*$', ''), 0, 0, '', '', 'system_message', 0)],
     -- A step type that this file does not know stays visible as one part with its content, or the whole line.
     harness = 'antigravity',
       [('system', 'other', if(JSONType(line, 'content') = 'String', agy_content, line), 0, 0, '', '', agy_type, 0)],
