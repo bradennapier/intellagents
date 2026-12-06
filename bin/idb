@@ -393,6 +393,7 @@ def codex_file_key(path):
 
 def iter_files(max_age_days, codex_since=0.0):
     """Yield (harness, profile, path, file_key). file_key is the path without .zst, so a compressed file keeps its offset.
+    - Antigravity transcripts come from antigravity_roots, keyed by their path.
     - A Codex file last written before codex_since (client.json) is skipped. The default is 0: all Codex history (user decision
       2026-11-16, which ended "forward only"; capture on keeps a value that client.json already has).
     - Codex files come from sessions/ and archived_sessions/, with the key of codex_file_key. When one key has two files
@@ -420,6 +421,10 @@ def iter_files(max_age_days, codex_since=0.0):
                     newest[key] = (path, written)
     for key in sorted(newest):
         yield 'codex', '.codex', newest[key][0], key
+    for profile, root, _route in antigravity_roots():
+        for path in sorted((root / 'brain').glob('*/' + AGY_TRANSCRIPT)):
+            if (mtime(path) or -1) >= cutoff:
+                yield ANTIGRAVITY, profile, path, str(path)
 
 
 def skipped_compressed(codex_since=0.0):
@@ -733,6 +738,7 @@ def ship_metadata(state, host, password, post=None):
     """Ship each metadata or link record that is new or changed since it last shipped (its digest is in the meta table).
     - harness meta: titles and workspaces from T3 Code and Claude Desktop (idb.session_meta_mv reads them).
     - harness link: T3 Code parent links (t3_links; idb.links_mv reads them). session_id is the child, parent_session_id the parent.
+    - Antigravity titles and workspaces (antigravity_metadata, source antigravity), built in their own try block.
     Returns the number of records sent."""
     post = post or post_rows
     records = {}
@@ -743,6 +749,11 @@ def ship_metadata(state, host, password, post=None):
         # key_parent (t3_links): the parent of the shipped key, so a corrected parent keeps the offset of the stored line. It is not shipped.
         key_parent = record.pop('key_parent', None) or record['parent_id']
         records[('link', record['source'], record['kind'], record['child_id'], key_parent)] = ('link', path, record)
+    try:  # an Antigravity error never stops the other records
+        for path, record in antigravity_metadata():
+            records[(record['source'], record['session_id'])] = ('meta', path, record)
+    except Exception as failure:  # noqa: BLE001
+        agy_errors.append(f'metadata: {type(failure).__name__}: {failure}'[:300])
     if platform.system() == 'Darwin':
         root = HOME / 'Library/Application Support/Claude/claude-code-sessions'
         for path, record in desktop_metadata(root):
@@ -1033,7 +1044,8 @@ def hook_script(handler, reader, folder='', project_dir='', plugin_root=''):
 
 
 def state_folders(state):
-    """(claude, codex): the sorted session folders of the state files table. A file key under HOME/.codex/ is a Codex file."""
+    """(claude, codex): the sorted session folders of the state files table. A file key under HOME/.codex/ is a Codex file.
+    An Antigravity file is in neither list: agy reads no Claude Code or Codex hook files."""
     claude, codex = set(), set()
     codex_prefix = str(HOME / '.codex') + '/'
     for file_key, ctx in state.db.execute('SELECT file_key, ctx FROM files'):
@@ -1041,7 +1053,7 @@ def state_folders(state):
             cwd = json.loads(ctx or '{}').get('cwd')
         except ValueError:
             continue
-        if isinstance(cwd, str) and os.path.isabs(cwd):
+        if isinstance(cwd, str) and os.path.isabs(cwd) and not is_antigravity_key(file_key):
             (codex if file_key.startswith(codex_prefix) else claude).add(cwd)
     return sorted(claude), sorted(codex)
 
@@ -1231,6 +1243,9 @@ class MediaSource:
     T3 = 't3'  # a T3 Code attachment that a prompt names (<t3_context> attachmentId, or [Attached image "…" is saved at: …])
     IMAGE_PATH = 'image-path'  # the file of a Claude Code `[Image: source: <path>]` note
     CUT_LINE = 'cut-line'  # an image of a transcript line longer than MAX_LINE; raw_lines keeps the line cut, so the image is a blob
+    ANTIGRAVITY_MEDIA = 'antigravity-media'  # a file that an Antigravity tool result names in `media` (a generated or read image)
+    ANTIGRAVITY_OUTPUT = 'antigravity-output'  # the full output of an Antigravity tool result that agy cut (steps/<n>/output.txt)
+    ANTIGRAVITY_UPLOAD = 'antigravity-upload'  # a file in the .user_uploaded folder of an Antigravity conversation
 
 
 class MediaStatus:
@@ -1399,6 +1414,10 @@ def queue_line_media(state, obj, raw, ctx, file_key, offset, ts, folder=None):
     Returns the number of records queued."""
     queued = 0
     common = dict(session_id=ctx.get('session_id', ''), file_key=file_key, offset=offset, ts=ts)
+    if is_antigravity_key(file_key):
+        for ref in antigravity_media(obj, Path(file_key)):
+            queue_media(state, {**ref, **common})
+            queued += 1
     if any(hint in raw for hint in MEDIA_HINTS):
         for ref in media_refs(obj, folder):
             queue_media(state, {**ref, **common})
@@ -1524,20 +1543,21 @@ def ship_media(state, host, password, post=None, folder=None):
 def queue_media_history(state, codex_since=0.0):
     """`idb media-backfill`: queue the attachments of every line that earlier sweeps shipped. Reads each file only up to its stored offset."""
     queued = 0
-    for _harness, _profile, path, file_key in iter_files(0, codex_since):
+    for harness, _profile, path, file_key in iter_files(0, codex_since):
         offset, ctx, _size, _mtime = state.get(file_key)
         if not offset:
             continue
         for start, raw in open_lines(path, 0):
             if start >= offset:
                 break
-            if not any(hint in raw for hint in MEDIA_HINTS) and len(raw) <= MAX_LINE + 1:
+            agy = harness == ANTIGRAVITY and b'"GENERIC"' in raw
+            if not agy and not any(hint in raw for hint in MEDIA_HINTS) and len(raw) <= MAX_LINE + 1:
                 continue
             try:
                 obj = json.loads(raw)
             except (json.JSONDecodeError, UnicodeDecodeError):
                 continue
-            ts = to_ch_time(obj.get('timestamp')) if isinstance(obj, dict) else ''
+            ts = to_ch_time(obj.get(LINE_TIME_KEY.get(harness, 'timestamp'))) if isinstance(obj, dict) else ''
             try:
                 queued += queue_line_media(state, obj, raw, ctx, file_key, start, ts or ctx.get('last_ts', ''))
             except Exception as failure:  # noqa: BLE001 — one odd line never stops the backfill
@@ -1675,6 +1695,231 @@ def boundary_reached(path, offset, boundary):
     return False
 
 
+# ---------- Antigravity (agy) ----------
+# One section per harness: its roots (antigravity_roots), its file test (is_antigravity_key), its context reader
+# (antigravity_context, antigravity_row), its media (antigravity_media) and its metadata. The view branches are in stack/sql/mv/.
+# A transcript is <root>/brain/<conversation id>/.system_generated/logs/transcript_full.jsonl. agy only appends to it.
+
+ANTIGRAVITY = 'antigravity'  # the harness name of Google Antigravity (agy) transcripts in idb.raw_lines
+AGY_TRANSCRIPT = '.system_generated/logs/transcript_full.jsonl'
+AGY_READY_WAIT = 600  # seconds after the last write: a held file (antigravity_context) then ships with the context it has
+AGY_CUT = 10_000  # characters. agy cuts a longer tool output at about 10,314 characters and keeps the whole one in steps/<n>/output.txt
+AGY_COLUMNS = ('conversation_id', 'title', 'step_count', 'workspace_uris', 'agent_name', 'parent_conversation_id', 'nesting_depth', 'app_data_dir')
+# The process caches of one sweep (each timer sweep is a new process): summaries rows by root, and the read errors.
+_agy_summaries = {}
+agy_errors = []
+
+
+class AgyRoute:
+    """How a T3 Code Antigravity instance signs in: the `provider` column of its lines. A `.gemini` root has the route ''."""
+    GOOGLE_ACCOUNT = 'google-account'  # a T3 Code instance with no config.authMethod: the user's Google account (a plan, not paid per token)
+
+
+def antigravity_roots():
+    """[(profile, root, route)] for each agy data folder that has a brain folder.
+    - ~/.gemini/antigravity-cli (terminal CLI), ~/.gemini/antigravity (app), ~/.gemini/antigravity-ide (IDE): profile = the folder name, route ''.
+    - ~/.t3/userdata/providers/antigravity/<sha256 of the instance id>/antigravity-acp: profile t3-<instance id>, route = config.authMethod of
+      that instance in ~/.t3/userdata/settings.json, else google-account. A folder with no matching instance: t3-<12 hex>, route ''."""
+    roots = [(name, HOME / '.gemini' / name, '') for name in ('antigravity-cli', 'antigravity', 'antigravity-ide')]
+    settings = load_json(HOME / '.t3/userdata/settings.json', {})
+    instances = settings.get('providerInstances') if isinstance(settings, dict) else None
+    by_hash = {hashlib.sha256(key.encode()).hexdigest(): (key, value) for key, value in (instances or {}).items()
+               if isinstance(instances, dict) and isinstance(value, dict)}
+    for folder in sorted((HOME / '.t3/userdata/providers/antigravity').glob('*/antigravity-acp')):
+        match = by_hash.get(folder.parent.name)
+        if match:
+            config = match[1].get('config') if isinstance(match[1].get('config'), dict) else {}
+            route = config.get('authMethod') if isinstance(config.get('authMethod'), str) and config.get('authMethod') else AgyRoute.GOOGLE_ACCOUNT
+            roots.append((f't3-{match[0]}', folder, route))
+        else:
+            roots.append((f't3-{folder.parent.name[:12]}', folder, ''))
+    seen, unique = set(), []
+    for profile, root, route in roots:
+        if (root / 'brain').is_dir() and root.resolve() not in seen:
+            seen.add(root.resolve())
+            unique.append((profile, root, route))
+    return unique
+
+
+def is_antigravity_key(file_key):
+    """True for the file key of an Antigravity transcript (iter_files keys it by its path)."""
+    path = Path(file_key)
+    return file_key.endswith('/' + AGY_TRANSCRIPT) and len(path.parents) > 4 and path.parents[3].name == 'brain'
+
+
+def antigravity_summaries(root):
+    """{conversation id: row} of <root>/conversation_summaries.db, read-only, as t3_metadata reads T3 Code (a snapshot with committed WAL changes).
+    Any read error gives no rows and adds one line to agy_errors: the sweep reports it as metadata_error, never as a file error."""
+    key = str(root)
+    if key not in _agy_summaries:
+        rows, path = {}, root / 'conversation_summaries.db'
+        try:
+            if path.is_file():
+                with contextlib.closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+                    db.execute('BEGIN')
+                    for values in db.execute(f'SELECT {", ".join(AGY_COLUMNS)} FROM conversation_summaries'):
+                        rows[values[0]] = dict(zip(AGY_COLUMNS, values))
+        except (sqlite3.Error, OSError) as failure:
+            agy_errors.append(f'{path}: {type(failure).__name__}: {failure}'[:300])
+            rows = {}
+        _agy_summaries[key] = rows
+    return _agy_summaries[key]
+
+
+def file_uri_path(uri):
+    """The local path of a file:// URI, percent-decoded, or '' for another value."""
+    if not isinstance(uri, str) or not uri.startswith('file://'):
+        return ''
+    return urllib.parse.unquote(urllib.parse.urlsplit(uri).path)
+
+
+def agy_cwd(row):
+    """The first workspace folder of a summaries row. A value that does not parse gives ''."""
+    try:
+        uris = json.loads((row or {}).get('workspace_uris') or '[]')
+    except (ValueError, TypeError):
+        return ''
+    return next((file_uri_path(uri) for uri in uris if file_uri_path(uri)), '') if isinstance(uris, list) else ''
+
+
+def antigravity_context(path, ctx, mtime, now=None):
+    """Fill ctx for an Antigravity transcript. Returns True when the file may ship now (ready rule).
+    - session_id = the conversation folder. cwd, client (app_data_dir), agent_type (agent_name) come from the summaries row.
+    - Parents: parent_conversation_id of each row, up to a row with no parent. The fallback for the direct parent is the folder of
+      brain/<parent>/.system_generated/subagents/<id>.json. parent_session_id = the root, parent_agent_id = the direct parent when it is not
+      the root (README "Add a harness").
+    - spawn_tool_call_id = <direct parent>:<spawnStepIndex>. spawnStepIndex is the step of the invoke_subagent result, and parts.sql gives
+      a call the step of its result, so the two IDs are equal.
+    - Ready: the row exists, and the walk reaches a row with no parent. A file not ready ships after AGY_READY_WAIT seconds anyway, so
+      links.sql gets the parent on the offset-0 line when agy writes its rows in time."""
+    brain, session = path.parents[3], path.parents[2].name
+    root = brain.parent
+    route = next((r for _p, folder, r in antigravity_roots() if folder.resolve() == root.resolve()), '')
+    rows = antigravity_summaries(root)
+    row = rows.get(session)
+    spawn_files = sorted(brain.glob(f'*/.system_generated/subagents/{session}.json'))
+    spawn = load_json(spawn_files[0], {}) if spawn_files else {}
+    spawn = spawn if isinstance(spawn, dict) else {}
+    direct = (row or {}).get('parent_conversation_id') or (spawn_files[0].parents[2].name if spawn_files else '')
+    chain, current, seen = [], row, {session}
+    parent = direct
+    while parent and parent not in seen and len(chain) < 16:
+        chain.append(parent)
+        seen.add(parent)
+        current = rows.get(parent)
+        parent = (current or {}).get('parent_conversation_id') or ''
+    reached_top = bool(row) and (not chain or (current is not None and not current.get('parent_conversation_id')))
+    if row and not chain and int(row.get('nesting_depth') or 0) > 0:
+        reached_top = False  # a child whose parent agy has not written yet
+    descriptor = spawn.get('subagentDescriptor') if isinstance(spawn.get('subagentDescriptor'), dict) else {}
+    ctx.update(session_id=session, parent_session_id=chain[-1] if chain else '', parent_agent_id=chain[0] if len(chain) > 1 else '',
+               spawn_tool_call_id=f'{chain[0]}:{spawn["spawnStepIndex"]}' if chain and isinstance(spawn.get('spawnStepIndex'), int) else '',
+               agent_type=(row or {}).get('agent_name') or descriptor.get('typeName') or '',
+               agent_description=descriptor.get('role') or '', client=(row or {}).get('app_data_dir') or '', provider=route)
+    cwd = agy_cwd(row) or next((file_uri_path(uri) for uri in spawn.get('workspaceUris') or [] if file_uri_path(uri)), '')
+    if cwd:
+        ctx['cwd'] = cwd
+    return reached_top or (now or time.time()) - mtime > AGY_READY_WAIT
+
+
+def antigravity_row(obj, ctx):
+    """Update ctx from one Antigravity line and return the context columns for it. Each PLANNER_RESPONSE is one model request."""
+    planner = isinstance(obj, dict) and obj.get('type') == 'PLANNER_RESPONSE'
+    if planner and isinstance(obj.get('model'), str) and obj['model']:
+        ctx['model'] = obj['model']
+    return {'model': ctx.get('model', ''), 'provider': ctx.get('provider', ''), 'copied': 0, 'usage_line': int(planner)}
+
+
+def inside(folder, path):
+    """The resolved path when path is a regular file inside folder (both resolved, so a link cannot leave it), else None."""
+    try:
+        base, real = folder.resolve(strict=True), Path(path).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    return real if real.is_relative_to(base) and real.is_file() else None
+
+
+def antigravity_media(obj, transcript):
+    """The attachment records of one Antigravity GENERIC line: each `media` file, and the whole output of a cut result.
+    Only a file inside the brain folder of the transcript's root is named: the image of a subagent is in its parent's folder."""
+    if not isinstance(obj, dict) or obj.get('type') != 'GENERIC':
+        return []
+    brain, refs = transcript.parents[3], []
+    for item in obj.get('media') if isinstance(obj.get('media'), list) else []:
+        path = inside(brain, file_uri_path(item.get('uri'))) if isinstance(item, dict) and file_uri_path(item.get('uri')) else None
+        if path:
+            mime = item.get('mime_type') if isinstance(item.get('mime_type'), str) and item.get('mime_type') else media_type_of(path.name)
+            refs.append(dict(source=MediaSource.ANTIGRAVITY_MEDIA, key=str(path), name=path.name, mime=mime, size=0, path=str(path)))
+    content, step = obj.get('content'), obj.get('step_index')
+    if isinstance(content, str) and len(content) >= AGY_CUT and isinstance(step, int):
+        path = inside(brain, transcript.parents[2] / '.system_generated/steps' / str(step) / 'output.txt')
+        if path and path.stat().st_size > len(content.encode()):
+            refs.append(dict(source=MediaSource.ANTIGRAVITY_OUTPUT, key=str(path), name=f'step-{step}-output.txt', mime='text/plain', size=0, path=str(path)))
+    return refs
+
+
+def antigravity_uploads(transcript):
+    """(record, mtime) for each file in the .user_uploaded folder of an Antigravity conversation."""
+    folder = transcript.parents[2] / '.user_uploaded'
+    if not folder.is_dir():
+        return []
+    found = []
+    for entry in sorted(folder.iterdir()):
+        path = inside(transcript.parents[3], entry)
+        if path:
+            found.append((dict(source=MediaSource.ANTIGRAVITY_UPLOAD, key=str(path), name=path.name, mime=media_type_of(path.name), size=0, path=str(path)),
+                          path.stat().st_mtime))
+    return found
+
+
+PBTXT_TITLE = re.compile(r'^title:\s*"((?:[^"\\\n]|\\.)*)"', re.M)
+PBTXT_ESCAPES = {'n': b'\n', 't': b'\t', 'r': b'\r', '"': b'"', "'": b"'", '\\': b'\\'}
+
+
+def pbtxt_string(text):
+    """The value of a text-protobuf string body: simple, octal and hex escapes are bytes, then UTF-8."""
+    out, i = bytearray(), 0
+    while i < len(text):
+        if text[i] == '\\' and i + 1 < len(text):
+            nxt = text[i + 1]
+            octal = re.match(r'[0-7]{1,3}', text[i + 1:])
+            hexa = re.match(r'x([0-9A-Fa-f]{1,2})', text[i + 1:])
+            if nxt in PBTXT_ESCAPES:
+                out += PBTXT_ESCAPES[nxt]
+                i += 2
+            elif octal:
+                out.append(int(octal[0], 8) & 0xFF)
+                i += 1 + len(octal[0])
+            elif hexa:
+                out.append(int(hexa[1], 16))
+                i += 1 + len(hexa[0])
+            else:
+                out += nxt.encode()
+                i += 2
+        else:
+            out += text[i].encode()
+            i += 1
+    return out.decode('utf-8', errors='replace')
+
+
+def antigravity_title(root, conversation_id):
+    """The user-set title of a conversation (<root>/annotations/<id>.pbtxt), or ''."""
+    try:
+        match = PBTXT_TITLE.search((root / 'annotations' / f'{conversation_id}.pbtxt').read_text(errors='replace'))
+    except OSError:
+        return ''
+    return pbtxt_string(match[1]) if match else ''
+
+
+def antigravity_metadata():
+    """(path, record) of one meta record per Antigravity conversation with steps. Title: the user-set title, else agy's title."""
+    for _profile, root, _route in antigravity_roots():
+        for conversation_id, row in sorted(antigravity_summaries(root).items()):
+            if int(row.get('step_count') or 0) > 0:
+                title = antigravity_title(root, conversation_id) or row.get('title') or ''
+                yield root / 'conversation_summaries.db', metadata_record({'title': title}, ANTIGRAVITY, conversation_id, project_root=agy_cwd(row))
+
+
 # ---------- shipping ----------
 
 def post_rows(payload, password, url=None):
@@ -1686,6 +1931,10 @@ def post_rows(payload, password, url=None):
     with urllib.request.urlopen(req, timeout=180) as response:
         if response.status // 100 != 2:
             raise urllib.error.HTTPError(req.full_url, response.status, 'insert failed', response.headers, None)
+
+
+# The key of the line time in a transcript line, by harness. The default is `timestamp` (Claude Code, Codex).
+LINE_TIME_KEY = {ANTIGRAVITY: 'created_at'}
 
 
 def ship_file(harness, profile, path, file_key, state, host, password, post=None):
@@ -1706,6 +1955,12 @@ def ship_file(harness, profile, path, file_key, state, host, password, post=None
         meta = claude_subagent_meta(path)
         if meta:
             ctx.update(meta)
+    if harness == ANTIGRAVITY:
+        if not antigravity_context(path, ctx, stat.st_mtime):
+            return 0, 0  # held: the stored offset stays (antigravity_context ready rule)
+        for record, written in antigravity_uploads(path):
+            queue_media(state, {**record, 'session_id': ctx['session_id'], 'file_key': file_key, 'offset': 0,
+                                'ts': to_ch_time(datetime.datetime.fromtimestamp(written, datetime.timezone.utc).isoformat())})
     batch, batch_bytes, shipped_lines, shipped_bytes = [], 0, 0, 0
     end = offset
 
@@ -1728,13 +1983,15 @@ def ship_file(harness, profile, path, file_key, state, host, password, post=None
             extra = {'model': ctx.get('model', ''), 'provider': ctx.get('provider', ''), 'copied': 0, 'usage_line': 0}
         elif harness == 'codex':
             extra = codex_row(obj or {}, ctx)
+        elif harness == ANTIGRAVITY:
+            extra = antigravity_row(obj or {}, ctx)
         else:
             extra = claude_row(obj or {}, ctx, path, profile, claude_kind)
-        line_ts = to_ch_time(obj.get('timestamp')) if isinstance(obj, dict) else ''
+        line_ts = to_ch_time(obj.get(LINE_TIME_KEY.get(harness, 'timestamp'))) if isinstance(obj, dict) else ''
         if line_ts:
             ctx['last_ts'] = line_ts
         text = raw.rstrip(b'\n')
-        if isinstance(obj, dict) and (len(text) > MAX_LINE or any(hint in raw for hint in MEDIA_HINTS)):
+        if isinstance(obj, dict) and (len(text) > MAX_LINE or any(hint in raw for hint in MEDIA_HINTS) or (harness == ANTIGRAVITY and obj.get('type') == 'GENERIC')):
             try:
                 queue_line_media(state, obj, raw, ctx, file_key, start, line_ts or ctx.get('last_ts', ''))
             except Exception as failure:  # noqa: BLE001 — a media failure never stops transcript capture
@@ -1847,7 +2104,7 @@ def sweep(max_age_days=SWEEP_DAYS, wait=False, prepare=None):
     compressed = skipped_compressed(float(client.get('codex_since') or 0))
     if compressed:
         skipped_marker.touch()
-    write_result({'metadata': metadata, 'hooks': hooks, 'hooks_error': hooks_error, 'hooks_bad_files': hooks_bad,
+    write_result({'metadata': metadata, 'metadata_error': agy_errors[0] if agy_errors else None, 'hooks': hooks, 'hooks_error': hooks_error, 'hooks_bad_files': hooks_bad,
                   'media': media, 'media_error': media_error, 'files': files, 'lines': lines, 'bytes': size, 'seconds': round(time.time() - started, 1), 'error': network_error,
                   'file_errors': len(file_errors), 'first_file_error': file_errors[0] if file_errors else None,
                   'full_history': max_age_days == 0, 'compressed_skipped': compressed})
@@ -2001,6 +2258,8 @@ def stored_check(host, password, fetch=None):
             continue  # hook config records: their files come and go with worktrees and plugins, and they hold no transcript
         if key.endswith(('#meta', '#link')):
             kind, candidates = 'metadata', [Path(key.rsplit('#', 1)[0])]
+        elif is_antigravity_key(key):
+            kind, candidates = ANTIGRAVITY, [Path(key)]
         elif key.startswith(str(HOME / '.codex') + '/'):
             archived = HOME / '.codex/archived_sessions' / Path(key).name
             kind, candidates = 'codex', [Path(key), Path(key + '.zst'), archived, Path(str(archived) + '.zst')]
