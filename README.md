@@ -115,6 +115,7 @@ It reads:
 
 - **Claude Code** transcripts in `~/.claude/projects`, including subagents and Workflow runs.
 - **Codex** sessions in `~/.codex/sessions` and `~/.codex/archived_sessions`.
+- **Antigravity** (`agy`) transcripts in `~/.gemini/antigravity-cli` and in the Antigravity profiles of T3 Code.
 - **T3 Code** and **Claude Desktop** titles and links, read-only.
 - **Telemetry** from Claude Code and Codex (cost, permission decisions, API errors), if you allow it.
 

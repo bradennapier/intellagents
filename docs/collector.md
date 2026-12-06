@@ -12,6 +12,7 @@ The collector is one Python file, `bin/idb`. It reads the history files that Cla
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | Claude Code          | `~/.claude*/projects/**/*.jsonl`, with subagent and Workflow agent files below `subagents/`                                 |
 | Codex                | `~/.codex/sessions/**` and `~/.codex/archived_sessions/`                                                                    |
+| Antigravity          | `<root>/brain/<id>/.system_generated/logs/transcript_full.jsonl` (see [Antigravity](#antigravity))                          |
 | T3 Code              | Session titles, worktrees and agent links from its SQLite database, read-only                                               |
 | Claude Desktop (Mac) | Code-tab titles, and Cowork transcripts below `~/Library/Application Support/Claude/local-agent-mode-sessions/`             |
 | Telemetry (optional) | Cost, tool time, permission decisions, API errors and lines changed, sent by Claude Code and Codex over OpenTelemetry       |
@@ -36,6 +37,17 @@ The collector is one Python file, `bin/idb`. It reads the history files that Cla
 The main tables are `idb.parts` (one row per content part), `idb.usage_unique` (one row per model request) and `idb.sessions` (one row per session or subagent). `idb.raw_lines` keeps every original line, so `./intellagents rebuild` can always rebuild the other tables.
 
 </details>
+
+## Antigravity
+
+Antigravity (Google's `agy`) transcripts use harness `antigravity`:
+
+- A root is `~/.gemini/antigravity-cli`, `~/.gemini/antigravity`, `~/.gemini/antigravity-ide`, or a T3 Code profile `~/.t3/userdata/providers/antigravity/<sha256 of the instance id>/antigravity-acp`.
+- The profile is the root folder name, or `t3-<instance id>`. The `provider` column holds the sign-in route of a T3 Code instance (`config.authMethod`, else `google-account`). A CLI session has no route.
+- `conversation_summaries.db` (read-only) gives the folder, the parent, the subagent type and the title. A user-set title in `annotations/<id>.pbtxt` wins over agy's title. A transcript waits up to 10 minutes for its summaries row, so its first line carries its parent.
+- A tool call has no ID in the transcript. The call and its result get `<conversation id>:<result step>`, because agy writes the results of a planner step in call order directly after it.
+- Generated and read images, the whole output of a tool result that agy cut at about 10,000 characters, and files in `.user_uploaded/` go to `idb.attachments`. MCP tool names stay as agy writes them (`mcp_<server id>_<tool>`).
+- To add another harness, follow the section "Antigravity (agy)" of `bin/idb`: roots, file test, context reader, ready rule, media and metadata. Then add one branch per file in `stack/sql/mv/`. `tests/test_mv_golden.py` must still pass: it proves that the rows of the other harnesses stay the same.
 
 ## Hooks
 
