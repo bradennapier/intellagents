@@ -2,7 +2,7 @@ import '../../shell/table/table.css'
 import '../../shell/results/results.css'
 import './sessions.css'
 import { getRouteApi, Link } from '@tanstack/react-router'
-import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, SearchIcon, SigmaIcon } from 'lucide-react'
+import { ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, SearchIcon } from 'lucide-react'
 import { type CSSProperties, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { type QueryResult, useGlobalFilters, useSavedQuery } from '../../data/client'
@@ -253,7 +253,8 @@ const childText = (count: number) => `${formatNumber(count)} ${count === 1 ? 'ch
 /**
  * The control of a session with child sessions in the grouped list (owner, REQUEST.md follow-ups 14 and 17), at the start of its tag line: a disclosure button and the note that the row shows totals.
  * - The button names the count of child sessions under this session, all levels. `aria-controls` names the rows of the direct child sessions while they show (modern-web-guidance "accordion").
- * - The row's stat cells hold the totals of this session and its child sessions ({@link groupTotals}), so the note says how many sessions they cover. The row header names the note too (`noteId`), so a screen reader hears it before the stats.
+ * - The row's stat cells hold the totals of this session and its child sessions ({@link groupTotals}), so the note says that they include the child sessions. The row header names the note too (`noteId`), so a screen reader hears it before the stats.
+ * - The note is plain words, with no symbol: the owner did not know the Σ (sum) icon of the earlier "Totals of N sessions" note.
  */
 function GroupToggle({
   node,
@@ -285,8 +286,7 @@ function GroupToggle({
         {childText(below)}
       </button>
       <span id={noteId} className="sr-group-note">
-        <SigmaIcon aria-hidden />
-        Totals of {formatNumber(node.size)} sessions
+        The numbers in this row include {below === 1 ? 'the child session' : `all ${childText(below)}`}
       </span>
     </>
   )
