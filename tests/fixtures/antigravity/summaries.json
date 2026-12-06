@@ -1,0 +1,32 @@
+[
+ {
+  "conversation_id": "aaaa1111-0000-4000-8000-000000000001",
+  "title": "Lighthouse Drawing",
+  "step_count": 11,
+  "workspace_uris": "[\"file://{HOME}/projects/demo%20site\"]",
+  "agent_name": "",
+  "parent_conversation_id": "",
+  "nesting_depth": 0,
+  "app_data_dir": "antigravity-cli"
+ },
+ {
+  "conversation_id": "aaaa1111-0000-4000-8000-000000000002",
+  "title": "Draw The Lighthouse",
+  "step_count": 6,
+  "workspace_uris": "[\"file://{HOME}/projects/demo%20site\"]",
+  "agent_name": "image-generator",
+  "parent_conversation_id": "aaaa1111-0000-4000-8000-000000000001",
+  "nesting_depth": 1,
+  "app_data_dir": "antigravity-cli"
+ },
+ {
+  "conversation_id": "aaaa1111-0000-4000-8000-00000000000f",
+  "title": "",
+  "step_count": 0,
+  "workspace_uris": "[\"file:///tmp/t3-antigravity-setup-AbCdEf\"]",
+  "agent_name": "",
+  "parent_conversation_id": "",
+  "nesting_depth": 0,
+  "app_data_dir": "antigravity-cli"
+ }
+]

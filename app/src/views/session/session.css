@@ -2766,6 +2766,15 @@ details[open] > :is(.injected-head, .thinking-head) .injected-chevron {
   color: var(--tool-todo);
 }
 
+/* Antigravity step statuses (`update_steps`). */
+.todo[data-status='failed'] .todo-status {
+  color: var(--error);
+}
+
+.todo[data-status='skipped'] > :last-child {
+  color: var(--fg-subtle);
+}
+
 /* The compaction notice between two turns (reader audit R18): a card in the purple of the compaction mark, with the summary behind its fold. */
 .compaction-item {
   margin-block: 0 var(--space-8);

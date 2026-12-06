@@ -14,7 +14,13 @@ WITH
   match(hook_command, '^(\'/[^\']*/python3(\\.[0-9]+)?\'|/([-A-Za-z0-9_@%+=:,./]*/)?python3(\\.[0-9]+)?) +(\'[^\']*/\\.local/share/(intelligents-db/idb|intellagents/collector)\'|[-A-Za-z0-9_@%+=:,./]*/\\.local/share/(intelligents-db/idb|intellagents/collector)) +kick *$') AS collector_hook,
   if(JSONType(attachment, 'content') = 'Array', arrayStringConcat(JSONExtract(attachment, 'content', 'Array(String)'), '\n\n'),
     JSONExtractString(attachment, 'content')) AS hook_content,
-  arrayStringConcat(arrayDistinct(arrayFilter(s -> s != '', [hook_content, JSONExtractString(attachment, 'stdout'), JSONExtractString(attachment, 'stderr')])), '\n\n') AS hook_output
+  arrayStringConcat(arrayDistinct(arrayFilter(s -> s != '', [hook_content, JSONExtractString(attachment, 'stdout'), JSONExtractString(attachment, 'stderr')])), '\n\n') AS hook_output,
+  -- Antigravity (agy): one step per line. A call has no ID in the transcript: the result of call i (from 1) of planner step s is the
+  -- GENERIC line at step s + i (checked on every agy transcript of 2026-12-06), so both IDs are <session>:<result step>.
+  -- bin/idb antigravity_context gives spawn_tool_call_id the same form. agy wraps the person's prompt in <USER_REQUEST>.
+  JSONExtractString(line, 'type') AS agy_type,
+  JSONExtractString(line, 'content') AS agy_content,
+  JSONExtractInt(line, 'step_index') AS agy_step
 SELECT ts, host, harness, client, client_version, provider, profile, model,
   session_id, parent_session_id, if(parent_session_id != '', parent_session_id, session_id) AS root_session_id,
   cwd, repo, idb_project_of(repo, cwd) AS project, git_branch, idb_worktree_name(cwd, git_branch) AS worktree, file_key, offset,
@@ -168,5 +174,30 @@ ARRAY JOIN arrayMap((x, i) -> (i - 1, x.1, x.2, x.3, x.4, x.5, x.6, x.7, x.8, x.
         arrayStringConcat(arrayMap(c -> JSONExtractString(c, 'text'), JSONExtractArrayRaw(line, 'payload', 'item', 'result', 'content')), '\n'),
         0, 0, JSONExtractString(line, 'payload', 'item', 'id'), '', '',
         toUInt8(JSONExtractString(line, 'payload', 'item', 'status') = 'failed' OR JSONExtractBool(line, 'payload', 'item', 'result', 'isError')))],
+    harness = 'antigravity' AND agy_type = 'USER_INPUT',
+      [('user', 'text',
+        if(match(agy_content, '(?s)<USER_REQUEST>.*</USER_REQUEST>'),
+           replaceRegexpAll(extract(agy_content, '(?s)<USER_REQUEST>(.*?)</USER_REQUEST>'), '^\\s+|\\s+$', ''), agy_content),
+        0, 0, '', '', '', 0)],
+    harness = 'antigravity' AND agy_type = 'PLANNER_RESPONSE',
+      if(JSONExtractString(line, 'thinking') = '' AND agy_content = '' AND length(JSONExtractArrayRaw(line, 'tool_calls')) = 0,
+        [('assistant', 'other', '', 0, 0, '', '', '', 0)],
+        arrayConcat(
+          if(JSONExtractString(line, 'thinking') = '', CAST([], 'Array(Tuple(String, String, String, UInt8, UInt64, String, String, String, UInt8))'),
+             [('assistant', 'thinking', JSONExtractString(line, 'thinking'), 0, 0, '', '', '', 0)]),
+          if(agy_content = '', CAST([], 'Array(Tuple(String, String, String, UInt8, UInt64, String, String, String, UInt8))'),
+             [('assistant', 'text', agy_content, 0, 0, '', '', '', 0)]),
+          arrayMap((c, i) -> ('assistant', 'tool_call', '', 0, 0, concat(session_id, ':', toString(agy_step + i)),
+                              JSONExtractString(c, 'name'), JSONExtractRaw(c, 'args'), 0),
+            JSONExtractArrayRaw(line, 'tool_calls'), arrayEnumerate(JSONExtractArrayRaw(line, 'tool_calls'))))),
+    harness = 'antigravity' AND agy_type = 'GENERIC',
+      [('tool', 'tool_result', if(agy_content != '', agy_content, JSONExtractString(line, 'error')), 0, 0,
+        concat(session_id, ':', toString(agy_step)), '', '',
+        toUInt8(JSONExtractString(line, 'status') = 'ERROR' OR JSONExtractString(line, 'error') != ''))],
+    harness = 'antigravity' AND agy_type = 'SYSTEM_MESSAGE',
+      [('system', 'note', replaceRegexpAll(agy_content, '^\\s*<SYSTEM_MESSAGE>\\s*|\\s*</SYSTEM_MESSAGE>\\s*$', ''), 0, 0, '', '', 'system_message', 0)],
+    -- A step type that this file does not know stays visible as one part with its content, or the whole line.
+    harness = 'antigravity',
+      [('system', 'other', if(JSONType(line, 'content') = 'String', agy_content, line), 0, 0, '', '', agy_type, 0)],
     CAST([], 'Array(Tuple(String, String, String, UInt8, UInt64, String, String, String, UInt8))')
   ) AS arr, arrayEnumerate(arr)) AS p

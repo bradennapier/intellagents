@@ -317,9 +317,10 @@ export function modelPlan(
 const AGENTS: readonly SeriesEntry[] = [
   { key: Harness.claude_code, label: harnessLabel(Harness.claude_code), color: SERIES[0] },
   { key: Harness.codex, label: harnessLabel(Harness.codex), color: SERIES[1] },
+  { key: Harness.antigravity, label: harnessLabel(Harness.antigravity), color: SERIES[2] },
 ]
 
-/** Claude Code in series 1 and Codex in series 2, as the gallery's idle-gap card. Any other harness is "Other". */
+/** Claude Code in series 1, Codex in series 2 and Antigravity in series 3, as the gallery's idle-gap card. Any other harness is "Other". */
 export function agentPlan(valueRows: readonly Row[], metric: HomeMetric): SeriesPlan {
   return planFrom(AGENTS, largest(AGENTS, rankBy(valueRows, metric), AGENTS.length))
 }

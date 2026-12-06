@@ -44,6 +44,8 @@ export const isNamedModel = (model: string): boolean => model !== '' && model !=
 const USUAL_PROVIDER: Readonly<Record<string, string>> = {
   [Harness.claude_code]: 'anthropic',
   [Harness.codex]: 'openai',
+  /** The route of a T3 Code instance that signs in with a Google account. A CLI session has no route (''), so it shows none. */
+  [Harness.antigravity]: 'google-account',
 }
 
 /** The provider when it is not the usual one of the program, else `''`. */

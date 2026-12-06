@@ -136,6 +136,8 @@ export const ToolLook = {
   Code: { icon: CodeXmlIcon, color: '--tool-code' },
   /** A question to the user with options (`request_user_input_async`, `AskUserQuestion`: `event-text.ts` `QuestionTool`). */
   Question: { icon: MessageCircleQuestionIcon, color: '--tool-question' },
+  /** An image that the agent made (Antigravity `generate_image`): the write color, because it creates a file. */
+  Image: { icon: ImageIcon, color: '--tool-write' },
   Other: { icon: ZapIcon, color: '--tool-other' },
 } as const satisfies Record<string, { icon: LucideIcon; color: `--${string}` }>
 export type ToolLook = (typeof ToolLook)[keyof typeof ToolLook]

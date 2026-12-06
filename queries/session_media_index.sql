@@ -1,6 +1,6 @@
 -- @title Session media index
 -- @description Every image and document item of the nodes of one session, and the attachments that the capture client stored.
--- Detail: Rows of idb.media (one per image or document item of a stored line, including the images of tool results such as a Read of a screenshot) and idb.attachments (T3 Code attachments, the files of Claude Code [Image: source: …] notes, and the images of a line that the client cut), for each node in nodes (comma-separated session_id values and Workflow run IDs). A Workflow run ID (wf_…) adds the agents of that run, and their rows carry run and agent_label as in session_media.sql. kind is image or document for a part item, and the media type family for an attachment. source is part or attachment. For a part, part_uid and item_index address the bytes (explorer/lib/media.mjs). For an attachment, sha256 addresses the blob, and status is stored, missing, too_large or unreadable. Before stack/sql/099-media.sql exists, ClickHouse refuses the query (UNKNOWN_TABLE): @optional makes the explorer answer no rows with missingTables instead, and the reader uses session_media.sql alone.
+-- Detail: Rows of idb.media (one per image or document item of a stored line, including the images of tool results such as a Read of a screenshot) and idb.attachments (T3 Code attachments, the files of Claude Code [Image: source: …] notes, and the images of a line that the client cut), for each node in nodes (comma-separated session_id values and Workflow run IDs). A Workflow run ID (wf_…) adds the agents of that run, and their rows carry run and agent_label as in session_media.sql. kind is image or document for a part item, and the media type family for an attachment. An Antigravity tool result file (source antigravity-media or antigravity-output) has the part_uid of its result part. source is part or attachment. For a part, part_uid and item_index address the bytes (explorer/lib/media.mjs). For an attachment, sha256 addresses the blob, and status is stored, missing, too_large or unreadable. Before stack/sql/099-media.sql exists, ClickHouse refuses the query (UNKNOWN_TABLE): @optional makes the explorer answer no rows with missingTables instead, and the reader uses session_media.sql alone.
 -- @param nodes | Session node IDs and Workflow run IDs, comma-separated
 -- @optional idb.media idb.attachments
 -- @hidden
@@ -35,7 +35,11 @@ SELECT m.*, a.run AS run, a.agent_label AS agent_label FROM (
   WHERE session_id IN (SELECT node FROM scope)
   LIMIT 1 BY session_id, part_uid, item_index
   UNION ALL
-  SELECT 'attachment', session_id, '', toUInt32(0), ts, 'user', '', if(startsWith(mime, 'image/'), 'image', 'document'), mime, size, name,
+  SELECT 'attachment', session_id,
+    -- An Antigravity tool result file (bin/idb antigravity_media) belongs to its result part: the part_uid form of stack/sql/mv/parts.sql.
+    if(source IN ('antigravity-media', 'antigravity-output'), concat(file_key, ':', toString(offset), ':0'), ''),
+    toUInt32(0), ts, if(source IN ('antigravity-media', 'antigravity-output'), 'tool', 'user'), '',
+    if(startsWith(mime, 'image/'), 'image', 'document'), mime, size, name,
     source, source_key, sha256, status
   FROM idb.attachments FINAL
   WHERE session_id IN (SELECT node FROM scope)

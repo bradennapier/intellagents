@@ -12,6 +12,7 @@ The collector is one Python file, `bin/idb`. It reads the history files that Cla
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | Claude Code          | `~/.claude*/projects/**/*.jsonl`, with subagent and Workflow agent files below `subagents/`                                 |
 | Codex                | `~/.codex/sessions/**` and `~/.codex/archived_sessions/`                                                                    |
+| Antigravity          | `<root>/brain/<id>/.system_generated/logs/transcript_full.jsonl`                                                            |
 | T3 Code              | Session titles, worktrees and agent links from its SQLite database, read-only                                               |
 | Claude Desktop (Mac) | Code-tab titles, and Cowork transcripts below `~/Library/Application Support/Claude/local-agent-mode-sessions/`             |
 | Telemetry (optional) | Cost, tool time, permission decisions, API errors and lines changed, sent by Claude Code and Codex over OpenTelemetry       |

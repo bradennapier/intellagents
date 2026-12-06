@@ -1,5 +1,5 @@
 -- Body of idb.links_mv. Parent links from three kinds of raw line (spec unified-explorer U15, "Data model"):
--- - the first line (offset 0) of a Claude subagent file, or a Codex thread's own session_meta line, of a node with a parent:
+-- - the first line (offset 0) of a Claude subagent file or an Antigravity subagent transcript, or a Codex thread's own session_meta line, of a node with a parent:
 --   its native link (kind workflow_agent when the parent is a Workflow run wf_…, else subagent). bin/idb fills the context
 --   columns before the first line, so one row per node holds the child's start time.
 --   The first line of a Workflow run's journal.jsonl (session_id wf_…) gives a fallback workflow link to the main session,
@@ -21,7 +21,7 @@ ARRAY JOIN multiIf(
     [(JSONExtractString(line, 'toolUseResult', 'runId'), session_id, 'workflow', 'claude-code',
       JSONExtractString(arrayFirst(b -> JSONExtractString(b, 'type') = 'tool_result', JSONExtractArrayRaw(line, 'message', 'content')), 'tool_use_id'),
       JSONExtractRaw(line, 'toolUseResult'))],
-  parent_session_id != '' AND harness = 'claude-code' AND offset = 0,
+  parent_session_id != '' AND harness IN ('claude-code', 'antigravity') AND offset = 0,
     [(session_id, if(parent_agent_id != '', parent_agent_id, parent_session_id),
       multiIf(startsWith(session_id, 'wf_'), 'workflow', startsWith(parent_agent_id, 'wf_'), 'workflow_agent', 'subagent'), harness, spawn_tool_call_id, '{}')],
   parent_session_id != '' AND harness = 'codex' AND JSONExtractString(line, 'type') = 'session_meta' AND JSONExtractString(line, 'payload', 'id') = session_id,

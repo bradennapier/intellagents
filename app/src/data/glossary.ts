@@ -46,7 +46,7 @@ export const GLOSSARY = {
   },
   session: {
     term: 'Session',
-    text: 'One Claude Code or Codex conversation (one transcript). A session tree also contains its subagents.',
+    text: 'One Claude Code, Codex or Antigravity conversation (one transcript). A session tree also contains its subagents.',
   },
   subagents: {
     term: 'Subagent',

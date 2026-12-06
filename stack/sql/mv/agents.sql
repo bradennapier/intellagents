@@ -4,4 +4,5 @@ SELECT host, harness, client, session_id, parent_session_id, if(parent_session_i
   cwd, repo, idb_project_of(repo, cwd) AS project, idb_worktree_name(cwd, git_branch) AS worktree, git_branch, model, ingested_at
 FROM (SELECT * FROM __SRC__ WHERE harness NOT IN ('meta', 'link'))
 WHERE cwd != '' AND ((harness = 'claude-code' AND JSONExtractString(line, 'type') IN ('user', 'assistant'))
-                  OR (harness = 'codex' AND JSONExtractString(line, 'type') = 'session_meta'))
+                  OR (harness = 'codex' AND JSONExtractString(line, 'type') = 'session_meta')
+                  OR harness = 'antigravity')

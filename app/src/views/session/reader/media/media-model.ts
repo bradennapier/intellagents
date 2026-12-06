@@ -588,8 +588,20 @@ export const AttachmentSource = {
   ImagePath: 'image-path',
   /** An image of a transcript line that the collector cut. */
   CutLine: 'cut-line',
+  /** A file that an Antigravity tool result names in `media`: a generated or read image. The key is the path. */
+  AntigravityMedia: 'antigravity-media',
+  /** The whole output of an Antigravity tool result that agy cut at about 10,000 characters (`steps/<n>/output.txt`). */
+  AntigravityOutput: 'antigravity-output',
+  /** A file in the `.user_uploaded` folder of an Antigravity conversation. */
+  AntigravityUpload: 'antigravity-upload',
 } as const
 export type AttachmentSource = (typeof AttachmentSource)[keyof typeof AttachmentSource]
+
+/** The attachment sources that belong to one tool result part (`queries/session_media_index.sql` gives them its `part_uid`). */
+const PART_ATTACHMENTS: ReadonlySet<string> = new Set([
+  AttachmentSource.AntigravityMedia,
+  AttachmentSource.AntigravityOutput,
+])
 
 /** A stored attachment of the media index by its source and key ({@link mediaIndexOf} keys), or undefined when it is not stored. */
 export const storedAttachment = (index: MediaIndex, source: AttachmentSource, key: string): MediaItem | undefined =>
@@ -717,7 +729,11 @@ export function mediaIndexOf(rows: readonly MediaIndexRow[]): MediaIndex {
     } else if (row.source === IndexSource.Attachment) {
       const stored = row.status === AttachmentStatus.Stored && row.sha256 !== ''
       const missing = stored ? undefined : (ATTACHMENT_MISSING[row.status] ?? 'The file is not stored.')
-      attachments.push({
+      /** An Antigravity tool result file goes under its result part only, so the session media panel shows it once. */
+      const target =
+        row.part_uid !== '' && PART_ATTACHMENTS.has(row.source_kind) ? (byPart.get(row.part_uid) ?? []) : attachments
+      if (target !== attachments) byPart.set(row.part_uid, target)
+      target.push({
         key: `att:${row.source_kind}:${row.source_key}:${row.node}`,
         kind: mediaKindOf(type),
         type,
@@ -727,6 +743,7 @@ export function mediaIndexOf(rows: readonly MediaIndexRow[]): MediaIndex {
         downloadUrl: stored ? blobMediaUrl(row.sha256, row.name, true) : null,
         node: row.node,
         ts: row.ts,
+        ...(target !== attachments ? { partUid: row.part_uid } : {}),
         ...(missing ? { missing } : {}),
       })
     }

@@ -178,6 +178,10 @@
   color: var(--brand-openai);
 }
 
+.agent-mark-antigravity {
+  color: var(--brand-antigravity);
+}
+
 .agent-starter {
   display: inline-flex;
   flex: 0 1 auto;
