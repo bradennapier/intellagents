@@ -77,11 +77,11 @@ The command asks for the base address and the API key (hidden), checks that `/v1
 
 Ask also analyzes hooks. When you open the **Hooks** tab of a session, the app sends each hook version with no analysis to the first model of the provider, once. **Settings → Hook analysis** controls whether the script text goes too (off by default). Only an owner account can change it. In a local install, that is its one account.
 
-| Provider                                                                     | Base address                | Note                                                                                       |
-| ---------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------ |
-| [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) on this computer | `http://localhost:8317`     | Uses your Claude or ChatGPT subscription. Any key works unless its config sets `api-keys`. |
-| [OpenRouter](https://openrouter.ai)                                          | `https://openrouter.ai/api` | Pay per use, many models                                                                   |
-| [Ollama](https://ollama.com) on this computer                                | `http://localhost:11434`    | Local models. Any key works.                                                               |
+| Provider                                                                     | Base address                | Note                                                                                                    |
+| ---------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------- |
+| [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) on this computer | `http://localhost:8317`     | Uses your Claude, ChatGPT or Antigravity subscription. Any key works unless its config sets `api-keys`. |
+| [OpenRouter](https://openrouter.ai)                                          | `https://openrouter.ai/api` | Pay per use, many models                                                                                |
+| [Ollama](https://ollama.com) on this computer                                | `http://localhost:11434`    | Local models. Any key works.                                                                            |
 
 `localhost` addresses go to `host.docker.internal`, so the container reaches your computer. The key stays in `.secrets/ask-api-key` (mode 0600). `./intellagents ask --remove` turns Ask off.
 
