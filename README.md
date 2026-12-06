@@ -7,12 +7,12 @@
 
 # intellagents
 
-**Every Claude Code and Codex session you ever ran, searchable and charted, on your own computer.**
+**Every Claude Code, Codex and Antigravity session you ever ran, searchable and charted, on your own computer.**
 
 [![Mac and Linux](https://img.shields.io/badge/runs_on-Mac_%7C_Linux-1f6feb)](#-quick-start)
 [![Docker](https://img.shields.io/badge/needs-Docker-2496ed)](docs/setup.md#requirements)
 [![Local only](https://img.shields.io/badge/data-stays_on_your_computer-2ea043)](#-privacy)
-[![Agents](https://img.shields.io/badge/reads-Claude_Code_%C2%B7_Codex_%C2%B7_T3_Code-8957e5)](docs/collector.md)
+[![Agents](https://img.shields.io/badge/reads-Claude_Code_%C2%B7_Codex_%C2%B7_T3_Code_%C2%B7_Antigravity-8957e5)](docs/collector.md)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 <img src="docs/images/home.png" alt="The Home screen with totals for a custom date range (25 sessions, 235 tool calls, 16 tool errors, 6.96 dollars of cost), fresh tokens per day split by model, and the cache hit rate." width="900">
@@ -180,7 +180,7 @@ Then ask things like _"Which project had the most failed tests last week?"_ or _
 
 ```mermaid
 flowchart LR
-    files["History files of Claude Code, Codex and T3 Code"] --> collector["Collector (bin/idb), every 60 seconds"]
+    files["History files of Claude Code, Codex, T3 Code and Antigravity"] --> collector["Collector (bin/idb), every 60 seconds"]
     agents["Claude Code and Codex telemetry"] --> otel["OpenTelemetry collector"]
     collector --> db[("ClickHouse")]
     otel --> db
