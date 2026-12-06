@@ -75,6 +75,7 @@ class AntigravityViews(unittest.TestCase):
         self.assertEqual(parent, [(27000, 0, 600), (2900, 25000, 30), (2300, 26000, 240), (2500, 27000, 900)])
         self.assertEqual({r['model'] for r in usage if r['session_id'] == CHILD}, {'gemini-4-hydrogen-tiered-high'})
         self.assertEqual(len({r['request_uid'] for r in usage}), len(usage))
+        self.assertEqual({(int(r['cache_write_tokens']), int(r['reasoning_tokens']), r['request_id']) for r in usage}, {(0, 0, '')})
 
     def test_agents_and_the_subagent_link(self):
         agents = {row['session_id']: row for row in self.fixture.run('agents')}

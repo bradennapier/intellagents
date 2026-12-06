@@ -32,6 +32,7 @@ class AgyCase(unittest.TestCase):
         self.addCleanup(self.state.db.close)
         self.root = self.home / '.gemini/antigravity-cli'
         idb._agy_summaries.clear()
+        idb._agy_roots.clear()
         idb.agy_errors.clear()
         idb._repo_cache.clear()
         patcher = patch.object(idb, 'HOME', self.home)
@@ -100,6 +101,14 @@ class Context(AgyCase):
         (lines, _size), rows = self.ship(grandchild)
         self.assertEqual(lines, 1)
         self.assertEqual((rows[0]['parent_session_id'], rows[0]['parent_agent_id']), (PARENT, CHILD))
+
+
+class BadValues(AgyCase):
+    def test_a_workspace_value_that_does_not_parse_gives_no_cwd(self):
+        write_summaries(self.root / 'conversation_summaries.db', [dict(conversation_id=PARENT, step_count=11, workspace_uris='not json',
+                                                                       parent_conversation_id='', nesting_depth=0, app_data_dir='antigravity-cli')])
+        (lines, _size), rows = self.ship(PARENT)
+        self.assertEqual((lines, rows[0]['cwd']), (11, ''))
 
 
 class ReadyRule(AgyCase):

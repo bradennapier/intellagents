@@ -1707,6 +1707,7 @@ AGY_CUT = 10_000  # characters. agy cuts a longer tool output at about 10,314 ch
 AGY_COLUMNS = ('conversation_id', 'title', 'step_count', 'workspace_uris', 'agent_name', 'parent_conversation_id', 'nesting_depth', 'app_data_dir')
 # The process caches of one sweep (each timer sweep is a new process): summaries rows by root, and the read errors.
 _agy_summaries = {}
+_agy_roots = {}  # antigravity_roots() by home folder, for antigravity_context
 agy_errors = []
 
 
@@ -1794,7 +1795,9 @@ def antigravity_context(path, ctx, mtime, now=None):
       links.sql gets the parent on the offset-0 line when agy writes its rows in time."""
     brain, session = path.parents[3], path.parents[2].name
     root = brain.parent
-    route = next((r for _p, folder, r in antigravity_roots() if folder.resolve() == root.resolve()), '')
+    if str(HOME) not in _agy_roots:
+        _agy_roots[str(HOME)] = antigravity_roots()
+    route = next((r for _p, folder, r in _agy_roots[str(HOME)] if folder.resolve() == root.resolve()), '')
     rows = antigravity_summaries(root)
     row = rows.get(session)
     spawn_files = sorted(brain.glob(f'*/.system_generated/subagents/{session}.json'))
@@ -1809,14 +1812,15 @@ def antigravity_context(path, ctx, mtime, now=None):
         current = rows.get(parent)
         parent = (current or {}).get('parent_conversation_id') or ''
     reached_top = bool(row) and (not chain or (current is not None and not current.get('parent_conversation_id')))
-    if row and not chain and int(row.get('nesting_depth') or 0) > 0:
+    if row and not chain and str(row.get('nesting_depth') or 0) not in ('0', ''):
         reached_top = False  # a child whose parent agy has not written yet
     descriptor = spawn.get('subagentDescriptor') if isinstance(spawn.get('subagentDescriptor'), dict) else {}
     ctx.update(session_id=session, parent_session_id=chain[-1] if chain else '', parent_agent_id=chain[0] if len(chain) > 1 else '',
                spawn_tool_call_id=f'{chain[0]}:{spawn["spawnStepIndex"]}' if chain and isinstance(spawn.get('spawnStepIndex'), int) else '',
                agent_type=(row or {}).get('agent_name') or descriptor.get('typeName') or '',
                agent_description=descriptor.get('role') or '', client=(row or {}).get('app_data_dir') or '', provider=route)
-    cwd = agy_cwd(row) or next((file_uri_path(uri) for uri in spawn.get('workspaceUris') or [] if file_uri_path(uri)), '')
+    spawn_uris = spawn.get('workspaceUris') if isinstance(spawn.get('workspaceUris'), list) else []
+    cwd = agy_cwd(row) or next((file_uri_path(uri) for uri in spawn_uris if file_uri_path(uri)), '')
     if cwd:
         ctx['cwd'] = cwd
     return reached_top or (now or time.time()) - mtime > AGY_READY_WAIT
@@ -1915,7 +1919,7 @@ def antigravity_metadata():
     """(path, record) of one meta record per Antigravity conversation with steps. Title: the user-set title, else agy's title."""
     for _profile, root, _route in antigravity_roots():
         for conversation_id, row in sorted(antigravity_summaries(root).items()):
-            if int(row.get('step_count') or 0) > 0:
+            if str(row.get('step_count') or 0) not in ('0', ''):
                 title = antigravity_title(root, conversation_id) or row.get('title') or ''
                 yield root / 'conversation_summaries.db', metadata_record({'title': title}, ANTIGRAVITY, conversation_id, project_root=agy_cwd(row))
 
@@ -1958,9 +1962,12 @@ def ship_file(harness, profile, path, file_key, state, host, password, post=None
     if harness == ANTIGRAVITY:
         if not antigravity_context(path, ctx, stat.st_mtime):
             return 0, 0  # held: the stored offset stays (antigravity_context ready rule)
-        for record, written in antigravity_uploads(path):
-            queue_media(state, {**record, 'session_id': ctx['session_id'], 'file_key': file_key, 'offset': 0,
-                                'ts': to_ch_time(datetime.datetime.fromtimestamp(written, datetime.timezone.utc).isoformat())})
+        try:
+            for record, written in antigravity_uploads(path):
+                queue_media(state, {**record, 'session_id': ctx['session_id'], 'file_key': file_key, 'offset': 0,
+                                    'ts': to_ch_time(datetime.datetime.fromtimestamp(written, datetime.timezone.utc).isoformat())})
+        except Exception as failure:  # noqa: BLE001 — a media failure never stops transcript capture
+            state.media_errors.append(f'{file_key}: uploads: {type(failure).__name__}: {failure}'[:300])
     batch, batch_bytes, shipped_lines, shipped_bytes = [], 0, 0, 0
     end = offset
 
