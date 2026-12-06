@@ -1430,6 +1430,7 @@ function AgentCard({ row, input, result, error, chips }: CardProps) {
       <details className="disclose t-fold">
         <summary>Report from the subagent{result ? `, ${countOf(result.lines, 'line', 'lines')}` : ''}</summary>
         <ToolOutput result={result} label="Report" markdown display={agyDisplayOf(row)} />
+        {isAgyRow(row) ? <ToolResultMedia row={row} /> : null}
       </details>
     </ToolShell>
   )
@@ -1894,6 +1895,7 @@ function AgyMessageCard({ row, input, result, error, chips }: CardProps) {
         <Markdown text={message} />
       </Section>
       <ToolOutput result={result} label="Result" display={agyDisplayOf(row)} />
+      <ToolResultMedia row={row} />
     </ToolShell>
   )
 }
@@ -1918,6 +1920,7 @@ function AgyWebSearchCard({ row, input, result, error, chips }: CardProps) {
       }
     >
       <ToolOutput result={result} label="Results" markdown display={agyDisplayOf(row)} />
+      <ToolResultMedia row={row} />
     </ToolShell>
   )
 }
