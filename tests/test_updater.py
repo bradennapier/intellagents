@@ -646,7 +646,7 @@ class FilesTest(Sandbox):
             write_env(root, key=key)
             self.assertIsNone(updater.read_config(root), key)
         write_env(root, key='k' * 32, extra='INTELLAGENTS_UPDATE_CHECK="off" # no fetch\n')
-        self.assertEqual(updater.read_config(root), ('test-updater', 1, 'k' * 32, False))
+        self.assertEqual(updater.read_config(root), ('test-updater', '127.0.0.1:1', 'k' * 32, False))
 
 
 class ExchangeTest(Sandbox):
@@ -1301,7 +1301,7 @@ class InteropTest(Sandbox):
         self.node.stderr.close()
 
     def exchange(self, path, payload, key=KEY):
-        status, body, signed = updater.send_signed(self.port, key, path, payload)
+        status, body, signed = updater.send_signed(f'127.0.0.1:{self.port}', key, path, payload)
         return status, signed, json.loads(body)
 
     def test_a_signed_poll_and_report_get_200_with_a_valid_answer_signature(self):

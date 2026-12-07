@@ -16,12 +16,15 @@ const AGENT_TOKEN = 'Bearer idb_at_' + 'A'.repeat(43)
 const POLL = '/api/updater/poll'
 const REPORT = '/api/updater/report'
 
-/** Test identity with an owner and a second account. The cookie `who=` picks the account. */
+/**
+ * Test identity with an owner and a second account. The cookie `who=` picks the account.
+ * - `isOwner` and `owner: true` both mark the owner, so the test works with either owner rule of `explorer/lib/app.mjs`.
+ */
 const identity = {
   account: (req) => {
     const who = /who=(\w+)/.exec(req.headers.cookie ?? '')?.[1]
     return who === 'owner'
-      ? { id: 'owner-a', username: 'Owner' }
+      ? { id: 'owner-a', username: 'Owner', owner: true }
       : who === 'other'
         ? { id: 'user-b', username: 'Other' }
         : undefined

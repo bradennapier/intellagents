@@ -58,6 +58,8 @@ POST_WAIT_SECONDS = 10
 """How long a job waits for the app to see its first and its last snapshot."""
 LOCK_BUSY = 'Another command of this checkout runs now. Check again later.'
 """The `fetchError` of a check while another command holds the lock of the checkout."""
+UPSTREAM = '@{u}'
+"""The git revision of the newest version: the upstream branch of the checkout."""
 
 
 class Limit:
@@ -228,7 +230,8 @@ def update_check_on(value):
     return re.split(r'\s#', value or '')[0].strip().strip('"\'').strip().lower() != 'off'
 
 
-Config = collections.namedtuple('Config', 'project port key check')
+Config = collections.namedtuple('Config', 'project address key check')
+"""`address` is `<host>:<port>` of the app."""
 
 
 def read_config(root):
@@ -237,7 +240,7 @@ def read_config(root):
     key, port = values.get(KEY_NAME, ''), values.get('IDB_PORT', '')
     if len(key) < 32 or not port.isdigit():
         return None
-    return Config(values.get('COMPOSE_PROJECT_NAME') or 'intellagents', int(port), key, update_check_on(values.get('INTELLAGENTS_UPDATE_CHECK')))
+    return Config(values.get('COMPOSE_PROJECT_NAME') or 'intellagents', f'127.0.0.1:{port}', key, update_check_on(values.get('INTELLAGENTS_UPDATE_CHECK')))
 
 
 def version_of(text):
@@ -324,13 +327,18 @@ def run_fetch(root, remote):
         return False, first_line(errors.read().decode(errors='replace')) or f'git fetch ended with code {code}.'
 
 
+def tracking(root):
+    """`(branch, remote)` of the checkout: the branch, or '' when HEAD is detached, and the remote of the branch, or ''."""
+    branch = git(root, 'symbolic-ref', '-q', '--short', 'HEAD', check=False).strip()
+    return branch, branch and git(root, 'config', '--get', f'branch.{branch}.remote', check=False).strip()
+
+
 def fetch_remote(root, project):
     """Fetch the remote of the branch, and record the attempt and its result in the state file.
     - The lock of the checkout covers only `git fetch`. While another command holds it: raise LockBusy, and record nothing.
     - A checkout with no branch remote records only the attempt, so that the timed fetch does not try again at once."""
     attempt = clock()
-    branch = git(root, 'symbolic-ref', '-q', '--short', 'HEAD', check=False).strip()
-    remote = branch and git(root, 'config', '--get', f'branch.{branch}.remote', check=False).strip()
+    _, remote = tracking(root)
     ok, error = False, None
     if remote:
         try:
@@ -393,8 +401,8 @@ SQUASH_SUBJECT = re.compile(r'(.*) \(#(\d+)\)')
 
 
 def highlights_of(root):
-    """The highlights of `HEAD..@{u}` (C3): numbered commits first, then the other commits that change more than docs. At most 30."""
-    fields = git(root, 'log', '--first-parent', '-z', '--format=%H%x00%P%x00%cI%x00%s%x00%b', 'HEAD..@{u}').split('\0')
+    """The highlights of `HEAD..UPSTREAM` (C3): numbered commits first, then the other commits that change more than docs. At most 30."""
+    fields = git(root, 'log', '--first-parent', '-z', '--format=%H%x00%P%x00%cI%x00%s%x00%b', f'HEAD..{UPSTREAM}').split('\0')
     numbered, other = [], []
     for start in range(0, len(fields) - 4, 5):
         sha, parents, date, subject, body = fields[start:start + 5]
@@ -422,9 +430,8 @@ def highlights_of(root):
 GITHUB_URL = re.compile(r'(?:https://(?:[^/@]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?')
 
 
-def compare_url(root, branch, current, latest):
-    """`https://github.com/<owner>/<repo>/compare/<current>...<latest>` when the remote URL names a GitHub repository, else None."""
-    remote = git(root, 'config', '--get', f'branch.{branch}.remote', check=False).strip()
+def compare_url(root, remote, current, latest):
+    """`https://github.com/<owner>/<repo>/compare/<current>...<latest>` when the URL of `remote` names a GitHub repository, else None."""
     match = remote and GITHUB_URL.fullmatch(git(root, 'config', '--get', f'remote.{remote}.url', check=False).strip())
     return f'https://github.com/{match.group(1)}/{match.group(2)}/compare/{current["sha"]}...{latest["sha"]}' if match and latest else None
 
@@ -441,19 +448,19 @@ VIEW_FILE = re.compile(r'stack/sql/mv/([^/]+)\.sql')
 
 def keys_after_pull(root, changed):
     """The key of each view after the pull (C4).
-    - The files: the working tree, minus the changed paths that `@{u}` does not have, plus the changed SQL paths that `@{u}` adds.
-    - The text of a changed path comes from `@{u}`. The text of each other file comes from the working tree.
+    - The files: the working tree, minus the changed paths that `UPSTREAM` does not have, plus the changed SQL paths that `UPSTREAM` adds.
+    - The text of a changed path comes from `UPSTREAM`. The text of each other file comes from the working tree.
     - The views come from these files, so a view that the update adds is listed and a deleted view is not."""
     working = {path.relative_to(root).as_posix() for pattern in ('stack/sql/*.sql', 'stack/sql/mv/*.sql') for path in root.glob(pattern)}
-    upstream = set(split_z(git(root, 'ls-tree', '-r', '-z', '--name-only', '@{u}', '--', 'stack/sql')))
+    upstream = set(split_z(git(root, 'ls-tree', '-r', '-z', '--name-only', UPSTREAM, '--', 'stack/sql')))
     changed = set(changed)
     files = sorted({path for path in working if path not in changed or path in upstream}
                    | {path for path in changed & upstream if SQL_FILE.fullmatch(path)})
 
     def read(path):
-        text = show(root, '@{u}', path) if path in changed else (root / path).read_text()
+        text = show(root, UPSTREAM, path) if path in changed else (root / path).read_text()
         if text is None:
-            raise SystemExit(f'git show @{{u}}:{path} gave no text.')
+            raise SystemExit(f'git show {UPSTREAM}:{path} gave no text.')
         return text
     names = {match.group(1) for match in map(VIEW_FILE.fullmatch, files) if match}
     return stack.view_keys(read, files, [name for name in stack.MVS if name in names] + sorted(names - set(stack.MVS)))
@@ -465,7 +472,7 @@ def view_impact(root, changed):
     - Any ClickHouse, Docker or formatter error, or time limit, gives `(None, None)` and never stops the updater."""
     try:
         lines = int(stack.sql('SELECT count() FROM idb.raw_lines', 'TSV', timeout=COMMAND_SECONDS).strip())
-        if 'compose.yaml' in changed and db_image(show(root, 'HEAD', 'compose.yaml')) != db_image(show(root, '@{u}', 'compose.yaml')):
+        if 'compose.yaml' in changed and db_image(show(root, 'HEAD', 'compose.yaml')) != db_image(show(root, UPSTREAM, 'compose.yaml')):
             return None, lines
         if lines == 0:
             return [], 0
@@ -478,8 +485,8 @@ def view_impact(root, changed):
 
 
 def collector_change(root, project):
-    """`{from, to}` when the collector of `@{u}` has another `VERSION` than the installed collector, else None."""
-    latest, current = version_of(show(root, '@{u}', 'bin/idb')), installed_version()
+    """`{from, to}` when the collector of `UPSTREAM` has another `VERSION` than the installed collector, else None."""
+    latest, current = version_of(show(root, UPSTREAM, 'bin/idb')), installed_version()
     return {'from': current, 'to': latest} if captures(project) and latest is not None and latest != current else None
 
 
@@ -505,17 +512,17 @@ def build_report(root, check_id=None):
     if top.returncode or os.path.realpath(top.stdout.decode('utf-8', 'surrogateescape').strip()) != os.path.realpath(root):
         return dict(report, reasonCode=ReasonCode.NOT_GIT)
     report['current'] = commit_of(root, 'HEAD')
-    branch = git(root, 'symbolic-ref', '-q', '--short', 'HEAD', check=False).strip()
+    branch, remote = tracking(root)
     if not branch:
         return dict(report, reasonCode=ReasonCode.DETACHED)
     report['branch'] = branch
-    upstream = git_run(root, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}', check=False)
+    upstream = git_run(root, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', UPSTREAM, check=False)
     if upstream.returncode or report['current'] is None:
         return dict(report, reasonCode=ReasonCode.NO_UPSTREAM)
     upstream = upstream.stdout.decode('utf-8', 'surrogateescape').strip()
-    latest = commit_of(root, '@{u}')
-    ahead, behind = (int(value) for value in git(root, 'rev-list', '--left-right', '--count', 'HEAD...@{u}').split())
-    changed = split_z(git(root, 'diff', '-z', '--no-renames', '--name-only', 'HEAD', '@{u}'))
+    latest = commit_of(root, UPSTREAM)
+    ahead, behind = (int(value) for value in git(root, 'rev-list', '--left-right', '--count', f'HEAD...{UPSTREAM}').split())
+    changed = split_z(git(root, 'diff', '-z', '--no-renames', '--name-only', 'HEAD', UPSTREAM))
     # `--no-renames` gives one entry `XY <path>` for each path, so a rename gives its old and its new path.
     dirty = {entry[3:] for entry in split_z(git(root, 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'))}
     conflicts = [path for path in changed if path in dirty]
@@ -530,9 +537,9 @@ def build_report(root, check_id=None):
         state=state, reasonCode=reason, upstream=upstream, latest=latest, ahead=ahead, behind=behind,
         # A path that breaks a limit of the server is left out, never cut. The report stays blocked.
         conflicts=[path for path in conflicts if len(path) <= Limit.CONFLICT and not re.search(r'[\x00-\x1f\x7f]', path)][:Limit.CONFLICTS],
-        changes=int(git(root, 'rev-list', '--first-parent', '--count', 'HEAD..@{u}').strip()),
-        authors=len({email.lower() for email in split_z(git(root, 'log', '-z', '--format=%ae', 'HEAD..@{u}'))}),
-        highlights=highlights_of(root), compareUrl=compare_url(root, branch, report['current'], latest),
+        changes=int(git(root, 'rev-list', '--first-parent', '--count', f'HEAD..{UPSTREAM}').strip()),
+        authors=len({email.lower() for email in split_z(git(root, 'log', '-z', '--format=%ae', f'HEAD..{UPSTREAM}'))}),
+        highlights=highlights_of(root), compareUrl=compare_url(root, remote, report['current'], latest),
         impact={'app': any(path.startswith(APP_DIRS) or path in APP_FILES for path in changed),
                 'database': any(path.startswith('stack/') for path in changed),
                 'views': views, 'storedLines': lines, 'collector': collector_change(root, project)})
@@ -566,13 +573,13 @@ OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect
 """No proxy of the environment and no redirect."""
 
 
-def send_signed(port, key, path, payload):
-    """POST `payload` to `http://127.0.0.1:<port><path>` with the signature header of C2. Returns `(status, body, signed)`.
+def send_signed(address, key, path, payload):
+    """POST `payload` to `http://<address><path>` with the signature header of C2. Returns `(status, body, signed)`.
     - `signed` is true only for an answer with a valid `X-Intellagents-Answer` signature.
     - The request has no `Authorization` header, no query string and no password. A network error or an answer over 1 MiB raises."""
     body = json.dumps(payload).encode('ascii')
     t, n = clock(), secrets.token_hex(16)
-    request = urllib.request.Request(f'http://127.0.0.1:{port}{path}', data=body, method='POST', headers={
+    request = urllib.request.Request(f'http://{address}{path}', data=body, method='POST', headers={
         'X-Intellagents-Updater': f't={t}, n={n}, sig={request_signature(key, "POST", path, t, n, body)}',
         'Content-Type': 'application/json'})
     try:
@@ -612,7 +619,7 @@ class Updater:
         self.offered = set()
         self.queue = queue.Queue()
         self.revision = None
-        """The output of `git rev-parse HEAD @{u}` at the last report. A new report goes out when it changes."""
+        """The output of `git rev-parse HEAD UPSTREAM` at the last report. A new report goes out when it changes."""
         self.refused = None
         """The revision of a report that got a signed 400. `needReport` makes no new report until the revision changes."""
         self.pending = None
@@ -687,7 +694,7 @@ class Updater:
         """One signed request. Returns `(status, data)` of a signed JSON answer, or None when the app does not answer:
         an error, no answer within 10 s, an answer over 1 MiB, or an answer without a valid signature."""
         try:
-            status, body, signed = send_signed(config.port, config.key, path, payload)
+            status, body, signed = send_signed(config.address, config.key, path, payload)
             if status == 401:
                 log(f'The app refused a request with 401: {body.decode(errors="replace")[:200]!r}')
             return (status, json.loads(body)) if signed else None
@@ -741,7 +748,7 @@ class Updater:
             self.work_tick(item)
 
     def work_tick(self, item=None):
-        """One step: a request, then a report when `HEAD` or `@{u}` changed or the app asks for one, then a due timed fetch."""
+        """One step: a request, then a report when `HEAD` or `UPSTREAM` changed or the app asks for one, then a due timed fetch."""
         config = read_config(self.root)
         if config is None:
             return
@@ -764,7 +771,7 @@ class Updater:
 
     def current_revision(self):
         try:
-            result = git_run(self.root, 'rev-parse', 'HEAD', '@{u}', check=False)
+            result = git_run(self.root, 'rev-parse', 'HEAD', UPSTREAM, check=False)
         except (OSError, subprocess.SubprocessError):
             return self.revision
         return result.returncode, result.stdout
@@ -846,11 +853,11 @@ class Updater:
             self.changed_job(save=True)
 
     def run_command(self, job_id, flags):
-        """Run `<python> <root>/intellagents update --events --no-open <flags>`. Returns `(code, the message of the failed step or None)`.
+        """Run the update command (`job_command`). Returns `(code, the message of the failed step or None)`.
         - stderr joins stdout, and `PYTHONUNBUFFERED=1` keeps the order of the lines. Bytes that are not UTF-8 become U+FFFD.
         - Each event line updates its step. Each other line goes to `logTail`."""
         events = cli()
-        process = subprocess.Popen([self.python, str(self.root / 'intellagents'), 'update', '--events', '--no-open', *flags],
+        process = subprocess.Popen(job_command(self.python, self.root, flags),
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=str(self.root),
                                    env={**os.environ, 'INTELLAGENTS_UPDATER_JOB': job_id, 'PYTHONUNBUFFERED': '1'})
         failed = None
@@ -878,6 +885,11 @@ class Updater:
         while len(tail) > Limit.LOG_LINES or 2 + sum(self.tail_sizes) + 2 * (len(tail) - 1) >= Limit.LOG_BYTES:
             tail.pop(0)
             self.tail_sizes.pop(0)
+
+
+def job_command(python, root, flags):
+    """The command of an update job. It prints the C1 event lines."""
+    return [python, str(Path(root) / 'intellagents'), 'update', '--events', '--no-open', *flags]
 
 
 def parse_event(line, prefix):
@@ -942,6 +954,11 @@ def quiet_call(*args):
         subprocess.run(list(args), stdin=subprocess.DEVNULL, capture_output=True, timeout=COMMAND_SECONDS)
 
 
+def service_args(root):
+    """`(script, argument)` that start the updater of `root`."""
+    return str(Path(root) / 'intellagents'), 'updater'
+
+
 def install(root, project, restart=True):
     """Write the service of this install and, with `restart`, start it again. A failure raises. `up` then prints a note and goes on.
     - Linux: a systemd user unit and `daemon-reload`. With `restart`: `enable --now` and `restart`.
@@ -949,12 +966,12 @@ def install(root, project, restart=True):
     - An update job calls it with `restart` false from inside the running updater. The new unit applies when the updater starts again."""
     idb = load('bin/idb')
     python, environment = idb.stable_python(), service_environment(idb.SERVICE_PATH)
-    script = str(Path(root) / 'intellagents')
+    script, command = service_args(root)
     if platform.system() == 'Darwin':
         path, log_file = plist_path(project), str(Path.home() / f'Library/Logs/{project}-updater.log')
         path.parent.mkdir(parents=True, exist_ok=True)
         (Path.home() / 'Library/Logs').mkdir(parents=True, exist_ok=True)
-        path.write_bytes(plistlib.dumps({'Label': f'local.{project}.updater', 'ProgramArguments': [python, script, 'updater'],
+        path.write_bytes(plistlib.dumps({'Label': f'local.{project}.updater', 'ProgramArguments': [python, script, command],
                                          'EnvironmentVariables': environment, 'RunAtLoad': True, 'KeepAlive': {'SuccessfulExit': True},
                                          'StandardOutPath': log_file, 'StandardErrorPath': log_file}))
         if restart:
@@ -963,7 +980,7 @@ def install(root, project, restart=True):
         return
     path = unit_path(project)
     lines = ['[Unit]', f'Description=The intellagents updater of {project.replace("%", "%%")}', '', '[Service]',
-             f'ExecStart={systemd_quote(python, True)} {systemd_quote(script, True)} updater',
+             f'ExecStart={systemd_quote(python, True)} {systemd_quote(script, True)} {command}',
              'Restart=always', 'RestartSec=5', 'RestartPreventExitStatus=2']
     lines += [f'Environment={systemd_quote(f"{name}={value}", False)}' for name, value in environment.items()]
     path.parent.mkdir(parents=True, exist_ok=True)
