@@ -371,8 +371,11 @@ export async function createIdentity({
   function requestOrigin(req: IncomingMessage) {
     // Caddy rewrites Host. Vite selects one registered callback with this header.
     // Neither value proves identity. Each site's session requires its own signature.
-    // A local install has no proxy: the browser's Host selects http://localhost:PORT or http://127.0.0.1:PORT.
-    const origin = req.headers['x-explorer-origin'] ?? (localPassword ? 'http://' + req.headers.host : primary)
+    // A local install: the browser's Host selects http://localhost:PORT or http://127.0.0.1:PORT.
+    // OrbStack ends HTTPS for https://app.<project>.orb.local and sends X-Forwarded-Proto: https.
+    // The result must still be a configured origin, so the header selects one and grants nothing.
+    const scheme = req.headers['x-forwarded-proto'] === 'https' ? 'https://' : 'http://'
+    const origin = req.headers['x-explorer-origin'] ?? (localPassword ? scheme + req.headers.host : primary)
     return typeof origin === 'string' && apps.has(origin) ? origin : undefined
   }
   return {

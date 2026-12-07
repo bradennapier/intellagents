@@ -53,6 +53,18 @@ class InstallSettingsTest(unittest.TestCase):
             self.make(folder).write({'IDB_PORT': '7317', 'IDB_UPDATER_PASSWORD': 'x' * 43})
             self.assertEqual(oct(env.stat().st_mode & 0o777), '0o600')
 
+    def test_orbstack_adds_the_https_address_of_the_app(self):
+        with tempfile.TemporaryDirectory() as folder:
+            saved_root, saved_orb = cli.ROOT, cli.on_orbstack
+            cli.ROOT = Path(folder)
+            try:
+                cli.on_orbstack = lambda: True
+                self.assertEqual(self.make(folder).ensure()['IDB_ORBSTACK_ORIGIN'], 'https://app.test-project.orb.local')
+                cli.on_orbstack = lambda: False
+                self.assertEqual(self.make(folder).ensure()['IDB_ORBSTACK_ORIGIN'], '')
+            finally:
+                cli.ROOT, cli.on_orbstack = saved_root, saved_orb
+
     def test_later_runs_keep_existing_values(self):
         with tempfile.TemporaryDirectory() as folder:
             saved = cli.ROOT
