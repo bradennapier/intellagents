@@ -10,6 +10,7 @@
 - **Hidden projects.** One switch hides a project from every page, search and Ask answer, for example before a screen recording. Nothing is deleted.
 - **AI titles only where needed.** Sessions that already have a T3 Code title keep it.
 - **Model icons everywhere.** A Grok model through OpenRouter shows the Grok icon.
+- **Delete a session.** The owner can delete a session, its subagents and the Ask threads that name it, for example after a secret leaked. The collector does not send it again. The transcript files on the computers stay, and the app shows where they are.
 
 ## What stays the same
 
@@ -19,4 +20,4 @@
 
 ## Plan
 
-5 pull requests: icons, providers, project settings, setup with discovery, AI jobs. Icons and project settings can come first, because they depend on nothing else. Full detail: [04-SPEC.md](04-SPEC.md).
+6 pull requests: icons, session delete, project settings, providers, setup with discovery, AI jobs. The first 3 depend on nothing else. Full detail: [04-SPEC.md](04-SPEC.md).

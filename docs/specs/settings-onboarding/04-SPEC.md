@@ -26,15 +26,16 @@ A new owner gets a short setup dialog at the first sign-in. The dialog connects 
 
 ## Milestones
 
-Each milestone is one pull request. M1 and M3 have no dependency. M4 needs M2 and M3. M5 needs M2 and M3.
+Each milestone is one pull request. M1, M3 and M6 have no dependency. M4 needs M2 and M3. M5 needs M2 and M3.
 
-| Milestone | Result                                                                        | Estimated size    |
-| --------- | ----------------------------------------------------------------------------- | ----------------- |
-| M1        | Model and provider icons from `@lobehub/icons`, on every model and agent mark | about 300 lines   |
-| M2        | Several providers, CLIProxyAPI detection, a model for each AI feature         | about 1,200 lines |
-| M3        | Project alias, hidden projects, owner check on project changes                | about 600 lines   |
-| M4        | Discovery, ingest choice, first sign-in setup dialog                          | about 1,500 lines |
-| M5        | Background AI jobs: titles, summaries, hook analysis, project summaries       | about 900 lines   |
+| Milestone | Result                                                                          | Estimated size    |
+| --------- | ------------------------------------------------------------------------------- | ----------------- |
+| M1        | Model and provider icons from `@lobehub/icons`, on every model and agent mark   | about 300 lines   |
+| M2        | Several providers, CLIProxyAPI detection, a model for each AI feature           | about 1,200 lines |
+| M3        | Project alias, hidden projects, owner check on project changes                  | about 600 lines   |
+| M4        | Discovery, ingest choice, first sign-in setup dialog                            | about 1,500 lines |
+| M5        | Background AI jobs: titles, summaries, hook analysis, project summaries         | about 900 lines   |
+| M6        | Delete a session and all its data, and keep the collector from sending it again | about 800 lines   |
 
 The sizes include tests. They are estimates, not limits.
 
@@ -212,22 +213,87 @@ One job runner in the app server checks for work every 10 minutes. Each job uses
 
 Check: with a cheap model on CLIProxyAPI, turn on titles for one project. Within 2 runs, its untitled sessions get titles. Its T3 Code sessions keep their T3 Code titles.
 
+### M6: delete a session
+
+The owner can delete a session and all its stored data, for example after a secret leaked into a transcript. A delete cannot be undone.
+
+**The ID set.** The opened session and its descendants only: subagent, delegated and continued sessions, and Workflow runs (`wf_` IDs), found through `idb.links` from the opened node downward. Parent sessions are not in the set.
+
+**Copies outside the set.** The dialog lists them, each with a switch that is on by default:
+
+- **Resumed Claude sessions.** A resumed session writes a new file that repeats the earlier lines (`stack/sql/090-views.sql:2`), and no `idb.links` row joins the two (`stack/sql/mv/links.sql:20-37`). The route finds each session outside the set that shares a Claude line `uuid` with the set, through the `part_uid` prefix (`stack/sql/mv/parts.sql:36`).
+- **Ask threads** whose messages name an ID of the set. Ask could have copied the secret into its answers.
+
+**Scope of a delete.**
+
+| Table                                                                                                                           | Key                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `idb.raw_lines`, `idb.parts`, `idb.usage`, `idb.agents`, `idb.session_meta`, `idb.hook_runs`, `idb.media`, `idb.attachments`    | `session_id`                                                                                                                                                       |
+| `idb.links`                                                                                                                     | `child_id`, `parent_id` or `root_id`                                                                                                                               |
+| `idb.workflow_events`                                                                                                           | `workflow_id`, and `root_session_id` when the root session is in the set (`stack/sql/mv/workflow_events.sql:5`)                                                    |
+| `ai.notes`, `ai.tag_links`                                                                                                      | `session_id`                                                                                                                                                       |
+| `otel.otel_logs`                                                                                                                | `LogAttributes['session.id']` or `LogAttributes['conversation.id']` (Codex), and `LogAttributes['agent_id']` for a subagent (`scripts/demo/make-demo-home.py:299`) |
+| `idb.blobs`                                                                                                                     | Each hash that only the deleted attachments use                                                                                                                    |
+| With the Ask switch: `ai.threads`, `ai.messages`, `ai.stream_runs`, and the `ai.notes` and `ai.tag_links` rows of those threads | `thread_id`                                                                                                                                                        |
+| With the Ask switch: `ai.stream_chunks`                                                                                         | `run_id` of the deleted `ai.stream_runs` rows (`stack/sql/097-ask-streams.sql:7-9`)                                                                                |
+
+**The `curator` user.**
+
+- A new ClickHouse user with the password `IDB_CURATOR_PASSWORD`, a seventh password. `ensure()` adds it to `.env` (`intellagents:47-48`). `compose.yaml` passes it to the db and app services with the `:?` guard, as for the other passwords.
+- Grants: `SELECT` and `ALTER DELETE` on `idb.*`, `otel.*` and `ai.*`, and `INSERT` on `idb.deleted_sessions`. It has no row filter, so the scope reads also see hidden projects (M3).
+- Its networks are the Docker network of the stack only, not `::/0`.
+- Only the delete route uses it. The `agent` user keeps no delete right on `idb`.
+
+**Order of the route.**
+
+1. Read the ID set and the copies as `curator`.
+2. Write each session to `idb.deleted_sessions` (`session_id`, `host`, `file_key`, `deleted_at`, no content). From now on the collector skips it.
+3. Delete from `idb.raw_lines` first, then from the derived tables, then from `ai` and `otel`. Each delete is `ALTER TABLE <table> DELETE WHERE <key> IN (<IDs>) SETTINGS mutations_sync = 2`. Do not use the lightweight `DELETE FROM`: it only marks rows, and it refuses `idb.links`, which has projections (`stack/sql/001-schema.sql:103-104`).
+4. After 2 minutes, run the same deletes again. A mutation changes only the parts that exist when it starts, so the second pass removes lines that a sweep or a running `rebuild` (`scripts/stack.py:586-594`) wrote during the first pass.
+
+When the route answers, the rows are gone from every query. ClickHouse removes the old data parts from disk after `old_parts_lifetime` (480 s by default).
+
+**The collector must not send it again.** The transcript file on the computer still holds the lines. A `SQL SECURITY DEFINER` view gives the `ingest` user the deleted session IDs and file keys of its host. The collector checks it in each path that sends data:
+
+- the normal sweep, a full-history pass, `idb resend` (`bin/idb:2518`) and `reconcile --fix`,
+- `ship_metadata`, which sends meta and link rows again when a record changes or after `resend --all` (`bin/idb:742-790`, `:2538`),
+- `queue_media` and `ship_media` (`bin/idb:1479`, `:2110`). Queued media of a deleted session is marked as given up.
+
+`idb reconcile` does not report the files of a deleted session as gaps.
+
+**UI.**
+
+- The session page gets "Delete session" in its menu, for the owner only.
+- A native `<dialog>` lists what goes: the number of lines and sessions in the set, the notes, tags and media files, and the 2 lists of copies with their switches.
+- The owner types `delete` to confirm, as `./intellagents` does for its reset (`intellagents:531`).
+- After the delete, the dialog says what stays outside the reach of the delete:
+  - the transcript files on each computer, with their paths, so the owner can remove the secret there,
+  - any backup made before the delete,
+  - `system.query_log`, which keeps the text of earlier queries for 30 days (`stack/clickhouse/config.d/idb.xml:6`), so an earlier search for the secret stays there until then,
+  - tables that Ask created in its own databases, and Ask threads that quoted the secret without a session ID,
+  - a collector older than this version on another computer: `resend`, `reconcile --fix` or a shorter file there can send the lines again.
+- The app then goes to the Sessions page and clears its cached queries.
+
+Check: invent a session with a fake secret, resume it once, and ask Ask about it. Delete the session with its copies and threads. As `default`, each table in the scope table holds no row with the secret. Run `idb resend --all` and a sweep: the secret does not come back. Repeat with a Codex session for its telemetry rows.
+
 ## Behavior changes
 
-| Area                                         | Before                                                                               | After                                                                      |
-| -------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| First sign-in, new install                   | Goes to Home                                                                         | Opens the setup dialog                                                     |
-| Collector, new install                       | Ingests all history at once                                                          | Discovers only, until the owner chooses projects                           |
-| Collector, existing install                  | Ingests all                                                                          | Ingests all (the `*` row is `on`)                                          |
-| Ask connection                               | One provider from `./intellagents ask`                                               | That provider plus any providers added in Settings                         |
-| Hook analysis                                | Starts when someone opens a Hooks tab, for any project, with the first catalog model | Runs as a job for opted-in projects only, with its assigned model          |
-| Session titles                               | Only when a user asks Ask                                                            | Also by the job, for opted-in projects                                     |
-| Project changes                              | Any signed-in account                                                                | The owner only. Ask cannot change `ai.projects` or `ai.project_summaries`. |
-| Model icons                                  | Only Pi sessions use the model vendor icon                                           | Each model and agent mark                                                  |
-| Collector on another computer, older version | Ingests all                                                                          | Still ingests all: it ignores the ingest choices until it is updated       |
-| Rules query fails                            | Not possible                                                                         | The collector sends no new file in that sweep                              |
-| User, managed and plugin hooks, new install  | Shipped                                                                              | Shipped when at least one project on that computer is ingested             |
-| OTel telemetry of Claude Code and Codex      | Stored for all projects                                                              | Still stored for all projects. Hidden projects hide it.                    |
+| Area                                         | Before                                                                               | After                                                                                                                                                 |
+| -------------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| First sign-in, new install                   | Goes to Home                                                                         | Opens the setup dialog                                                                                                                                |
+| Collector, new install                       | Ingests all history at once                                                          | Discovers only, until the owner chooses projects                                                                                                      |
+| Collector, existing install                  | Ingests all                                                                          | Ingests all (the `*` row is `on`)                                                                                                                     |
+| Ask connection                               | One provider from `./intellagents ask`                                               | That provider plus any providers added in Settings                                                                                                    |
+| Hook analysis                                | Starts when someone opens a Hooks tab, for any project, with the first catalog model | Runs as a job for opted-in projects only, with its assigned model                                                                                     |
+| Session titles                               | Only when a user asks Ask                                                            | Also by the job, for opted-in projects                                                                                                                |
+| Project changes                              | Any signed-in account                                                                | The owner only. Ask cannot change `ai.projects` or `ai.project_summaries`.                                                                            |
+| Model icons                                  | Only Pi sessions use the model vendor icon                                           | Each model and agent mark                                                                                                                             |
+| Collector on another computer, older version | Ingests all                                                                          | Still ingests all: it ignores the ingest choices until it is updated                                                                                  |
+| Rules query fails                            | Not possible                                                                         | The collector sends no new file in that sweep                                                                                                         |
+| User, managed and plugin hooks, new install  | Shipped                                                                              | Shipped when at least one project on that computer is ingested                                                                                        |
+| OTel telemetry of Claude Code and Codex      | Stored for all projects                                                              | Still stored for all projects. Hidden projects hide it.                                                                                               |
+| Session delete                               | Not possible                                                                         | The owner deletes a session, its descendants and, optionally, its resumed copies and the Ask threads that name it. The collector skips it after that. |
+| `.env`                                       | 6 passwords                                                                          | 7 passwords (`IDB_CURATOR_PASSWORD`)                                                                                                                  |
 
 ## Do not change
 
@@ -236,6 +302,8 @@ Check: with a cheap model on CLIProxyAPI, turn on titles for one project. Within
 - The `default` user sees every row. Migrations and materialized views keep working with hidden projects.
 - `./intellagents ask` keeps working.
 - The title order `ai`, then `t3-code`, then the others, stays.
+- A session delete never deletes or changes a transcript file on a computer.
+- Only the owner can delete. Ask cannot delete a session.
 
 ## Tests
 
@@ -244,6 +312,7 @@ Check: with a cheap model on CLIProxyAPI, turn on titles for one project. Within
 - M3: a ClickHouse test (the throwaway test server of `tests/`) that hides a project and checks `reader` and `agent` on each filtered table, and the `default` user on one. A route test for the 403.
 - M4: collector tests with invented history: discover only, turn one folder on, the full-history pass, the failure rule. An app test for `needsSetup`.
 - M5: job tests with a fake model: candidate rules, `missing` against `all`, limits, and the hook opt-in.
+- M6: a ClickHouse test that deletes a session tree with a resumed copy, a Codex session and an Ask thread, then checks each table in the scope table as `default` for zero rows. A collector test: the sweep, a full-history pass, `resend --all`, `ship_metadata` and `ship_media` skip a deleted session. A route test for the 403, the typed confirmation and the order of steps.
 
 ## Rollback
 
@@ -251,6 +320,7 @@ Check: with a cheap model on CLIProxyAPI, turn on titles for one project. Within
 - New columns and tables are additive. An older server ignores them.
 - M3: removing the row filters from `idb.xml` shows hidden projects again.
 - M4: set the `*` row to `on`, and every collector ingests all, as today.
+- M6: a revert removes the delete button. Deleted data does not come back. After a revert, the collector no longer reads the deleted list, so `resend` can send a deleted session again.
 
 ## Later
 

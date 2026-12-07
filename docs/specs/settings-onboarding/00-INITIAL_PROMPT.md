@@ -25,3 +25,11 @@ Received 2026-12-07. The request, word for word.
 ## Notes
 
 - The icon skill address in the request answers 404. The working entry point is `https://icons.lobehub.com/skills.md`, linked from `https://icons.lobehub.com/llms.txt`.
+
+## Steering
+
+### 2026-12-07
+
+> when a spec is written and you had a subagent fresh adversarial review confirm the plan you need to get it to draft PR on both repos... dont just go silent
+
+> by the way - user should also be able to delete a session and all its context if needed - like to remove a session where a secret leaked etc

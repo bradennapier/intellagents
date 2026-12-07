@@ -1,6 +1,6 @@
 # Execution plan
 
-Each milestone is one branch and one pull request. Build them in this order: M1, M3, M2, M4, M5. M1 and M3 depend on nothing. M4 and M5 need M2 and M3.
+Each milestone is one branch and one pull request. Build them in this order: M1, M6, M3, M2, M4, M5. M1, M6 and M3 depend on nothing. M6 comes early, because a leaked secret should not wait. M4 and M5 need M2 and M3.
 
 ## Gates
 
@@ -48,3 +48,10 @@ Each milestone passes these commands with exit code 0 before its pull request le
 1. Add the per-project AI columns and the job runner.
 2. Add the title and summary job, then the hook analysis job, and remove the Hooks tab trigger.
 3. Add "Write summary" and the summary display.
+
+### M6: delete a session
+
+1. Add the `curator` user, `IDB_CURATOR_PASSWORD` in `ensure()` and compose, `idb.deleted_sessions` and its definer view for `ingest`.
+2. Add the owner-only delete route: the scope count, the typed confirmation, the mutations and the tombstone rows.
+3. Collector: skip deleted sessions in the sweep, the full-history pass and `resend`.
+4. Add "Delete session" and its dialog to the session page.
