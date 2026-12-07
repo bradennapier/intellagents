@@ -7,6 +7,7 @@ import { manageAgentTokens, TOKENS_PATH } from './agent-tokens.mjs'
 import { ClickHouseError, queryClickHouse } from './clickhouse.mjs'
 import { ParamError, buildParams, isQueryName, loadQueries } from './queries.mjs'
 import { MEDIA_PATH, createMediaRoutes, isUnknownTable } from './media.mjs'
+import { UPDATE_PATH, UpdateHttpError, createUpdates, isUpdaterPath } from './updates.mjs'
 
 /** Most rows that one API answer sends to the browser. */
 export const ROW_CAP = 10000
@@ -197,6 +198,8 @@ function missingTablesOf(query, error) {
  * @param {string} [config.appDir] - the React app build (`app/dist`, released to `explorer/app`), served at `/`
  * @param {string} [config.publicDir] - the old explorer, served at `/classic/`
  * @param {string} [config.mediaAttachmentsDir] - the T3 Code attachment folder, read only by a preview server on the T3 machine (`IDB_T3_ATTACHMENTS_DIR`)
+ * @param {() => number} [config.now] - the clock of the update rules (`Date.now` by default). Tests move it.
+ * @param {string} [config.updaterKey] - `IDB_UPDATER_PASSWORD`, the key that signs the requests of the host updater. Empty: `/api/updater/*` always answers 401.
  */
 export function createApp({
   queriesDir,
@@ -214,12 +217,16 @@ export function createApp({
   publicDir = PUBLIC_DIR,
   log = console,
   mediaAttachmentsDir,
+  now = Date.now,
+  updaterKey,
 }) {
   if (!explorerPassword) throw new Error('explorerPassword is required')
   /** `signal`: the close signal of the browser request (`closed` in the server callback). Without it the query runs to its end. */
   const clickhouse = (sql, params, settings, signal) =>
     queryClickHouse({ url: clickhouseUrl, user: 'reader', password: readerPassword, sql, params, settings, signal })
   const handleMedia = createMediaRoutes({ clickhouseUrl, readerPassword, attachmentsDir: mediaAttachmentsDir })
+
+  const updates = createUpdates({ key: updaterKey, now, send, readJson })
 
   let aiModulePromise
 
@@ -428,6 +435,7 @@ export function createApp({
       }
       return send(res, 403, { error: 'Agent tokens can only list and run saved queries.' })
     }
+    if (isUpdaterPath(pathname)) return updates.handleUpdater(req, res, pathname)
     const machine = checkBasicAuth(authorization, explorerPassword)
     if (authorization !== undefined && !machine)
       return send(res, 401, { error: 'The Authorization header is invalid.' })
@@ -488,6 +496,7 @@ export function createApp({
     if (pathname === TOKENS_PATH || pathname.startsWith(TOKENS_PATH + '/')) {
       return manageAgentTokens({ req, res, pathname, store: agentTokens, readJson, send })
     }
+    if (pathname === UPDATE_PATH) return updates.handleUpdate(req, res)
     if (pathname === '/classic') return send(res, 308, '', { Location: `/classic/${search}` })
     if (OLD_APP_PATH.test(pathname)) return send(res, 308, '', { Location: `${appRedirectPath(pathname)}${search}` })
     if (pathname === '/api/chat' || pathname.startsWith('/api/ai/')) return routeAi(req, res, pathname)
@@ -518,7 +527,7 @@ export function createApp({
       .catch((error) => {
         if (closed.signal.aborted) return
         const status =
-          error instanceof HttpError || error instanceof ClickHouseError
+          error instanceof HttpError || error instanceof ClickHouseError || error instanceof UpdateHttpError
             ? error.status
             : error instanceof ParamError
               ? 400
@@ -536,7 +545,8 @@ export function createApp({
         else if (!res.writableEnded) res.destroy()
       })
       .finally(() => {
-        if (req.url.startsWith('/api/'))
+        /** `req.explorerQuiet`: a 200 answer that writes no log line (`updates.mjs`, rule 9). */
+        if (req.url.startsWith('/api/') && !(req.explorerQuiet && res.statusCode === 200))
           log.log(
             `${req.method} ${req.url.split('?')[0]} ${closed.signal.aborted ? 'closed' : res.statusCode} ${Date.now() - started}ms`,
           )

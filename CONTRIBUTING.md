@@ -20,7 +20,7 @@ pnpm -C app install --frozen-lockfile
 pnpm install --frozen-lockfile     # the formatter that pnpm fmt runs
 ```
 
-When another install runs on this computer, set a unique `COMPOSE_PROJECT_NAME` in `.env` before the first `up`, and in `.env.demo` before the first `demo`. If you do not, the command recreates the containers of that install with new passwords. For example: `(umask 077; printf 'COMPOSE_PROJECT_NAME=intellagents-dev\n' > .env)`.
+When another install runs on this computer, set a unique `COMPOSE_PROJECT_NAME` in `.env` before the first `up`, and in `.env.demo` before the first `demo`. If you do not, the command recreates the containers of that install with new passwords. Each `COMPOSE_PROJECT_NAME` also gets its own updater service. To remove the service of a checkout, do not run `uninstall`: it turns off the collector of your whole user. Instead, on Linux run `systemctl --user disable --now <project>-updater.service` and delete `~/.config/systemd/user/<project>-updater.service`. On macOS run `launchctl bootout gui/$(id -u)/local.<project>.updater` and delete `~/Library/LaunchAgents/local.<project>.updater.plist`. For example: `(umask 077; printf 'COMPOSE_PROJECT_NAME=intellagents-dev\n' > .env)`.
 
 | Task                       | Command                                                                                                   |
 | -------------------------- | --------------------------------------------------------------------------------------------------------- |

@@ -122,3 +122,7 @@ ALTER TABLE idb.agents ADD COLUMN IF NOT EXISTS worktree LowCardinality(String),
 -- One row for each one-time data step that migrate finished (scripts/history.py). A row named history-parts-1 means that the parts and
 -- media of the history line types of docs/specs/app-shots exist for the lines stored before them. Delete the row to run the step again.
 CREATE TABLE IF NOT EXISTS idb.backfills (name String, done_at DateTime64(3) DEFAULT now64(3)) ENGINE = ReplacingMergeTree(done_at) ORDER BY name;
+
+-- The key that the stored rows of each view were built with: a hash of its formatted body and of the SQL functions that it calls
+-- (scripts/stack.py view_keys). The newest row of a name wins. `up` rebuilds each view whose current key differs.
+CREATE TABLE IF NOT EXISTS idb.view_builds (name String, build_key String, built_at DateTime64(3) DEFAULT now64(3)) ENGINE = ReplacingMergeTree(built_at) ORDER BY name;

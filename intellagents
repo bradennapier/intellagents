@@ -16,7 +16,10 @@ Maintenance: migrate, rebuild, backfill-media, backfill-hooks, backfill-history,
 Needs Docker with Compose v2 and Python 3.9 or later. Standard library only.
 """
 import argparse
+import contextlib
+import fcntl
 import getpass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -27,6 +30,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -36,11 +40,24 @@ if sys.version_info < (3, 9):
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / 'scripts'))
 import stack  # noqa: E402  (scripts/stack.py: schema and data maintenance)
+import updater  # noqa: E402  (scripts/updater.py: the host updater service)
 
 COLLECTOR = ROOT / 'bin' / 'idb'
 INSTALLED_COLLECTOR = Path.home() / '.local/share/intellagents/collector'
-PASSWORDS = ('IDB_INGEST_PASSWORD', 'IDB_OTEL_PASSWORD', 'IDB_READER_PASSWORD', 'IDB_AGENT_PASSWORD', 'EXPLORER_PASSWORD')
+PASSWORDS = ('IDB_INGEST_PASSWORD', 'IDB_OTEL_PASSWORD', 'IDB_READER_PASSWORD', 'IDB_AGENT_PASSWORD', 'EXPLORER_PASSWORD', 'IDB_UPDATER_PASSWORD')
+"""`ensure()` adds each missing password, also to an older `.env`. `IDB_UPDATER_PASSWORD` signs the requests of the host updater."""
 SETUP_TOKEN = '/var/lib/intelligents/setup-token'
+EVENT_PREFIX = '@intellagents-event '
+"""Each event line of `--events` starts with this text, and compact JSON follows (docs/specs/in-app-updater C1)."""
+UNLOCKED_COMMANDS = ('status', 'open', 'logs', 'sql', 'check-access', 'updater')
+"""The commands that do not change the install. They run while another command holds the lock of the checkout."""
+FETCH_HOLDER = 'updater-fetch'
+"""The lock holder name of the fetch of the host updater. A command waits up to 90 s for it, and stops at once for any other holder."""
+APP_HOLDER = 'update from the app'
+LOCK_WAIT_SECONDS = 90
+LOCK_POLL_SECONDS = 0.25
+LOCK = None
+"""The open lock file of this process. `os.execv` closes it, so the `up` that `update` starts takes the lock again."""
 
 
 class Install:
@@ -64,6 +81,7 @@ class Install:
         lines = ['# Written by ./intellagents. Keep this file private: it holds the database passwords.']
         lines += [f'{key}={value}' for key, value in values.items()]
         fd = os.open(self.env_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(fd, 0o600)  # an existing file keeps its mode on open; tighten it before the passwords go in
         with os.fdopen(fd, 'w') as handle:
             handle.write('\n'.join(lines) + '\n')
 
@@ -113,6 +131,89 @@ MAIN = Install(ROOT / '.env', 'intellagents', {'IDB_PORT': 7317, 'IDB_DB_PORT': 
 DEMO = Install(ROOT / '.env.demo', 'intellagents-demo', {'IDB_PORT': 7417, 'IDB_DB_PORT': 18223, 'IDB_OTLP_PORT': 14418})
 
 
+class Step:
+    """The steps of `up` and `update`, in run order (docs/specs/in-app-updater C1). `UpdateStep` of the app has the same values."""
+
+    FETCH, BUILD, MIGRATE, COLLECTOR, REBUILD = 'fetch', 'build', 'migrate', 'collector', 'rebuild'
+
+
+class StepState:
+    RUNNING, DONE, FAILED, SKIPPED = 'running', 'done', 'failed', 'skipped'
+
+
+class Steps:
+    """Prints the step events of `up` and `update` with `--events`. With `enabled` false, it prints nothing."""
+
+    def __init__(self, enabled=False):
+        self.enabled = enabled
+
+    def emit(self, step, state, **fields):
+        """One event line, with a flush, so that no line stays in a buffer when `update` calls `os.execv`. A None field is left out."""
+        if self.enabled:
+            event = {'step': step, 'state': state, **{key: value for key, value in fields.items() if value is not None}}
+            print(EVENT_PREFIX + json.dumps(event, separators=(',', ':')), flush=True)
+
+    @contextlib.contextmanager
+    def __call__(self, step, quiet=False):
+        """`with steps(step) as outcome:` sends `running`, then `done` with the keys that the block put in `outcome`.
+        A `SystemExit` or another exception sends `failed` with its text, then goes on up. `quiet` sends only `failed`."""
+        if not quiet:
+            self.emit(step, StepState.RUNNING)
+        outcome = {}
+        try:
+            yield outcome
+        except (SystemExit, Exception) as failure:
+            self.emit(step, StepState.FAILED, message=failure_text(failure))
+            raise
+        if not quiet:
+            self.emit(step, StepState.DONE, **outcome)
+
+
+def failure_text(failure):
+    if isinstance(failure, SystemExit):
+        return failure.code if isinstance(failure.code, str) else f'The step ended with code {failure.code}.'
+    return f'{type(failure).__name__}: {failure}'
+
+
+def lock_path():
+    """The lock file of this checkout. Two checkouts have two files, so they do not block each other."""
+    checkout = hashlib.sha1(os.path.realpath(ROOT).encode('utf-8', 'surrogateescape')).hexdigest()[:12]
+    return Path.home() / '.local/state/intellagents' / f'up-{checkout}.lock'
+
+
+def lock_message(holder):
+    text = f'Another ./intellagents command of this checkout is running ({holder}). Wait for it to end.'
+    if holder == APP_HOLDER:
+        project = MAIN.read().get('COMPOSE_PROJECT_NAME') or MAIN.project
+        restart = (f'launchctl kickstart -k gui/{os.getuid()}/local.{project}.updater' if platform.system() == 'Darwin'
+                   else f'systemctl --user restart {project}-updater')
+        text += f' If the update is stuck, restart the updater: {restart}'
+    return text
+
+
+def take_lock(holder, wait=LOCK_WAIT_SECONDS):
+    """Lock this checkout for one command. Returns the open lock file. Raises SystemExit with the lock message when another command holds it.
+    - The open does not clear the file. Only the new holder clears it and writes its name, after it has the lock.
+    - While the fetch of the updater holds the lock, it waits up to `wait` seconds. Any other holder stops the command at once."""
+    path = lock_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            current = os.pread(fd, 200, 0).decode('utf-8', 'replace').strip().rsplit(' ', 1)[0] or 'unknown'
+            if current != FETCH_HOLDER or time.monotonic() >= deadline:
+                os.close(fd)
+                raise SystemExit(lock_message(current))
+            time.sleep(LOCK_POLL_SECONDS)
+    os.ftruncate(fd, 0)
+    os.write(fd, f'{holder} {os.getpid()}\n'.encode())
+    return fd
+
+
 def say(text):
     print(f'\033[1m›\033[0m {text}' if sys.stdout.isatty() else f'> {text}', flush=True)
 
@@ -156,17 +257,22 @@ def check_docker():
         raise SystemExit('Docker Compose v2 is missing. Install the docker-compose-plugin package, or update Docker Desktop.')
 
 
-def start(install, build=True):
-    """Start the containers and wait until each one is healthy. The first build of the app image takes a few minutes."""
-    values = install.ensure()
-    if build and subprocess.run(['docker', 'image', 'inspect', 'intellagents-app:local'], capture_output=True).returncode:
-        say('Building the app image. This takes a few minutes the first time.')
-    args = ['up', '-d', '--wait', '--wait-timeout', '300'] + (['--build'] if build else [])
-    if install.run(*args).returncode:
-        raise SystemExit('The containers did not start. See the messages above, or run: ./intellagents logs')
-    install.use_for_stack()
-    say('Applying the database schema.')
-    stack.migrate(None)
+def start(install, build=True, step=None):
+    """Start the containers and wait until each one is healthy. The first build of the app image takes a few minutes.
+    `step` sends the `build` and `migrate` events of `up`."""
+    step = step or Steps()
+    with step(Step.BUILD):
+        check_docker()
+        values = install.ensure()
+        if build and subprocess.run(['docker', 'image', 'inspect', 'intellagents-app:local'], capture_output=True).returncode:
+            say('Building the app image. This takes a few minutes the first time.')
+        args = ['up', '-d', '--wait', '--wait-timeout', '300'] + (['--build'] if build else [])
+        if install.run(*args).returncode:
+            raise SystemExit('The containers did not start. See the messages above, or run: ./intellagents logs')
+        install.use_for_stack()
+    with step(Step.MIGRATE):
+        say('Applying the database schema.')
+        stack.migrate(None)
     return values
 
 
@@ -190,20 +296,67 @@ def collector(*args, password=None, home=None):
                           text=True, env=env)
 
 
+def rebuild_step(steps, names, keys, note):
+    """The `rebuild` step of `up`. Returns the failure of a failed rebuild, else None. It sends a `running` event at most once each second.
+    `note` says why the view keys cannot be computed. The step is then skipped with the note as its message."""
+    if note is not None or not names:
+        steps.emit(Step.REBUILD, StepState.SKIPPED, message=note)
+        return None
+    steps.emit(Step.REBUILD, StepState.RUNNING)
+    last = None
+
+    def progress(done, total):
+        nonlocal last
+        if last is None or stack.clock() - last >= 1:
+            last = stack.clock()
+            steps.emit(Step.REBUILD, StepState.RUNNING, done=done, total=total)
+    with steps(Step.REBUILD, quiet=True):
+        failure = stack.rebuild_views(names, keys, progress=progress)
+    if failure:
+        steps.emit(Step.REBUILD, StepState.FAILED, message=f'The rebuild of {failure.view} failed: {stack.first_error_line(failure)}.')
+    else:
+        steps.emit(Step.REBUILD, StepState.DONE)
+    return failure
+
+
+def updater_step(values, args):
+    """Install the host updater of the main install (scripts/updater.py). A failure prints a note and never stops `up`.
+    - From a terminal: store the `up` flags for the update job, then install and restart the service.
+    - In an update job (`INTELLAGENTS_UPDATER_JOB` is set): keep the flags file and its change time, and write the service without a restart."""
+    project = values.get('COMPOSE_PROJECT_NAME') or MAIN.project
+    in_job = bool(os.environ.get('INTELLAGENTS_UPDATER_JOB'))
+    try:
+        if not in_job:
+            updater.write_flags(project, [flag for flag, on in ((updater.UpFlag.NO_CAPTURE, args.no_capture),
+                                                                (updater.UpFlag.NO_TELEMETRY, args.no_telemetry)) if on])
+        updater.install(ROOT, project, restart=not in_job)
+    except (SystemExit, Exception) as failure:  # noqa: BLE001 — the app works without the updater
+        say(f'The updater service did not start: {stack.first_error_line(failure_text(failure))}. The app cannot update itself on this computer.')
+
+
 def up(args):
-    check_docker()
-    values = start(MAIN)
-    if not args.no_capture:
-        say('Turning on history collection for this computer.')
-        options = ['capture', 'on', '--db-url', f"http://127.0.0.1:{values['IDB_DB_PORT']}",
-                   '--otlp-url', f"http://127.0.0.1:{values['IDB_OTLP_PORT']}", '--ingest-password-stdin']
-        if args.no_telemetry:
-            options.append('--no-telemetry')
-        if collector(*options, password=values['IDB_INGEST_PASSWORD']).returncode:
-            raise SystemExit('The collector did not start. Run: python3 bin/idb doctor')
-        say('Importing your history in the background. New sessions arrive within a minute.')
-        collector('kick')
-    link = setup_link(MAIN, values)
+    steps = Steps(args.events)
+    values = start(MAIN, step=steps)
+    with steps(Step.REBUILD, quiet=True):
+        stale, keys, note = stack.stale_views()
+    if args.no_capture:
+        steps.emit(Step.COLLECTOR, StepState.SKIPPED)
+    else:
+        with steps(Step.COLLECTOR) as outcome:
+            say('Turning on history collection for this computer.')
+            options = ['capture', 'on', '--db-url', f"http://127.0.0.1:{values['IDB_DB_PORT']}",
+                       '--otlp-url', f"http://127.0.0.1:{values['IDB_OTLP_PORT']}", '--ingest-password-stdin']
+            if args.no_telemetry:
+                options.append('--no-telemetry')
+            if collector(*options, password=values['IDB_INGEST_PASSWORD']).returncode:
+                raise SystemExit('The collector did not start. Run: python3 bin/idb doctor')
+            say('Importing your history in the background. New sessions arrive within a minute.')
+            collector('kick')
+            outcome['to'] = updater.installed_version()
+    updater_step(values, args)
+    failure = rebuild_step(steps, stale, keys, note)
+    # In an update job, the output goes to the log tail of the app: the one-time setup link must not.
+    link = MAIN.url(values) if os.environ.get('INTELLAGENTS_UPDATER_JOB') else setup_link(MAIN, values)
     print()
     say(f'intellagents is running at {MAIN.url(values)}')
     if '?setup=' in link:
@@ -211,6 +364,8 @@ def up(args):
         print(f'\n    {link}\n')
     if not args.no_open:
         open_browser(link)
+    if failure:
+        sys.exit(1)
 
 
 DEMO_HOST = 'workstation'
@@ -245,8 +400,8 @@ def demo(args):
         DEMO.env_file.unlink(missing_ok=True)
         say('Removed the demo containers, data and files.')
         return
-    check_docker()
     values = start(DEMO)
+    stale, keys, _note = stack.stale_views()
     home = ROOT / '.demo' / 'home'
     telemetry = ROOT / '.demo' / 'otlp.json'
     fresh = not (home / '.claude').exists()
@@ -270,6 +425,7 @@ def demo(args):
     if fresh and telemetry.exists():
         say('Sending invented cost and tool telemetry.')
         send_telemetry(values, telemetry)
+    failure = stack.rebuild_views(stale, keys)
     link = setup_link(DEMO, values)
     print()
     say(f'The demo is running at {DEMO.url(values)}. It uses invented sessions only. Remove it with: ./intellagents demo --remove')
@@ -278,6 +434,8 @@ def demo(args):
         print(f'\n    {link}\n')
     if not args.no_open:
         open_browser(link)
+    if failure:
+        sys.exit(1)
 
 
 def status(_args):
@@ -353,11 +511,16 @@ def logs(args):
 
 
 def update(args):
-    if subprocess.run(['git', '-C', str(ROOT), 'pull', '--ff-only']).returncode:
-        raise SystemExit('git pull failed. Commit or remove your local changes, then run the command again.')
+    steps = Steps(args.events)
+    with steps(Step.FETCH) as outcome:
+        if subprocess.run(['git', '-C', str(ROOT), 'pull', '--ff-only']).returncode:
+            raise SystemExit('git pull failed. The git output says why.')
+        head = subprocess.run(['git', '-C', str(ROOT), 'rev-parse', '--short', 'HEAD'], capture_output=True, text=True)
+        outcome['to'] = head.stdout.strip() or None
     # This process still holds the modules of the version before the pull (scripts/stack.py, scripts/history.py), so `up` runs from
     # the pulled files: a new migrate step then runs on this update, not on the next up.
-    flags = [flag for flag, on in (('--no-capture', args.no_capture), ('--no-telemetry', args.no_telemetry), ('--no-open', args.no_open)) if on]
+    flags = [flag for flag, on in (('--no-capture', args.no_capture), ('--no-telemetry', args.no_telemetry), ('--no-open', args.no_open),
+                                   ('--events', steps.enabled)) if on]
     os.execv(sys.executable, [sys.executable, str(ROOT / 'intellagents'), 'up', *flags])
 
 
@@ -371,6 +534,7 @@ def uninstall(args):
         MAIN.run('down', '--volumes')
     else:
         MAIN.run('down')
+    updater.remove(MAIN.read().get('COMPOSE_PROJECT_NAME') or MAIN.project)
     say('Collection is off and the containers are removed.' + ('' if args.delete_data else ' Your data stays in the Docker volumes.'))
 
 
@@ -379,7 +543,7 @@ def maintenance(args):
     if args.command == 'sql':
         print(stack.sql(args.query, args.format), end='')
     else:
-        {'migrate': stack.migrate, 'rebuild': stack.rebuild, 'backfill-media': stack.backfill_media,
+        {'migrate': stack.migrate, 'rebuild': stack.migrate_and_rebuild, 'backfill-media': stack.backfill_media,
          'backfill-hooks': stack.backfill_hooks, 'backfill-history': stack.backfill_history, 'check-access': stack.check_access}[args.command](args)
 
 
@@ -391,6 +555,7 @@ def main():
         p.add_argument('--no-capture', action='store_true', help='start the app only. Do not collect history from this computer')
         p.add_argument('--no-telemetry', action='store_true', help='collect transcripts, but do not change Claude Code or Codex telemetry settings')
         p.add_argument('--no-open', action='store_true', help='do not open the browser')
+        p.add_argument('--events', action='store_true', help='print one @intellagents-event line for each change of a step')
         p.set_defaults(func=up if name == 'up' else update)
     p = sub.add_parser('demo', help='start a separate copy with invented sessions')
     p.add_argument('--remove', action='store_true', help='remove the demo containers, data and files')
@@ -413,11 +578,20 @@ def main():
     p.set_defaults(func=uninstall)
     for name in ('migrate', 'rebuild', 'backfill-media', 'backfill-hooks', 'backfill-history', 'check-access'):
         sub.add_parser(name, help=argparse.SUPPRESS).set_defaults(func=maintenance)
+    sub.add_parser('updater', help=argparse.SUPPRESS).set_defaults(func=lambda a: updater.run(ROOT))
     p = sub.add_parser('sql', help=argparse.SUPPRESS)
     p.add_argument('query')
     p.add_argument('--format', default='PrettyCompactMonoBlock')
     p.set_defaults(func=maintenance)
     args = parser.parse_args()
+    if args.command not in UNLOCKED_COMMANDS:
+        global LOCK
+        try:
+            LOCK = take_lock(APP_HOLDER if os.environ.get('INTELLAGENTS_UPDATER_JOB') else args.command)
+        except SystemExit as refused:
+            if getattr(args, 'events', False):
+                Steps(True).emit(Step.FETCH if args.command == 'update' else Step.BUILD, StepState.FAILED, message=failure_text(refused))
+            raise
     args.func(args)
 
 

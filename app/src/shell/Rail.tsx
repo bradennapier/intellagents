@@ -3,15 +3,19 @@ import { Link } from '@tanstack/react-router'
 import { HistoryIcon } from 'lucide-react'
 import { CLASSIC_HREF } from './nav'
 import { NavList } from './NavList'
+import { UpdateRailButton } from './update/UpdateButton'
+import { UpdateDialogHost } from './update/UpdateDialog'
 
 export function BrandMark() {
   return <span className="signal-mark" aria-hidden="true" />
 }
 
-/** The Classic link at the foot of the rail. On a phone the "More" sheet (`TabBar.tsx`) holds it. */
+/** The foot of the rail: the update button (owner only), the account and the Classic link. On a phone the "More" sheet (`TabBar.tsx`) holds them. */
 export function RailFooter() {
   return (
     <div className="rail-footer">
+      <UpdateRailButton />
+      <UpdateDialogHost />
       <AccountStatus />
       <a className="nav-link" href={CLASSIC_HREF}>
         <HistoryIcon aria-hidden />

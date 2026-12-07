@@ -5,6 +5,7 @@ import { setDockOpen, useDockOpen } from './agent-context'
 import { DOCK_ID } from './dock/Dock'
 import { CLASSIC_HREF, MORE_ITEMS, NAV_ITEMS, navOwner, TAB_PATHS } from './nav'
 import { closeSheet, openSheet } from './sheet/Sheet'
+import { UpdateMoreRow } from './update/UpdateButton'
 
 /**
  * Link activity on the exact path only. {@link navOwner} sets `aria-current` for the pages under a tab (`/session/$id` under Sessions).
@@ -12,12 +13,16 @@ import { closeSheet, openSheet } from './sheet/Sheet'
  */
 const EXACT = { exact: true, includeSearch: false } as const
 
-/** The "More" sheet: the pages that have no tab, then the Classic app. A row tap goes to the page, and the path change closes the sheet. */
+/**
+ * The "More" sheet: the update row (owner only), the account, the pages that have no tab, then the Classic app.
+ * - A page row tap goes to the page, and the path change closes the sheet. The update row opens the update details as the next sheet level.
+ */
 function MoreList() {
   const owner = useRouterState({ select: (state) => navOwner(state.location.pathname) })
   return (
     <nav aria-label="More pages">
       <ul className="sheet-list">
+        <UpdateMoreRow />
         <li className="sheet-row">
           <AccountStatus />
         </li>

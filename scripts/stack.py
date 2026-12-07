@@ -6,11 +6,14 @@
 It finds the containers of the compose project in compose.yaml. Set INTELLIGENTS_ENV_FILE to use another env file (the demo uses .env.demo).
 """
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import history  # noqa: E402 — scripts/history.py; stack.py is also loaded by file path (tests/test_stack.py)
@@ -249,9 +252,9 @@ def compose(*args):
     return ['docker', 'compose', '--project-directory', str(ROOT), '--env-file', str(ENV_FILE), *args]
 
 
-def container(component):
-    """The container ID of a compose service: db, ingest or app."""
-    out = subprocess.run(compose('ps', '-q', component), capture_output=True, text=True).stdout.split()
+def container(component, timeout=None):
+    """The container ID of a compose service: db, ingest or app. `timeout` (seconds) is optional: none by default."""
+    out = subprocess.run(compose('ps', '-q', component), capture_output=True, text=True, timeout=timeout).stdout.split()
     if len(out) != 1:
         raise SystemExit(f'The "{component}" container is not running. Start the install: ./intellagents up')
     return out[0]
@@ -262,18 +265,22 @@ def env_of(component):
     return dict(item.split('=', 1) for item in json.loads(raw) if '=' in item)
 
 
-def sql(query, fmt=None, params=None):
+def sql(query, fmt=None, params=None, timeout=None):
     """Run SQL as the localhost default user inside the db container. Returns stdout.
 
     Pass data values only through `params` (`{name:Type}` in the query). Never format a value
     from the database into the query text: raw_lines is written by every enrolled machine.
+    `timeout` (seconds) is optional: none by default. A time limit raises SystemExit.
     """
-    args = ['docker', 'exec', '-i', container('db'), 'clickhouse-client', '--multiquery']
-    for key, value in (params or {}).items():
-        args.append(f'--param_{key}={value}')
-    if fmt:
-        args += ['--format', fmt]
-    result = subprocess.run(args, input=query, capture_output=True, text=True)
+    try:
+        args = ['docker', 'exec', '-i', container('db', timeout), 'clickhouse-client', '--multiquery']
+        for key, value in (params or {}).items():
+            args.append(f'--param_{key}={value}')
+        if fmt:
+            args += ['--format', fmt]
+        result = subprocess.run(args, input=query, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f'ClickHouse did not answer within {timeout} s.')
     if result.returncode:
         raise SystemExit('ClickHouse error:\n' + result.stderr.strip().split('(query:')[0][:1500])
     return result.stdout
@@ -281,6 +288,127 @@ def sql(query, fmt=None, params=None):
 
 def mv_body(name, source='idb.raw_lines'):
     return (ROOT / f'stack/sql/mv/{name}.sql').read_text().replace('__SRC__', source)
+
+
+FORMAT_TIMEOUT = 60
+FUNCTION_NAME = re.compile(r'(?<![A-Za-z0-9_])idb_[A-Za-z0-9_]+')
+FUNCTION_HEAD = re.compile(r'CREATE OR REPLACE FUNCTION (idb_[A-Za-z0-9_]+) ')
+PROGRESS_SECONDS = 10
+clock = time.monotonic
+"""The clock of the rebuild progress lines. Tests replace it."""
+
+
+class RebuildError(SystemExit):
+    """A failed rebuild. `view` failed. `pending` lists the views that still use old rows, in the order of MVS."""
+
+    def __init__(self, message, view, pending):
+        super().__init__(message)
+        self.view, self.pending = view, list(pending)
+
+
+def first_error_line(text):
+    """The first line that starts with `Code:`, else the first non-empty line after `ClickHouse error:`, else the first non-empty line.
+    A final period is removed, because the note that quotes the line adds its own."""
+    lines = [line.strip() for line in str(text).splitlines() if line.strip()]
+    after = [lines[i + 1] for i, line in enumerate(lines[:-1]) if line == 'ClickHouse error:']
+    pick = next((line for line in lines if line.startswith('Code:')), None) or (after or lines or [''])[0]
+    return pick[:-1] if pick.endswith('.') else pick
+
+
+def format_command():
+    """`clickhouse format` in the db container. Tests replace it with a throwaway container."""
+    return ['docker', 'exec', '-i', container('db', FORMAT_TIMEOUT), 'clickhouse', 'format', '--multiquery', '--oneline']
+
+
+def format_sql(text):
+    """The non-empty lines of `clickhouse format --multiquery --oneline`: one statement on each line, with no comments.
+    A failure, or no answer within 60 s, raises SystemExit."""
+    try:
+        result = subprocess.run(format_command(), input=text, capture_output=True, text=True, timeout=FORMAT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f'The SQL formatter did not answer within {FORMAT_TIMEOUT} s.')
+    if result.returncode:
+        raise SystemExit('ClickHouse error:\n' + result.stderr.strip()[:1500])
+    return [line for line in result.stdout.splitlines() if line.strip()]
+
+
+def sql_functions(read, files):
+    """{name: formatted statement} of each `CREATE OR REPLACE FUNCTION` in the files `stack/sql/*.sql` (not `stack/sql/mv/`).
+    `read(path)` gives the text of a repo path. A name on 2 lines raises SystemExit."""
+    functions = {}
+    for path in sorted(files):
+        for line in format_sql(read(path)) if re.fullmatch(r'stack/sql/[^/]+\.sql', path) else []:
+            head = FUNCTION_HEAD.match(line)
+            if head and head.group(1) in functions:
+                raise SystemExit(f'The SQL function {head.group(1)} is defined twice (in {path}).')
+            if head:
+                functions[head.group(1)] = line
+    return functions
+
+
+def called_functions(body, functions):
+    """The sorted names of the functions that `body` calls, directly or through other functions."""
+    found, todo = set(), [body]
+    while todo:
+        for name in FUNCTION_NAME.findall(todo.pop()):
+            if name in functions and name not in found:
+                found.add(name)
+                todo.append(functions[name])
+    return sorted(found)
+
+
+def view_keys(read, files, names=None):
+    """{view: key} for the views `names` (MVS when None), from the repo paths `files` and `read(path)` (docs/specs/in-app-updater C4).
+    - The key is the SHA-256 of the formatted body and of the texts of the functions that it calls. A comment or a space does not change it.
+    - A formatter failure raises SystemExit."""
+    functions = sql_functions(read, files)
+    keys = {}
+    for name in MVS if names is None else names:
+        path = f'stack/sql/mv/{name}.sql'
+        if path not in files:
+            raise SystemExit(f'The SQL file {path} is missing.')
+        lines = format_sql(read(path).replace('__SRC__', 'idb.raw_lines') + '\n;')
+        if len(lines) != 1:
+            raise SystemExit(f'The formatter gave {len(lines)} lines for the view {name}, not 1.')
+        texts = [lines[0]] + [functions[function] for function in called_functions(lines[0], functions)]
+        keys[name] = hashlib.sha256('\n'.join(texts).encode()).hexdigest()
+    return keys
+
+
+def working_files():
+    return sorted(str(path.relative_to(ROOT)) for pattern in ('stack/sql/*.sql', 'stack/sql/mv/*.sql') for path in ROOT.glob(pattern))
+
+
+def working_keys():
+    return view_keys(lambda path: (ROOT / path).read_text(), working_files())
+
+
+def stored_keys(timeout=None):
+    """The newest stored key of each view (idb.view_builds)."""
+    text = sql('SELECT name, argMax(build_key, built_at) FROM idb.view_builds GROUP BY name', 'TSV', timeout=timeout)
+    return dict(line.split('\t', 1) for line in text.splitlines() if '\t' in line)
+
+
+def record_view_key(name, key):
+    sql('INSERT INTO idb.view_builds (name, build_key) VALUES ({name:String}, {key:String})', params={'name': name, 'key': key})
+
+
+def stale_views():
+    """Returns `(names, keys, note)`: the views of MVS whose key differs from the newest stored key, the computed keys, and a note or None.
+    - With no stored line, it records the keys of all views and returns no name.
+    - When the keys cannot be computed, it prints the note and returns no name and no key."""
+    try:
+        keys = working_keys()
+    except SystemExit as failure:
+        note = f'The view keys could not be computed: {first_error_line(failure)}. Run ./intellagents rebuild after a change to a view.'
+        print(note)
+        return [], {}, note
+    if sql('SELECT count() FROM (SELECT 1 FROM idb.raw_lines LIMIT 1)', 'TSV').strip() == '0':
+        for name in MVS:
+            record_view_key(name, keys[name])
+        return [], keys, None
+    stored = stored_keys()
+    return [name for name in MVS if stored.get(name) != keys[name]], keys, None
 
 
 def wait_ready(seconds=120):
@@ -426,27 +554,81 @@ def fill_hook_runs():
         print(f'Hook runs: added {added} runs from stored transcripts.')
 
 
-def rebuild(_args):
-    hosts = [json.loads(line)['host'] for line in sql('SELECT DISTINCT host FROM idb.raw_lines', 'JSONEachRow').splitlines() if line]
-    # INSERT ... SELECT matches columns by position, the MVs match by name. Name the columns, so added columns line up.
-    columns = {name: ', '.join(line.split('\t')[0] for line in sql(f'DESCRIBE TABLE ({mv_body(name)})', 'TSV').splitlines() if line)
-               for name in MVS}
-    for name in MVS:
-        # A zero-row test insert first: a broken statement must fail before TRUNCATE, not after it.
-        sql(f'INSERT INTO idb.{name} ({columns[name]}) {mv_body(name, "(SELECT * FROM idb.raw_lines LIMIT 0)")}')
-    for name in MVS:
-        sql(f'TRUNCATE TABLE idb.{name}')
-    for host in hosts:
-        for bucket in range(32):
-            source = '(SELECT * FROM idb.raw_lines FINAL WHERE host = {host:String} AND cityHash64(file_key) % 32 = {bucket:UInt8})'
-            for name in MVS:
-                sql(f'INSERT INTO idb.{name} ({columns[name]}) {mv_body(name, source)} SETTINGS max_threads = 4', params={'host': host, 'bucket': bucket})
-        print('rebuilt', host)
-    print(sql(' UNION ALL '.join(f"SELECT '{name}', count() FROM idb.{name} FINAL" for name in MVS), 'TSV'))
+def rebuild(_args, names=None, progress=None, keys=None):
+    """Refill the tables of the views `names` (all of MVS when None) from raw_lines, one view at a time, in batches by host and 32 file buckets.
+    - Each view: TRUNCATE, the refill, then one idb.view_builds row with its key from `keys` (when None, computed once here).
+    - `progress(done, total)` runs after each batch. `total` counts the batches of all views. The terminal gets a progress line at most every 10 s.
+    - A failure raises RebuildError. The failed view keeps its old key. The later views keep their rows and their keys.
+    - The history backfill marker needs both `parts` and `media`."""
+    names = [name for name in MVS if names is None or name in names]
+    if not names:
+        return
+    pending, current = list(names), names[0]
     try:
-        history.mark_backfill_done(sql)
+        hosts = [json.loads(line)['host'] for line in sql('SELECT DISTINCT host FROM idb.raw_lines', 'JSONEachRow').splitlines() if line]
+        # INSERT ... SELECT matches columns by position, the MVs match by name. Name the columns, so added columns line up.
+        columns = {}
+        for name in names:
+            current = name
+            columns[name] = ', '.join(line.split('\t')[0] for line in sql(f'DESCRIBE TABLE ({mv_body(name)})', 'TSV').splitlines() if line)
+            # A zero-row test insert first: a broken statement must fail before TRUNCATE, not after it.
+            sql(f'INSERT INTO idb.{name} ({columns[name]}) {mv_body(name, "(SELECT * FROM idb.raw_lines LIMIT 0)")}')
+        if keys is None:
+            try:
+                keys = working_keys()
+            except SystemExit as failure:
+                print(f'The view keys could not be computed: {first_error_line(failure)}. This rebuild records no key.')
+                keys = {}
+        batches = len(hosts) * 32
+        done, last = 0, None
+        for name in names:
+            current = name
+            sql(f'TRUNCATE TABLE idb.{name}')
+            view_done = 0
+            for host in hosts:
+                for bucket in range(32):
+                    source = '(SELECT * FROM idb.raw_lines FINAL WHERE host = {host:String} AND cityHash64(file_key) % 32 = {bucket:UInt8})'
+                    sql(f'INSERT INTO idb.{name} ({columns[name]}) {mv_body(name, source)} SETTINGS max_threads = 4', params={'host': host, 'bucket': bucket})
+                    done, view_done = done + 1, view_done + 1
+                    if progress:
+                        progress(done, batches * len(names))
+                    if last is None or clock() - last >= PROGRESS_SECONDS:
+                        last = clock()
+                        print(f'Rebuilding {name}: {view_done * 100 // batches}%', flush=True)
+            if name in keys:
+                record_view_key(name, keys[name])
+            pending.remove(name)
     except SystemExit as failure:
-        print(f'The history backfill marker is not written ({str(failure)[:200]}). Run ./intellagents migrate first.')
+        raise RebuildError(str(failure), current, pending) from failure
+    print(sql(' UNION ALL '.join(f"SELECT '{name}', count() FROM idb.{name} FINAL" for name in names), 'TSV'))
+    if 'parts' in names and 'media' in names:
+        try:
+            history.mark_backfill_done(sql)
+        except SystemExit as failure:
+            print(f'The history backfill marker is not written ({str(failure)[:200]}). Run ./intellagents migrate first.')
+
+
+def rebuild_views(names, keys, progress=None):
+    """Rebuild the views that `stale_views` named, with a notice first. Returns None, or the RebuildError of a failed rebuild after its note."""
+    if not names:
+        return None
+    lines = sql('SELECT count() FROM idb.raw_lines', 'TSV').strip()
+    views = '1 view' if len(names) == 1 else f'{len(names)} views'
+    stored = '1 stored line' if lines == '1' else f'{lines} stored lines'
+    print(f'Rebuilding {views} ({", ".join(names)}) from {stored}. Pages that use them show partial data until this ends.', flush=True)
+    try:
+        rebuild(None, names=names, progress=progress, keys=keys)
+    except RebuildError as failure:
+        print(f'The rebuild of {failure.view} failed: {first_error_line(failure)}. These views still use old rows: {", ".join(failure.pending)}. '
+              'Pages that use them show partial or old data. Run ./intellagents up again to retry.')
+        return failure
+    return None
+
+
+def migrate_and_rebuild(args):
+    """The `rebuild` command: migrate first, so that the functions in ClickHouse match the files whose keys it records."""
+    migrate(args)
+    rebuild(args)
 
 
 def backfill_history(_args):
@@ -553,7 +735,7 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('check-access', help='prove the agent and reader grants from inside the app container').set_defaults(func=check_access)
     sub.add_parser('migrate', help='apply stack/sql (idempotent) and the MV bodies').set_defaults(func=migrate)
-    sub.add_parser('rebuild', help='refill the tables of the MVs (parts, usage, agents, links, workflow_events, media and the hook tables) from raw_lines in batches').set_defaults(func=rebuild)
+    sub.add_parser('rebuild', help='apply stack/sql, then refill the tables of the MVs (parts, usage, agents, links, workflow_events, media and the hook tables) from raw_lines in batches').set_defaults(func=migrate_and_rebuild)
     sub.add_parser('backfill-media', help='index the images and documents of stored transcripts in idb.media (safe to repeat)').set_defaults(func=backfill_media)
     sub.add_parser('backfill-hooks', help='show hook records from stored transcripts without rebuilding the transcript tables').set_defaults(func=backfill_hooks)
     sub.add_parser('backfill-history', help='fill the parts of mid-turn messages and history notes of stored lines again (safe to repeat)').set_defaults(func=backfill_history)
