@@ -223,6 +223,9 @@ The owner can delete a session and all its stored data, for example after a secr
 
 - **Resumed Claude sessions.** A resumed session writes a new file that repeats the earlier lines (`stack/sql/090-views.sql:2`), and no `idb.links` row joins the two (`stack/sql/mv/links.sql:20-37`). The route finds each session outside the set that shares a Claude line `uuid` with the set, through the `part_uid` prefix (`stack/sql/mv/parts.sql:36`).
 - **Ask threads** whose messages name an ID of the set. Ask could have copied the secret into its answers.
+- **Codex forks.** A Codex backtrack may write a new rollout file that repeats earlier items under a new ID. This repository does not prove it yet, and the Codex `part_uid` is `file_key:offset`, so it cannot find such a copy (`stack/sql/mv/parts.sql:36`). The first build step tests it with a real fork. If the test confirms it, the route also lists Codex sessions that share a `response_item` payload hash with the set. Until then, the dialog names Codex forks in what stays.
+
+The route expands each chosen copy with the same descendant walk as the set. When a copy shares a Workflow run with a session that is not chosen, the dialog shows it.
 
 **Scope of a delete.**
 
@@ -248,12 +251,20 @@ The owner can delete a session and all its stored data, for example after a secr
 
 1. Read the ID set and the copies as `curator`.
 2. Write each session to `idb.deleted_sessions` (`session_id`, `host`, `file_key`, `deleted_at`, no content). From now on the collector skips it.
-3. Delete from `idb.raw_lines` first, then from the derived tables, then from `ai` and `otel`. Each delete is `ALTER TABLE <table> DELETE WHERE <key> IN (<IDs>) SETTINGS mutations_sync = 2`. Do not use the lightweight `DELETE FROM`: it only marks rows, and it refuses `idb.links`, which has projections (`stack/sql/001-schema.sql:103-104`).
+3. Delete from `idb.raw_lines` first, then from the derived tables, then from `ai` and `otel`. Each delete is `ALTER TABLE <table> DELETE WHERE <key> IN {ids:Array(String)} SETTINGS mutations_sync = 2`. The IDs go as a typed parameter (`app/server/clickhouse.ts:145`), never as SQL text, because they come from transcript lines. Do not use the lightweight `DELETE FROM`: it only marks rows, and it refuses `idb.links`, which has projections (`stack/sql/001-schema.sql:103-104`).
 4. After 2 minutes, run the same deletes again. A mutation changes only the parts that exist when it starts, so the second pass removes lines that a sweep or a running `rebuild` (`scripts/stack.py:586-594`) wrote during the first pass.
+
+A mutation on a large `idb.raw_lines` can take longer than the app's ClickHouse time limit of 130 s (`app/server/constants.ts:50`). The route therefore gives each mutation its own longer limit. After a timeout, it goes on with the next table and shows the tables that are not done yet, from `system.mutations`. `idb.deleted_sessions` also holds `second_pass_at`. The server runs each due second pass at start and once a minute, so a restart during the wait does not skip it.
 
 When the route answers, the rows are gone from every query. ClickHouse removes the old data parts from disk after `old_parts_lifetime` (480 s by default).
 
-**The collector must not send it again.** The transcript file on the computer still holds the lines. A `SQL SECURITY DEFINER` view gives the `ingest` user the deleted session IDs and file keys of its host. The collector checks it in each path that sends data:
+**The collector must not send it again.** The transcript file on the computer still holds the lines. A `SQL SECURITY DEFINER` view gives the `ingest` user the deleted session IDs and file keys of its host.
+
+- The collector skips a row when its `session_id` or its file key is in the list. One session can have 2 file keys after a worktree rename (`queries/session_turns.sql:3`). The list never holds the shared keys `#meta` and `#link` (`bin/idb:777-782`), because a skip on them would stop all T3 Code metadata of that computer.
+- **Failure rule:** when the read fails, the collector sends no transcript, metadata or media in that sweep. When the view does not exist (an older server), it sends as today.
+- The collector reads the list again before each file when its last read is older than 60 s, so a long full-history pass sees a new delete.
+
+The collector checks the list in each path that sends data:
 
 - the normal sweep, a full-history pass, `idb resend` (`bin/idb:2518`) and `reconcile --fix`,
 - `ship_metadata`, which sends meta and link rows again when a record changes or after `resend --all` (`bin/idb:742-790`, `:2538`),
@@ -274,7 +285,7 @@ When the route answers, the rows are gone from every query. ClickHouse removes t
   - a collector older than this version on another computer: `resend`, `reconcile --fix` or a shorter file there can send the lines again.
 - The app then goes to the Sessions page and clears its cached queries.
 
-Check: invent a session with a fake secret, resume it once, and ask Ask about it. Delete the session with its copies and threads. As `default`, each table in the scope table holds no row with the secret. Run `idb resend --all` and a sweep: the secret does not come back. Repeat with a Codex session for its telemetry rows.
+Check: invent a session with a fake secret, resume it once, and ask Ask about it. The test proves that the resumed file repeats the line `uuid`. Delete the session with its copies and threads. As `default`, no table in `idb`, `ai` or `otel` holds a row with the secret. Run `idb resend --all` and a sweep: the secret does not come back. Repeat with a Codex session for its telemetry rows.
 
 ## Behavior changes
 
