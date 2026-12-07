@@ -5,7 +5,6 @@ import {
   BookmarkIcon,
   CornerDownLeftIcon,
   HashIcon,
-  HistoryIcon,
   type LucideIcon,
   MessageSquareTextIcon,
   SearchIcon,
@@ -23,7 +22,7 @@ import { cleanTitle } from '../../gallery/format'
 import { MarkedText, ResultFacts } from '../../views/search/result-parts'
 import { AgentFocusKind, type AgentFocus, setDockOpen, useAskAbout } from '../agent-context'
 import { describeFilters } from '../filters'
-import { CLASSIC_HREF, NAV_ITEMS } from '../nav'
+import { NAV_ITEMS } from '../nav'
 import { useLightDismiss } from '../phone'
 import { withAsk } from '../root-search'
 import { Spinner } from '../View'
@@ -310,14 +309,6 @@ export function CommandPalette() {
         title: 'Ask',
         detail: 'Opens the chat panel next to this page',
         run: () => setDockOpen(true),
-      },
-      {
-        id: 'page:classic',
-        look: ItemLook.Row,
-        icon: HistoryIcon,
-        title: 'Classic app',
-        detail: 'The old version of this app',
-        run: () => window.location.assign(CLASSIC_HREF),
       },
     ].filter((item) => !needle || matches(item.title, needle))
     if (pages.length) list.push({ id: 'pages', label: 'Pages', items: pages })

@@ -131,7 +131,7 @@ export function explorerDevConfig(
           res.writeHead(403).end('Start the passkey request on this site.')
           return
         }
-        if (/^\/(auth|api|classic)(\/|$)/.test(url.pathname)) return next()
+        if (/^\/(auth|api)(\/|$)/.test(url.pathname)) return next()
         const status = await session(req).catch(() => 503)
         if (status === 200) {
           res.setHeader('Cache-Control', 'private, no-store')
@@ -158,7 +158,7 @@ export function explorerDevConfig(
       strictPort: true,
       port: Number(process.env.IDB_DEV_PORT ?? 5199),
       ws: { server: upgrades, host: hostname, clientPort: port, protocol: secure ? 'wss' : 'ws' },
-      proxy: { '/api': proxy, '/classic': proxy, '/auth': proxy },
+      proxy: { '/api': proxy, '/auth': proxy },
     },
   })
 }

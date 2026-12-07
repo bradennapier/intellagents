@@ -56,7 +56,7 @@ export const SORT_COLUMNS = Object.freeze([
 /**
  * Columns that `{metric:Identifier}` can rank by (the `compare_*` queries keep the top values of this metric).
  * - `token_parts` is the default token metric. It only picks and orders the top values (by the sum of the four parts).
- *   The explorer draws each part as its own chart (`tokenPartsGrid` in public/chart.js) and never shows the sum as a number.
+ *   The app draws each part as its own chart (`TokenPartsGrid` in app/src/shell/chart/CompareChart.tsx) and never shows the sum as a number.
  * - `fresh_tokens` = uncached input + cache writes + output: the tokens the model processed new.
  * - `cache_read_tokens` is separate: each request reads the whole context again, so cache reads are most of all tokens.
  * - `avg_context_tokens` = (input + cache read + cache write) / requests. With `requests` it explains large cache reads.

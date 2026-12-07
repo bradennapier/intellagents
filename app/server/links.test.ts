@@ -1,22 +1,22 @@
-import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { LinkView, linkOutputSchema, SavedTab, ToolName } from '../shared/contract'
 import { ThreadScope } from '../shared/threads'
 import { validateAskSearch } from '../src/ask/search'
 import { validateGallerySearch } from '../src/gallery/search'
 import { validateSavedSearch } from '../src/saved/search'
+import { Dimension, Metric } from '../src/data/metrics'
 import { FILTER_KEYS, FilterOrigin, FilterRange } from '../src/shell/filters'
 import { rootSearchSchema } from '../src/shell/root-search'
+import { compareSearchSchema } from '../src/views/compare/search'
 import { homeSearchSchema } from '../src/views/home/search'
+import { validateQuerySearch } from '../src/views/queries/search'
 import { SearchKind, searchSearchSchema } from '../src/views/search/search'
 import { sessionSearchSchema } from '../src/views/session/search'
 import { sessionsSearchSchema } from '../src/views/sessions/search'
 import {
   buildLink,
-  CURRENT_LINK_STYLE,
   EXPLORER_ORIGIN,
   LINK_FILTER_KEYS,
-  LinkStyle,
   linkInputSchema,
   linkTo,
   resolvedLinkTo,
@@ -32,96 +32,52 @@ const FILTERS = { project: 'storefront', origin: '', model: '   ', range: '7d' }
 const execution = { toolCallId: 'call-1', messages: [], context: {} }
 
 describe(buildLink.name, () => {
-  it('keeps the filter keys of the old explorer in the same order', () => {
-    const source = readFileSync(new URL('../../explorer/public/core.js', import.meta.url), 'utf8')
-    const match = /export const FILTER_KEYS = \[([^\]]*)\]/.exec(source)
-    expect(match).not.toBeNull()
-    const keys = [...(match?.[1] ?? '').matchAll(/'([^']+)'/g)].map((found) => found[1])
-    expect(keys).toEqual(LINK_FILTER_KEYS)
-  })
-
-  it('uses the unified style on the live server since the U5 cut-over', () => {
-    expect(CURRENT_LINK_STYLE).toBe(LinkStyle.Unified)
-  })
-
   it('uses the same filter keys as the app', () => {
     expect(LINK_FILTER_KEYS).toEqual([...FILTER_KEYS])
   })
 
-  describe(LinkStyle.Classic, () => {
-    const link = (target: Parameters<typeof buildLink>[0]) => buildLink(target, LinkStyle.Classic)
-
-    it('links a session at a part with find text and the non-empty filters', () => {
-      expect(
-        link({ view: LinkView.Session, sessionId: SESSION, partUid: 'p-1', find: 'tool error', filters: FILTERS }),
-      ).toBe(`${EXPLORER_ORIGIN}/#/session/${SESSION}?range=7d&project=storefront&part=p-1&q=tool+error`)
-    })
-    it('encodes the session id and every param value', () => {
-      expect(link({ view: LinkView.Session, sessionId: 'a/b c?(1)', filters: { project: 'x&y=z#' } })).toBe(
-        `${EXPLORER_ORIGIN}/#/session/a%2Fb%20c%3F%281%29?project=x%26y%3Dz%23`,
-      )
-    })
-    it('links the other old views', () => {
-      expect(link({ view: LinkView.Overview })).toBe(`${EXPLORER_ORIGIN}/#/`)
-      expect(link({ view: LinkView.Overview, filters: { host: 'box' } })).toBe(`${EXPLORER_ORIGIN}/#/?host=box`)
-      expect(link({ view: LinkView.Sessions, q: 'gateway', filters: { harness: 'codex', ticket: 'SHOP-1' } })).toBe(
-        `${EXPLORER_ORIGIN}/#/sessions?harness=codex&ticket=SHOP-1&q=gateway`,
-      )
-      expect(link({ view: LinkView.Search, q: 'rate limit', kind: 'tool_result' })).toBe(
-        `${EXPLORER_ORIGIN}/#/search?q=rate+limit&kind=tool_result`,
-      )
-      expect(link({ view: LinkView.Compare, metric: 'cost', dim: 'model', split: 'harness' })).toBe(
-        `${EXPLORER_ORIGIN}/#/compare?metric=cost&dim=model&split=harness`,
-      )
-      expect(link({ view: LinkView.Query, queryName: 'top tools', filters: { pr: 'o/r#12' } })).toBe(
-        `${EXPLORER_ORIGIN}/#/query/top%20tools?pr=o%2Fr%2312`,
-      )
-    })
-    it('links Ask, Saved and Charts under /app/ without the global filters', () => {
-      expect(link({ view: LinkView.Ask, threadId: 't 1', filters: FILTERS })).toBe(
-        `${EXPLORER_ORIGIN}/app/ask?thread=t+1`,
-      )
-      expect(link({ view: LinkView.Saved, tab: SavedTab.Tags, tag: 'bug fix' })).toBe(
-        `${EXPLORER_ORIGIN}/app/saved?tab=tags&tag=bug+fix`,
-      )
-      expect(link({ view: LinkView.Saved })).toBe(`${EXPLORER_ORIGIN}/app/saved`)
-      expect(link({ view: LinkView.Charts, filters: FILTERS })).toBe(`${EXPLORER_ORIGIN}/app/`)
-    })
-    it('refuses a session without an id and a query without a name', () => {
-      expect(() => link({ view: LinkView.Session, sessionId: '  ' })).toThrow('needs sessionId')
-      expect(() => link({ view: LinkView.Query })).toThrow('needs queryName')
-    })
+  it('links the app routes with the non-empty filters', () => {
+    expect(
+      buildLink({ view: LinkView.Session, sessionId: SESSION, partUid: 'p-1', find: 'tool error', filters: FILTERS }),
+    ).toBe(`${EXPLORER_ORIGIN}/session/${SESSION}?range=7d&project=storefront&part=p-1&q=tool+error`)
+    expect(buildLink({ view: LinkView.Session, sessionId: 'a/b' })).toBe(`${EXPLORER_ORIGIN}/session/a%2Fb`)
+    expect(buildLink({ view: LinkView.Overview, filters: { project: 'storefront' } })).toBe(
+      `${EXPLORER_ORIGIN}/?project=storefront`,
+    )
+    expect(buildLink({ view: LinkView.Sessions, filters: { origin: 'all' } })).toBe(
+      `${EXPLORER_ORIGIN}/sessions?origin=all`,
+    )
+    expect(buildLink({ view: LinkView.Search, q: 'a&b' })).toBe(`${EXPLORER_ORIGIN}/search?q=a%26b`)
+    expect(buildLink({ view: LinkView.Ask, threadId: 'abc', filters: FILTERS })).toBe(
+      `${EXPLORER_ORIGIN}/ask?thread=abc`,
+    )
+    expect(buildLink({ view: LinkView.Saved, tab: SavedTab.Dashboards })).toBe(
+      `${EXPLORER_ORIGIN}/saved?tab=dashboards`,
+    )
+    expect(buildLink({ view: LinkView.Charts, filters: { model: 'opus' } })).toBe(
+      `${EXPLORER_ORIGIN}/charts?model=opus`,
+    )
+    expect(buildLink({ view: LinkView.Compare, metric: 'cost', filters: { project: 'p' } })).toBe(
+      `${EXPLORER_ORIGIN}/compare?project=p&metric=cost`,
+    )
+    expect(buildLink({ view: LinkView.Query, queryName: 'top tools', filters: { pr: 'o/r#12' } })).toBe(
+      `${EXPLORER_ORIGIN}/query/top%20tools?pr=o%2Fr%2312`,
+    )
   })
 
-  describe(LinkStyle.Unified, () => {
-    const link = (target: Parameters<typeof buildLink>[0]) => buildLink(target, LinkStyle.Unified)
+  it('encodes the session id and every param value', () => {
+    expect(buildLink({ view: LinkView.Session, sessionId: 'a/b c?(1)', filters: { project: 'x&y=z#' } })).toBe(
+      `${EXPLORER_ORIGIN}/session/a%2Fb%20c%3F%281%29?project=x%26y%3Dz%23`,
+    )
+  })
 
-    it('links the new routes with the non-empty filters', () => {
-      expect(
-        link({ view: LinkView.Session, sessionId: SESSION, partUid: 'p-1', find: 'tool error', filters: FILTERS }),
-      ).toBe(`${EXPLORER_ORIGIN}/session/${SESSION}?range=7d&project=storefront&part=p-1&q=tool+error`)
-      expect(link({ view: LinkView.Session, sessionId: 'a/b' })).toBe(`${EXPLORER_ORIGIN}/session/a%2Fb`)
-      expect(link({ view: LinkView.Overview, filters: { project: 'storefront' } })).toBe(
-        `${EXPLORER_ORIGIN}/?project=storefront`,
-      )
-      expect(link({ view: LinkView.Sessions, filters: { origin: 'all' } })).toBe(
-        `${EXPLORER_ORIGIN}/sessions?origin=all`,
-      )
-      expect(link({ view: LinkView.Search, q: 'a&b' })).toBe(`${EXPLORER_ORIGIN}/search?q=a%26b`)
-      expect(link({ view: LinkView.Ask, threadId: 'abc', filters: FILTERS })).toBe(`${EXPLORER_ORIGIN}/ask?thread=abc`)
-      expect(link({ view: LinkView.Saved, tab: SavedTab.Dashboards })).toBe(`${EXPLORER_ORIGIN}/saved?tab=dashboards`)
-      expect(link({ view: LinkView.Charts, filters: { model: 'opus' } })).toBe(`${EXPLORER_ORIGIN}/charts?model=opus`)
-    })
-    it('keeps compare and query on the classic explorer under /classic/', () => {
-      expect(link({ view: LinkView.Compare, metric: 'cost', filters: { project: 'p' } })).toBe(
-        `${EXPLORER_ORIGIN}/classic/#/compare?project=p&metric=cost`,
-      )
-      expect(link({ view: LinkView.Query, queryName: 'tools' })).toBe(`${EXPLORER_ORIGIN}/classic/#/query/tools`)
-    })
+  it('refuses a session without an id and a query without a name', () => {
+    expect(() => buildLink({ view: LinkView.Session, sessionId: '  ' })).toThrow('needs sessionId')
+    expect(() => buildLink({ view: LinkView.Query })).toThrow('needs queryName')
   })
 })
 
-describe('unified links and the app routes', () => {
+describe('links and the app routes', () => {
   /** One non-empty, valid value for every global filter. */
   const EVERY_FILTER: LinkFilters = {
     range: FilterRange.Custom,
@@ -166,12 +122,18 @@ describe('unified links and the app routes', () => {
       path: /^\/saved$/,
       read: validateSavedSearch,
     },
+    {
+      target: { view: LinkView.Compare, metric: Metric.ToolCalls, dim: Dimension.Model, split: Dimension.Harness },
+      path: /^\/compare$/,
+      read: (raw) => compareSearchSchema.parse(raw),
+    },
+    { target: { view: LinkView.Query, queryName: 'tools' }, path: /^\/query\/tools$/, read: validateQuerySearch },
   ]
 
   it.each(ROUTES)(
     'a $target.view link writes only params that its route reads, with the same values',
     ({ target, path, read }) => {
-      const url = new URL(buildLink({ ...target, filters: EVERY_FILTER }, LinkStyle.Unified))
+      const url = new URL(buildLink({ ...target, filters: EVERY_FILTER }))
       expect(url.origin).toBe(EXPLORER_ORIGIN)
       expect(url.pathname).toMatch(path)
       const params = Object.fromEntries(url.searchParams)
@@ -181,24 +143,23 @@ describe('unified links and the app routes', () => {
     },
   )
 
-  it('checks every view that the app serves; compare and query stay on /classic/', () => {
-    const inApp = new Set(ROUTES.map(({ target }) => target.view))
-    for (const view of Object.values(LinkView))
-      expect(inApp.has(view) || view === LinkView.Compare || view === LinkView.Query, view).toBe(true)
+  it('checks every view', () => {
+    const checked = new Set(ROUTES.map(({ target }) => target.view))
+    for (const view of Object.values(LinkView)) expect(checked.has(view), view).toBe(true)
   })
 })
 
 describe(linkTo.name, () => {
   it('returns a Markdown link with a default or an escaped label', () => {
-    expect(linkTo({ view: LinkView.Session, sessionId: SESSION }, LinkStyle.Classic)).toEqual({
-      url: `${EXPLORER_ORIGIN}/#/session/${SESSION}`,
+    expect(linkTo({ view: LinkView.Session, sessionId: SESSION })).toEqual({
+      url: `${EXPLORER_ORIGIN}/session/${SESSION}`,
       label: 'Untitled session',
-      markdown: `[Untitled session](${EXPLORER_ORIGIN}/#/session/${SESSION})`,
+      markdown: `[Untitled session](${EXPLORER_ORIGIN}/session/${SESSION})`,
     })
-    expect(linkTo({ view: LinkView.Search, q: 'oom' }, LinkStyle.Classic).label).toBe('Search: oom')
-    expect(
-      linkTo({ view: LinkView.Session, sessionId: SESSION, label: 'Fix [auth]\n flow' }, LinkStyle.Classic).markdown,
-    ).toBe(`[Fix \\[auth\\] flow](${EXPLORER_ORIGIN}/#/session/${SESSION})`)
+    expect(linkTo({ view: LinkView.Search, q: 'oom' }).label).toBe('Search: oom')
+    expect(linkTo({ view: LinkView.Session, sessionId: SESSION, label: 'Fix [auth]\n flow' }).markdown).toBe(
+      `[Fix \\[auth\\] flow](${EXPLORER_ORIGIN}/session/${SESSION})`,
+    )
   })
   it('rejects unknown views and saved tabs in the tool input', () => {
     expect(linkInputSchema.safeParse({ view: 'trends' }).success).toBe(false)
@@ -218,9 +179,7 @@ describe(ToolName.LinkTo, () => {
       { view: LinkView.Session, sessionId: SESSION, partUid: 'p-1', filters: { project: 'storefront' } },
       execution,
     )
-    expect(linkOutputSchema.parse(output).url).toBe(
-      `${EXPLORER_ORIGIN}/session/${SESSION}?project=storefront&part=p-1`,
-    )
+    expect(linkOutputSchema.parse(output).url).toBe(`${EXPLORER_ORIGIN}/session/${SESSION}?project=storefront&part=p-1`)
     expect(linkOutputSchema.parse(output).label).toBe('Fix the retry limit')
     expect(db.query).toHaveBeenCalledWith(
       expect.stringContaining('FROM idb.sessions'),

@@ -121,28 +121,15 @@ describe('globalFilterSchema', () => {
 
 describe('describeFilters', () => {
   it('names the range, the origin and each set dimension', () => {
-    expect(describeFilters({ project: 'storefront' })).toBe(
-      'Last 30 days, interactive sessions, project storefront',
-    )
+    expect(describeFilters({ project: 'storefront' })).toBe('Last 30 days, interactive sessions, project storefront')
     expect(describeFilters({ range: FilterRange.Week, origin: FilterOrigin.All })).toBe('Last 7 days, all sessions')
   })
 })
 
-/**
- * Characterization: the new app sends the same filter set as the old explorer (spec unified-explorer, behavior row 7).
- * The old lists are read from the source files, so a change on either side fails here.
- */
-describe('filter names match the old explorer', () => {
+/** The server's filter defaults are read from its source file, so a change on either side fails here. */
+describe('filter names match the server', () => {
   const root = fileURLToPath(new URL('../../../', import.meta.url))
-  const coreJs = readFileSync(`${root}explorer/public/core.js`, 'utf8')
   const queriesMjs = readFileSync(`${root}explorer/lib/queries.mjs`, 'utf8')
-
-  it('uses the old FILTER_KEYS in the same order', () => {
-    const match = /export const FILTER_KEYS = \[([^\]]*)\]/.exec(coreJs)
-    expect(match).not.toBeNull()
-    const oldKeys = [...(match?.[1] ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1])
-    expect([...FILTER_KEYS]).toEqual(oldKeys)
-  })
 
   it('gives a value for every server FILTER_DEFAULTS parameter, including tz', () => {
     const block = /export const FILTER_DEFAULTS = Object\.freeze\(\{([\s\S]*?)\}\);?/.exec(queriesMjs)?.[1] ?? ''

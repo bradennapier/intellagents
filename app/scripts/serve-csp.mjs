@@ -6,7 +6,7 @@
  * - The CSP is the one that `explorer/lib/app.mjs` sends, with two changes:
  *   - `trusted-types dompurify default`: `src/trusted-types.ts` registers a `default` policy, because TanStack Charts 1.5.0 assigns plain strings to `innerHTML`.
  *   - `style-src-attr 'unsafe-inline'`: the chart root `<svg>` carries a `style` attribute in the markup that TanStack Charts parses.
- * - The build uses Vite `base: '/'`, so the app is served at `/`, as the explorer does since U5. `/api/*` and `/classic/` are not served here.
+ * - The build uses Vite `base: '/'`, so the app is served at `/`, as the explorer does since U5. `/api/*` is not served here.
  * - Unknown paths without a file extension get `index.html`, so router URLs load.
  * - `style-src 'unsafe-inline'` matches the explorer: Mermaid puts a `<style>` element inside each diagram SVG.
  */

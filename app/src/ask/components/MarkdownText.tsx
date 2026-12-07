@@ -39,7 +39,7 @@ const REHYPE_PLUGINS: NonNullable<StreamdownProps['rehypePlugins']> = [
 /**
  * Links in answers and notes. This replaces Streamdown's link-safety dialog.
  * - A link to this site opens inside the app and keeps the dock open ({@link useFollowLink}).
- * - `/classic/` and external links open in a new tab with no opener and no referrer. A fragment link stays on the page.
+ * - External links open in a new tab with no opener and no referrer. A fragment link stays on the page.
  * - The `target` and `rel` that Streamdown's harden step puts on every link are replaced by these rules.
  */
 function Link({

@@ -214,7 +214,7 @@ html {
 }
 
 /*
- * The links scroll inside the rail, between the brand and the footer: the account and the Classic link stay on screen on a short window (900 px and less with pinned dashboards).
+ * The links scroll inside the rail, between the brand and the footer: the update button and the account stay on screen on a short window (900 px and less with pinned dashboards).
  * - The 2 px of padding keep the focus ring and the Ask edge inside the scroll box. `scroll-fade.css` fades the cut edge.
  */
 .rail > nav {

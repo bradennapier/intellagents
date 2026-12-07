@@ -190,12 +190,23 @@ describe('the internal-link matcher', () => {
     expect(matchInternalLink(`${SITE_ORIGIN}/ask`, page)).toEqual({ kind: InternalLinkKind.Ask, thread: 'new' })
   })
 
-  it('leaves /classic/, /api/, other sites, fragments and other protocols to the browser', () => {
-    expect(matchInternalLink(`${SITE_ORIGIN}/classic/#/compare?metric=tokens`, page)).toBeUndefined()
-    expect(matchInternalLink('/classic', page)).toBeUndefined()
+  it('maps an old /classic/ link to its app route, or to Home', () => {
+    expect(matchInternalLink(`${SITE_ORIGIN}/classic/#/compare?metric=tokens`, page)).toEqual({
+      kind: InternalLinkKind.Route,
+      pathname: '/compare',
+      search: { metric: 'tokens' },
+    })
+    expect(matchInternalLink('/classic/#/query/tools', page)).toEqual({
+      kind: InternalLinkKind.Route,
+      pathname: '/query/tools',
+      search: {},
+    })
+    expect(matchInternalLink('/classic', page)).toEqual({ kind: InternalLinkKind.Route, pathname: '/', search: {} })
+  })
+
+  it('leaves /api/, other sites, fragments and other protocols to the browser', () => {
     expect(matchInternalLink('/api/query?name=x', page)).toBeUndefined()
     expect(matchInternalLink('/app/api/query', page)).toBeUndefined()
-    expect(matchInternalLink(`${SITE_ORIGIN}/app/classic/`, page)).toBeUndefined()
     expect(matchInternalLink('https://example.com/session/abc', page)).toBeUndefined()
     expect(matchInternalLink(`${OTHER_SCHEME_ORIGIN}/sessions`, page)).toBeUndefined()
     expect(matchInternalLink('#user-content-fn-1', page)).toBeUndefined()
@@ -214,6 +225,14 @@ describe('old links on page load', () => {
     expect(at('/', '', '#/?range=7d')).toBe('/?range=7d')
     expect(at('/', '', '#/compare?metric=cost&dim=model')).toBe('/compare?metric=cost&dim=model')
     expect(at('/', '', '#/query/top_tools')).toBe('/query/top_tools')
+  })
+
+  it('turns an old /classic/ link into its route, or into Home', () => {
+    expect(at('/classic/', '', '#/compare?project=p&metric=cost')).toBe('/compare?project=p&metric=cost')
+    expect(at('/classic/', '', '#/query/top_tools?pr=o%2Fr%2312')).toBe('/query/top_tools?pr=o%2Fr%2312')
+    expect(at('/classic/')).toBe('/')
+    expect(at('/classic', '?x=1')).toBe('/')
+    expect(at('/classical')).toBeUndefined()
   })
 
   it('moves the old Sessions text search from q to search', () => {

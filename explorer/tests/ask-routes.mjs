@@ -234,7 +234,7 @@ async function redirectOf(base, pathname, signedIn = true) {
   return { status: response.status, location: response.headers.get('location') }
 }
 
-test('old /app/ links and /classic answer 308 to the matching route with the query string', async (t) => {
+test('old /app/ links answer 308 to the matching route with the query string', async (t) => {
   const app = await start(t)
   for (const [from, to] of [
     ['/app', '/charts'],
@@ -249,12 +249,10 @@ test('old /app/ links and /classic answer 308 to the matching route with the que
     ['/app/session/a1b2c3d4?part=p-1&q=tool%20error', '/session/a1b2c3d4?part=p-1&q=tool%20error'],
     ['/app/assets/index-abc.js', '/assets/index-abc.js'],
     ['/app//example.com/x', '/example.com/x'],
-    ['/classic', '/classic/'],
-    ['/classic?x=1', '/classic/?x=1'],
   ]) {
     assert.deepEqual(await redirectOf(app.base, from), { status: 308, location: to }, from)
   }
-  for (const pathname of ['/apps', '/application', '/classical']) {
+  for (const pathname of ['/apps', '/application', '/classic', '/classic/', '/classical']) {
     assert.equal((await redirectOf(app.base, pathname)).status, 200, `${pathname} is an app client route`)
   }
   assert.equal((await redirectOf(app.base, '/app/sessions', false)).status, 401, 'the redirect needs the login too')
@@ -334,23 +332,12 @@ test('/ serves the app files and client routes with the exact app CSP', async (t
   }
 })
 
-test('/api/*, /healthz and the old explorer under /classic/ keep the old CSP', async (t) => {
+test('/api/* and /healthz keep the old CSP', async (t) => {
   const app = await start(t)
-  for (const pathname of [
-    '/healthz',
-    '/api/queries',
-    '/api/unknown',
-    '/classic/',
-    '/classic/app.js',
-    '/classic/vendor/chart.umd.min.js',
-    '/classic/missing.js',
-  ]) {
+  for (const pathname of ['/healthz', '/api/queries', '/api/unknown']) {
     const res = await call(app.base, pathname)
     assert.equal(res.headers.get('content-security-policy'), OLD_CSP, pathname)
   }
-  const classic = await call(app.base, '/classic/')
-  assert.equal(classic.status, 200)
-  assert.match(classic.text, /<script type="module" src="app\.js"><\/script>/)
 })
 
 test('server entry point reads the Ask environment overrides', async (t) => {

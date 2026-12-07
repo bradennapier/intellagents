@@ -14,12 +14,6 @@ import {
   TrendingUpIcon,
 } from 'lucide-react'
 
-/**
- * The old vanilla explorer, served at `/classic/` since U5.
- * A plain `<a>` with a full page load: the React router has no views for it.
- */
-export const CLASSIC_HREF = '/classic/'
-
 /** The sections of the rail, in rail order. The compact rail (720 to 1280 px) shows a line between sections in place of the label. */
 export const NavGroup = {
   /** Read and compare sessions. */
@@ -55,7 +49,7 @@ export type NavPath = (typeof NAV_ITEMS)[number]['to']
 /** The page links of the phone tab bar (`TabBar.tsx`), in tab order. "Ask" and "More" follow them as buttons. */
 export const TAB_PATHS = ['/', '/sessions', '/search'] as const satisfies readonly NavPath[]
 
-/** The pages of the phone "More" sheet: every rail page that has no tab, in rail order. The Classic link ({@link CLASSIC_HREF}) follows them. */
+/** The pages of the phone "More" sheet: every rail page that has no tab, in rail order. */
 export const MORE_ITEMS = NAV_ITEMS.filter((item) => !(TAB_PATHS as readonly string[]).includes(item.to))
 
 /**
@@ -109,7 +103,7 @@ export const filtersOffNote = (pathname: string): string | null =>
 
 const appBase = import.meta.env.BASE_URL.replace(/\/$/, '')
 
-/** Prefix an app route for a native link. Auth, API, and Classic links use their own paths. */
+/** Prefix an app route for a native link. Auth and API links use their own paths. */
 export const appHref = (path: string): string => `${appBase}${path}`
 
 /** Read a browser pathname as an app route. Paths outside the app stay intact. */
@@ -157,9 +151,23 @@ export function legacyHashRoute(hash: string): { pathname: string; search: strin
   return { pathname: url.pathname, search: search ? `?${search}` : '' }
 }
 
+/** Where the old explorer lived from U5 until its removal. Ask answers can still hold its Compare and Query links. */
+const CLASSIC_PATH = /^\/classic(?:\/|$)/
+
+/**
+ * The app route of a link to the old explorer, or `undefined` when the path is not where the old explorer lived.
+ * - `/#/<path>?…` (before U5) and `/classic/#/<path>?…` (from U5) → `/<path>?…` ({@link legacyHashRoute}).
+ * - `/classic/` without a hash route → Home.
+ */
+export function oldExplorerRoute(pathname: string, hash: string): { pathname: string; search: string } | undefined {
+  const classic = CLASSIC_PATH.test(pathname)
+  if (pathname !== '/' && !classic) return undefined
+  return legacyHashRoute(hash) ?? (classic ? { pathname: '/', search: '' } : undefined)
+}
+
 /**
  * The new URL (path, search and hash) of an old link to this site, or `undefined` when the URL is current.
- * - `/#/<path>?…` → `/<path>?…` ({@link legacyHashRoute}). Only on `/`, where the old explorer lived.
+ * - An old explorer link → {@link oldExplorerRoute}.
  * - `/app/<p>?…` → {@link legacyAppPath}. The explorer already answers 308 for these; this covers the Vite dev server and `serve-csp.mjs`.
  */
 export function legacyUrl({
@@ -167,7 +175,7 @@ export function legacyUrl({
   search,
   hash,
 }: Pick<Location, 'pathname' | 'search' | 'hash'>): string | undefined {
-  const hashed = pathname === '/' ? legacyHashRoute(hash) : undefined
+  const hashed = oldExplorerRoute(pathname, hash)
   if (hashed) return `${hashed.pathname}${hashed.search}`
   const path = legacyAppPath(pathname)
   return path === pathname ? undefined : `${path}${search}${hash}`

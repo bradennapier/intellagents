@@ -17,27 +17,11 @@ import { AiTable } from './constants'
 export const EXPLORER_ORIGIN: string =
   process.env.EXPLORER_PUBLIC_ORIGIN?.replace(/\/+$/, '') || 'http://localhost:8080'
 
-/** URL layouts of the explorer. */
-export const LinkStyle = {
-  /** Before U5: the old explorer's hash routes at `/` (`#/session/<id>?…`), and the new app under `/app/`. Links in old notes still work: the app rewrites `/#/…` and the server answers 308 for `/app/…`. */
-  Classic: 'classic',
-  /** The unified explorer at `/` (`/session/<id>?…`). Compare and query pages stay at `/classic/#/…`. */
-  Unified: 'unified',
-} as const
-export type LinkStyle = (typeof LinkStyle)[keyof typeof LinkStyle]
-
-/**
- * The link style that `link_to` uses on the live server: {@link LinkStyle.Unified} since the unified-explorer U5 cut-over.
- * - Rollback of U5 (the old explorer back at `/`) must switch this back to {@link LinkStyle.Classic}.
- * @see the unified-explorer spec, step U5 (not published, see `docs/specs/README.md`)
- */
-export const CURRENT_LINK_STYLE: LinkStyle = LinkStyle.Unified
-
 const optionalText = z.string().max(500).optional()
 
 /**
  * Global filters of every explorer page. Empty values are dropped.
- * <agent>Mirrors `FILTER_KEYS` in `explorer/public/core.js:51` and in `src/shell/filters.ts`, in the same order. `links.test.ts` fails when the lists differ.</agent>
+ * <agent>Mirrors `FILTER_KEYS` in `src/shell/filters.ts`, in the same order. `links.test.ts` fails when the lists differ.</agent>
  */
 export const linkFiltersSchema = z.object({
   range: optionalText,
@@ -109,55 +93,20 @@ function required(value: string | undefined, field: keyof LinkTarget, view: Link
   return text
 }
 
-/** Hash route of the old explorer: `#/<path>?<filters and extras>`. */
-function classicHash(target: LinkTarget): string {
-  const { filters } = target
-  switch (target.view) {
-    case LinkView.Overview:
-      return `#/${query(filters, {})}`
-    /** The old Sessions page reads its text search from `q` (`explorer/public/pages.js:161`); the unified app reads `search`. */
-    case LinkView.Sessions:
-      return `#/sessions${query(filters, { q: target.q })}`
-    case LinkView.Session:
-      return `#/session/${encodeSegment(required(target.sessionId, 'sessionId', target.view))}${query(filters, { node: target.nodeId, part: target.partUid, q: target.find })}`
-    case LinkView.Search:
-      return `#/search${query(filters, { q: target.q, kind: target.kind })}`
-    case LinkView.Compare:
-      return `#/compare${query(filters, { metric: target.metric, dim: target.dim, split: target.split })}`
-    case LinkView.Query:
-      return `#/query/${encodeSegment(required(target.queryName, 'queryName', target.view))}${query(filters, {})}`
-    case LinkView.Ask:
-    case LinkView.Saved:
-    case LinkView.Charts:
-      throw new RequestError(`The old explorer has no ${target.view} view.`)
-  }
-}
-
-/** Ask and Saved in either style. `appBase` is `/app/` before U5 and `/` after it. */
-function appPath(target: LinkTarget, appBase: string): string | undefined {
-  if (target.view === LinkView.Ask) return `${appBase}ask${query(undefined, { thread: target.threadId })}`
-  if (target.view === LinkView.Saved) return `${appBase}saved${query(undefined, { tab: target.tab, tag: target.tag })}`
-  return undefined
-}
-
 /**
  * Absolute explorer URL for one view.
- * - `classic`: the old explorer's hash routes. Ask, Saved and Charts go to `/app/`, without the global filters.
- * - `unified`: the new app's routes. Compare and query stay at `/classic/#/…`. Ask and Saved take no global filters.
- * - Sessions text search: `unified` writes `search` (`src/views/sessions/search.ts`), `classic` writes `q` (the old page's key).
- * - Unified param names must match the views' `search.ts` schemas. `links.test.ts` parses each link with them.
+ * - Param names must match the views' `search.ts` schemas. `links.test.ts` parses each link with them.
+ * - Ask and Saved take no global filters.
  * - Filters with an empty value are dropped. Every value is percent-encoded.
  * @throws {RequestError} When the session view has no `sessionId` or the query view has no `queryName`.
  */
-export function buildLink(target: LinkTarget, style: LinkStyle = CURRENT_LINK_STYLE): string {
-  if (style === LinkStyle.Classic) {
-    if (target.view === LinkView.Charts) return `${EXPLORER_ORIGIN}/app/`
-    return `${EXPLORER_ORIGIN}${appPath(target, '/app/') ?? `/${classicHash(target)}`}`
-  }
+export function buildLink(target: LinkTarget): string {
   const { filters } = target
-  const app = appPath(target, '/')
-  if (app) return `${EXPLORER_ORIGIN}${app}`
   switch (target.view) {
+    case LinkView.Ask:
+      return `${EXPLORER_ORIGIN}/ask${query(undefined, { thread: target.threadId })}`
+    case LinkView.Saved:
+      return `${EXPLORER_ORIGIN}/saved${query(undefined, { tab: target.tab, tag: target.tag })}`
     case LinkView.Charts:
       return `${EXPLORER_ORIGIN}/charts${query(filters, {})}`
     case LinkView.Overview:
@@ -168,8 +117,10 @@ export function buildLink(target: LinkTarget, style: LinkStyle = CURRENT_LINK_ST
       return `${EXPLORER_ORIGIN}/session/${encodeSegment(required(target.sessionId, 'sessionId', target.view))}${query(filters, { node: target.nodeId, part: target.partUid, q: target.find })}`
     case LinkView.Search:
       return `${EXPLORER_ORIGIN}/search${query(filters, { q: target.q, kind: target.kind })}`
-    default:
-      return `${EXPLORER_ORIGIN}/classic/${classicHash(target)}`
+    case LinkView.Compare:
+      return `${EXPLORER_ORIGIN}/compare${query(filters, { metric: target.metric, dim: target.dim, split: target.split })}`
+    case LinkView.Query:
+      return `${EXPLORER_ORIGIN}/query/${encodeSegment(required(target.queryName, 'queryName', target.view))}${query(filters, {})}`
   }
 }
 
@@ -211,8 +162,8 @@ const escapeLabel = (label: string) =>
     .replace(/[\\[\]|]/g, (char) => `\\${char}`)
 
 /** The `link_to` result: the URL, its label and the Markdown link that the model copies into its answer. */
-export function linkTo({ label, ...target }: LinkInput, style: LinkStyle = CURRENT_LINK_STYLE): LinkOutput {
-  const url = buildLink(target, style)
+export function linkTo({ label, ...target }: LinkInput): LinkOutput {
+  const url = buildLink(target)
   const text =
     target.view === LinkView.Session
       ? sessionLinkTitle(target.nodeId || target.sessionId || '', undefined, label)
