@@ -71,6 +71,7 @@ const server = createApp({
   aiModule: env.IDB_AI_MODULE,
   appDir: env.IDB_APP_DIR,
   mediaAttachmentsDir: env.IDB_T3_ATTACHMENTS_DIR,
+  updaterKey: env.IDB_UPDATER_PASSWORD,
 })
 server.once('close', () => agentTokens?.close())
 

@@ -4,7 +4,7 @@ A local install uses one password and optional passkeys. You need nothing on thi
 
 This page is for an install that you serve on an HTTPS address, for example through `tailscale serve` or a reverse proxy, and that you want to open with Google, Tailscale or another OpenID Connect (OIDC) provider. The app then uses the providers instead of the local password.
 
-With providers, `ownerEmails` names the owner accounts. Only an owner account can change **Settings → Hook analysis**, and only an analysis that an owner starts sends the script text. With no `ownerEmails`, or an empty list, the install has no owner account.
+With providers, `ownerEmails` names the owner accounts. Only an owner account can change **Settings → Hook analysis**, and only an analysis that an owner starts sends the script text. An owner account can also update the install from the app. With no `ownerEmails`, or an empty list, the install has no owner account, and nobody can update it from the app.
 
 ## Turn on providers
 

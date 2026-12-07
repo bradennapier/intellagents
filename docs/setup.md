@@ -28,12 +28,14 @@ cd intellagents
 <summary><b>⚙️ What <code>up</code> does, step by step</b></summary>
 
 1. Checks Docker and Docker Compose.
-2. Writes `.env` on the first run (mode 0600): three free ports, five random database passwords and your time zone. Later runs keep these values.
+2. Writes `.env` on the first run (mode 0600): three free ports, six random passwords and your time zone. Later runs keep these values and add a password that is missing.
 3. Builds the app image and starts three containers: ClickHouse (`db`), the OpenTelemetry collector (`ingest`) and the app (`app`). It waits until each one is healthy.
 4. Applies the database schema and checks the SQL functions.
 5. Runs `bin/idb capture on`. That installs the collector in `~/.local/share/intellagents/`, a timer, two Claude Code hooks and (unless `--no-telemetry`) the telemetry settings of each tool that does not send telemetry to another address. See [the collector](collector.md).
-6. Starts the first import in the background.
-7. Prints the address and a one-time setup link, and opens your browser.
+6. Installs the updater service (see [Update, stop and remove](#update-stop-and-remove)). If it cannot start, `up` prints a note and goes on.
+7. Rebuilds the views whose definition changed. If a rebuild fails, `up` prints the address and exits with code 1.
+8. Starts the first import in the background.
+9. Prints the address and a one-time setup link, and opens your browser.
 
 Options: `--no-capture` (app only), `--no-telemetry`, `--no-open`.
 
@@ -102,6 +104,17 @@ This starts a separate install with invented sessions on other ports. It does no
 | Start again                                                        | `./intellagents up`                      |
 | Remove the collector and containers (data stays in Docker volumes) | `./intellagents uninstall`               |
 | Remove everything, including all stored sessions                   | `./intellagents uninstall --delete-data` |
+
+`up` installs the updater, a service of your user: `<project>-updater` (systemd) or `local.<project>.updater` (launchd). `<project>` is `COMPOSE_PROJECT_NAME`, `intellagents` by default.
+
+- It runs `git fetch` every 6 hours while the app answers. Set `INTELLAGENTS_UPDATE_CHECK=off` in `.env` to stop the timed fetch. **Check for updates** and **Update now** still fetch.
+- An owner account can update from the app. The app shows no update controls in the demo, which has no updater. It also shows none until the updater polls the app once after the app starts. On Linux without lingering (`loginctl enable-linger`), the service starts only after you log in.
+- `stop` leaves the service on. `uninstall` removes it.
+- The update is blocked when you have local edits to a pulled file or local commits. The app says which.
+- If the clocks of the Docker virtual machine and the computer differ by more than 60 s (for example after a Mac sleeps), the updater looks stopped.
+- To end a stuck update, restart the service: `systemctl --user restart <project>-updater` (Linux) or `launchctl kickstart -k gui/$(id -u)/local.<project>.updater` (macOS).
+- The first update to this version runs in a terminal (`./intellagents update`), because the service does not exist before it.
+- `.env` has a sixth password, `IDB_UPDATER_PASSWORD`. Only the updater routes use it.
 
 The first `up` after an update can fill the transcript parts of stored lines once. It prints a line for each machine. Messages that you sent while the agent worked show after this step. To also store the T3 Code files of those messages, run `python3 bin/idb media-backfill` once on each machine that ran T3 Code.
 

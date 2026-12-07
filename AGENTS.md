@@ -22,7 +22,7 @@ To show the app without the user's history, run `./intellagents demo`. It uses i
 - **Private data.** Sessions can hold passwords, keys, customer data and private code. Use invented data in tests, fixtures, screenshots and bug reports. `scripts/demo/make-demo-home.py` writes invented history.
 - **Same route as the user.** Test a change through the screen or command a person uses. For a bug, reproduce it with invented data first.
 - **Layout.** `explorer/` is the Node server. `app/` is the React app and the Ask server module (`app/server`). `queries/` holds the saved SQL. `stack/` holds the ClickHouse users, the OpenTelemetry collector settings and the schema. `bin/idb` is the collector. `intellagents` and `scripts/stack.py` manage an install.
-- **Schema changes.** Put them in `stack/sql/`. `./intellagents migrate` applies every file again, so each statement must be safe to repeat. After a change to `stack/sql/mv/`, run `./intellagents rebuild`.
+- **Schema changes.** Put them in `stack/sql/`. `./intellagents migrate` applies every file again, so each statement must be safe to repeat. `./intellagents up` rebuilds the views whose definition changed. After a change to `stack/sql/mv/`, run `up`. Run `./intellagents rebuild` for a full refill.
 - **Checks.** Run the checks in [CONTRIBUTING.md](CONTRIBUTING.md) before you finish.
 - **Writing.** Use ASD-STE100 Simplified Technical English in docs, screens, messages and comments: short sentences, active voice, one instruction per sentence, one name for each thing. The `asd-ste100` skill applies the rules.
 

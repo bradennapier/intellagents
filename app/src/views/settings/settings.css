@@ -42,6 +42,20 @@
     grid-area: hooks;
   }
 
+  /* The owner's "Updates" card (UpdateSettings.tsx): one more row. Other accounts keep the areas above. */
+  .settings-grid.settings-grid-updates {
+    grid-template-areas:
+      'account account'
+      'keys tokens'
+      'keys tokens'
+      'services services'
+      'hooks hooks'
+      'updates updates';
+  }
+  .settings-updates {
+    grid-area: updates;
+  }
+
   /* A size container or a layout or paint containment makes an independent formatting context, which cannot be a subgrid: these 2 cards drop the containment of `.card`. */
   .settings-grid > :is(.settings-keys, .settings-tokens) {
     display: grid;
@@ -71,14 +85,14 @@
 }
 
 /* The body of each card: one column of text, controls and lists with one rhythm. */
-.settings-grid :is(.account-passkeys, .agent-tokens, .account-connections) {
+.settings-grid :is(.account-passkeys, .agent-tokens, .account-connections, .update-settings) {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   min-inline-size: 0;
 }
 
-.settings-grid :is(.account-passkeys, .agent-tokens, .account-connections) p {
+.settings-grid :is(.account-passkeys, .agent-tokens, .account-connections, .update-settings) p {
   margin: 0;
   max-inline-size: var(--measure);
   color: var(--fg-muted);

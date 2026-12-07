@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import {
   CableIcon,
+  CircleArrowUpIcon,
   FingerprintIcon,
   KeyRoundIcon,
   LogOutIcon,
@@ -19,6 +20,7 @@ import { AccountPasskeys } from './AccountPasskeys'
 import { AccountConnections } from './AccountConnections'
 import { AgentTokens } from './AgentTokens'
 import { HookAnalysisSettings } from './HookAnalysisSettings'
+import { UpdateSettings, useShowUpdates } from './UpdateSettings'
 
 function SignOutButton() {
   const endSession = useEndSession()
@@ -61,15 +63,20 @@ function SectionTitle({ icon: Icon, children }: { icon: LucideIcon; children: st
 
 export function SettingsPage() {
   const account = useExplorerAccount()
+  const showUpdates = useShowUpdates()
   return (
     <div className="view account-settings">
       <ViewHeader
         title="Settings"
         filters={false}
-        intro="Your account, your passkeys, your agent tokens, the services that Ask can use, and the hook analysis of this install."
+        intro={
+          showUpdates
+            ? 'Your account, your passkeys, your agent tokens, the services that Ask can use, the hook analysis and the updates of this install.'
+            : 'Your account, your passkeys, your agent tokens, the services that Ask can use, and the hook analysis of this install.'
+        }
       />
       {account.isSuccess ? (
-        <div className="settings-grid">
+        <div className={showUpdates ? 'settings-grid settings-grid-updates' : 'settings-grid'}>
           <Card
             className="settings-identity"
             title={<SectionTitle icon={UserRoundIcon}>Account</SectionTitle>}
@@ -107,6 +114,11 @@ export function SettingsPage() {
           <Card className="settings-hooks" title={<SectionTitle icon={WebhookIcon}>Hook analysis</SectionTitle>}>
             <HookAnalysisSettings accountId={account.data.id} />
           </Card>
+          {showUpdates ? (
+            <Card className="settings-updates" title={<SectionTitle icon={CircleArrowUpIcon}>Updates</SectionTitle>}>
+              <UpdateSettings />
+            </Card>
+          ) : null}
         </div>
       ) : account.isError ? (
         <p role="alert">

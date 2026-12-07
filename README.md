@@ -34,7 +34,7 @@ cd intellagents
 ./intellagents up
 ```
 
-Your browser opens. Choose a password, and your history starts to appear. Nothing leaves your computer.
+Your browser opens. Choose a password, and your history starts to appear. Your history never leaves your computer. The updater checks for new versions with `git fetch`.
 
 - **Want to look first?** Run `./intellagents demo` to open a separate copy with invented sessions.
 - **Prefer an agent?** Tell Claude Code or Codex: _"Read AGENTS.md and set up intellagents for me."_
@@ -52,7 +52,7 @@ Your browser opens. Choose a password, and your history starts to appear. Nothin
 | ⚖️ **Compare**            | Any metric grouped by project, model, tool, branch, ticket and more, and split by a second dimension.                                                                                                                       |
 | 🤖 **Ask**                | An agent that answers questions about your history with SQL and builds dashboards for you.                                                                                                                                  |
 | 📊 **Dashboards and SQL** | Save charts, write your own ClickHouse SQL, and share links to any view.                                                                                                                                                    |
-| 🔒 **Private by default** | One local account, ports on `127.0.0.1` only, and no outside service unless you connect one.                                                                                                                                |
+| 🔒 **Private by default** | One local account, ports on `127.0.0.1` only, and no outside service unless you connect one. The only other call is the update check (`git fetch`).                                                                         |
 
 ## 🖼️ Gallery
 
@@ -101,8 +101,10 @@ The filter bar at the top applies to every screen: time range, project, machine,
 2. Builds the app and starts three containers: ClickHouse, an OpenTelemetry collector and the app.
 3. Applies the database schema.
 4. Installs the collector, a small Python script that runs every 60 seconds and reads new lines from your agents' history files.
-5. Imports all your existing history in the background.
-6. Prints a one-time setup link and opens your browser.
+5. Installs the updater, a small service that checks for new versions every 6 hours.
+6. Rebuilds the views whose definition changed.
+7. Imports all your existing history in the background.
+8. Prints a one-time setup link and opens your browser.
 
 Run it again any time. It keeps your settings and data. Details: [setup and management](docs/setup.md).
 
@@ -124,7 +126,7 @@ It never:
 
 - Changes or deletes a history file.
 - Runs inside a session or slows one down.
-- Sends data to any address other than your local database.
+- Sends data to any address other than your local database. The updater, not the collector, runs `git fetch`.
 
 To collect telemetry, it adds settings to `~/.claude/settings.json` and `~/.codex/config.toml`. When a tool already sends telemetry to another address, it leaves the settings of that tool as they are and prints a note. There is one exception. When Claude Code has another address, it removes the ingest password of this install (`OTEL_EXPORTER_OTLP_HEADERS`) from the Claude Code settings. `./intellagents up --no-telemetry` skips this. Details: [the collector](docs/collector.md).
 
@@ -152,6 +154,7 @@ Then ask things like _"Which project had the most failed tests last week?"_ or _
 - All ports listen on `127.0.0.1`. Other computers on your network cannot connect.
 - The app has one account. You set its password with a one-time link. Add a passkey in **Settings**.
 - The collector sends lines only to the local database, with a password that can insert but cannot read.
+- The updater runs `git fetch` on the upstream remote of your checkout every 6 hours while the app answers. It sends no history. **Check for updates** and **Update now** also fetch. `INTELLAGENTS_UPDATE_CHECK=off` in `.env` stops the timed fetch only. An owner account can start an update on your computer. The update runs `./intellagents update` and nothing else.
 - Ask sends your question and the query results it needs to the model provider that you choose. Ask is off until you connect one.
 - When Ask is connected, the **Hooks** tab of a session sends the facts of each new hook version to that provider once: the command, the settings, the sources, the event, the matcher and the run counts. Never hook output. The script text goes only when **Settings → Hook analysis** allows it (off by default) and an owner account starts the analysis. Only an owner account can change this setting: the one account of a local install, or an account whose sign-in email is on `ownerEmails` when you use sign-in providers ([docs/sign-in.md](docs/sign-in.md)). Before the call, the server replaces literal secret values, such as header values, URL credentials and token-like strings, with `(hidden)`.
 - The collector also stores the hook settings of Claude Code and Codex and the text of each hook script (up to 128 KiB, files that look like scripts only). Ask chat and agent tokens can read this text like other stored data.
@@ -161,18 +164,18 @@ Then ask things like _"Which project had the most failed tests last week?"_ or _
 <details>
 <summary><b>🧰 Commands</b></summary>
 
-| Command                                 | What it does                                                                     |
-| --------------------------------------- | -------------------------------------------------------------------------------- |
-| `./intellagents up`                     | Start everything and import your history                                         |
-| `./intellagents demo`                   | Start a separate copy with invented sessions (`--remove` deletes it)             |
-| `./intellagents status`                 | Show the containers and the collector                                            |
-| `./intellagents open`                   | Open the app in your browser                                                     |
-| `./intellagents ask`                    | Connect Ask to a model provider                                                  |
-| `./intellagents reset-password`         | Print a new one-time link to set a new password                                  |
-| `./intellagents logs [app\|db\|ingest]` | Follow the logs                                                                  |
-| `./intellagents update`                 | Get the latest version and restart                                               |
-| `./intellagents stop`                   | Stop the containers. Your data stays.                                            |
-| `./intellagents uninstall`              | Remove the collector and the containers (`--delete-data` also deletes your data) |
+| Command                                 | What it does                                                                                  |
+| --------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `./intellagents up`                     | Start everything and import your history                                                      |
+| `./intellagents demo`                   | Start a separate copy with invented sessions (`--remove` deletes it)                          |
+| `./intellagents status`                 | Show the containers and the collector                                                         |
+| `./intellagents open`                   | Open the app in your browser                                                                  |
+| `./intellagents ask`                    | Connect Ask to a model provider                                                               |
+| `./intellagents reset-password`         | Print a new one-time link to set a new password                                               |
+| `./intellagents logs [app\|db\|ingest]` | Follow the logs                                                                               |
+| `./intellagents update`                 | Get the latest version and restart. The app has an update button for this.                    |
+| `./intellagents stop`                   | Stop the containers. Your data stays. The updater service stays on.                           |
+| `./intellagents uninstall`              | Remove the collector, the updater and the containers (`--delete-data` also deletes your data) |
 
 </details>
 
@@ -188,9 +191,12 @@ flowchart LR
     db --> app["intellagents app"]
     app --> browser["Your browser"]
     app -. "optional" .-> model["Model provider for Ask"]
+    updater["Updater service on the host"] <--> app
+    updater -- "git fetch, every 6 hours" --> remote["Upstream git remote"]
 ```
 
 - **Collector** (`bin/idb`): standard-library Python. It reads new lines and keeps an offset per file, so nothing is lost when the database is down.
+- **Updater** (`scripts/updater.py`): a service of your user (systemd or launchd). It runs `git fetch` and starts `./intellagents update` when an owner account asks. It does not fetch while the app does not answer.
 - **ClickHouse** keeps every original line in `idb.raw_lines`. Materialized views split the lines into parts, requests, agents, links and shell commands.
 - **The app** is a Node server (`explorer/`) and a React app (`app/`). Saved queries live in `queries/` as plain SQL.
 
