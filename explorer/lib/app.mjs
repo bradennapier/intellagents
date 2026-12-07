@@ -14,7 +14,6 @@ export const ROW_CAP = 10000
 const MAX_BODY = 256 * 1024
 const MAX_CHAT_BODY = 32 * 1024 * 1024
 const EXPLORER_ROOT = fileURLToPath(new URL('../', import.meta.url))
-const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url))
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -48,7 +47,7 @@ const SECURITY_HEADERS = {
  * - `style-src-attr 'unsafe-inline'`: TanStack Charts puts a `style` attribute on its root `<svg>`.
  * - Scripts stay `'self'` with Trusted Types; the `default` policy (app/src/trusted-types.ts) runs DOMPurify and defines `createHTML` only.
  * - `frame-src 'self'`: the media viewer shows a recorded PDF from `/api/media/*` in a frame (explorer/lib/media.mjs).
- * - `/api/*`, `/healthz` and the old explorer under `/classic/` keep {@link SECURITY_HEADERS}.
+ * - `/api/*` and `/healthz` keep {@link SECURITY_HEADERS}.
  */
 const APP_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; style-src-attr 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types dompurify default"
@@ -81,8 +80,6 @@ Ask the owner for an agent token. The owner creates one in Settings, Agent token
  * - The sign-in pages and a phone home-screen icon load them before a browser has a session.
  */
 const PUBLIC_ICON_PATHS = new Set(['/favicon.svg', '/favicon-32.png', '/apple-touch-icon.png'])
-/** The old vanilla explorer (`public/`). Its document uses relative asset paths, so `/classic` redirects to `/classic/`. */
-const CLASSIC_PATH = /^\/classic(?:\/|$)/
 /** Where the app lived before U5. Every path under it answers 308 ({@link appRedirectPath}). */
 const OLD_APP_PATH = /^\/app(?:\/|$)/
 
@@ -196,7 +193,6 @@ function missingTablesOf(query, error) {
  * @param {string} config.readerPassword - password of the ClickHouse user `reader`
  * @param {string} config.explorerPassword - Password for machine API clients
  * @param {string} [config.appDir] - the React app build (`app/dist`, released to `explorer/app`), served at `/`
- * @param {string} [config.publicDir] - the old explorer, served at `/classic/`
  * @param {string} [config.mediaAttachmentsDir] - the T3 Code attachment folder, read only by a preview server on the T3 machine (`IDB_T3_ATTACHMENTS_DIR`)
  * @param {() => number} [config.now] - the clock of the update rules (`Date.now` by default). Tests move it.
  * @param {string} [config.updaterKey] - `IDB_UPDATER_PASSWORD`, the key that signs the requests of the host updater. Empty: `/api/updater/*` always answers 401.
@@ -214,7 +210,6 @@ export function createApp({
   telemetry,
   aiModule = path.join(EXPLORER_ROOT, 'server-ai/ai.mjs'),
   appDir = path.join(EXPLORER_ROOT, 'app'),
-  publicDir = PUBLIC_DIR,
   log = console,
   mediaAttachmentsDir,
   now = Date.now,
@@ -444,8 +439,7 @@ export function createApp({
     if (pathname === '/robots.txt') return send(res, 200, ROBOTS_TXT, { 'Content-Type': 'text/plain; charset=utf-8' })
     if (pathname === '/llms.txt') return send(res, 200, LLMS_TXT, { 'Content-Type': 'text/markdown; charset=utf-8' })
     const isApi = API_PATH.test(pathname)
-    const isClassic = CLASSIC_PATH.test(pathname)
-    if (!isApi && !isClassic) res.setHeader('Content-Security-Policy', APP_CSP)
+    if (!isApi) res.setHeader('Content-Security-Policy', APP_CSP)
     if (
       pathname === '/auth/login' ||
       ['/auth/google', '/auth/google/client.js', '/auth/one-tap/callback'].includes(pathname) ||
@@ -497,7 +491,6 @@ export function createApp({
       return manageAgentTokens({ req, res, pathname, store: agentTokens, readJson, send })
     }
     if (pathname === UPDATE_PATH) return updates.handleUpdate(req, res)
-    if (pathname === '/classic') return send(res, 308, '', { Location: `/classic/${search}` })
     if (OLD_APP_PATH.test(pathname)) return send(res, 308, '', { Location: `${appRedirectPath(pathname)}${search}` })
     if (pathname === '/api/chat' || pathname.startsWith('/api/ai/')) return routeAi(req, res, pathname)
     if (MEDIA_PATH.test(pathname)) return handleMedia(req, res, new URL(req.url, 'http://localhost'), send, signal)
@@ -507,7 +500,6 @@ export function createApp({
         return send(res, 200, await runAdHoc(await readJson(req), signal))
       throw new HttpError(404, 'Unknown API route.')
     }
-    if (isClassic) return serveStatic(req, res, publicDir, pathname.slice('/classic/'.length), false)
     return serveStatic(req, res, appDir, pathname.slice(1), true)
   }
 

@@ -594,7 +594,7 @@
       },
       {
         "type": "text",
-        "text": "Here are the pages for that:\n\n- [Search: deploy](http://localhost:8080/search?q=deploy) opens in the app and keeps your filters.\n- [Session 3b64d766](http://localhost:8080/session/3b64d766-290b-44c6-8670-155b83b0925b) opens the transcript reader.\n- [Ask thread: cache reads](http://localhost:8080/ask?thread=demo-cache) opens that thread over this page.\n- [Compare](http://localhost:8080/classic/#/compare?metric=tokens) is in the old explorer, so it opens in a new tab.\n- [ClickHouse FINAL](https://clickhouse.com/docs/sql-reference/statements/select/from#final-modifier) is an external page.",
+        "text": "Here are the pages for that:\n\n- [Search: deploy](http://localhost:8080/search?q=deploy) opens in the app and keeps your filters.\n- [Session 3b64d766](http://localhost:8080/session/3b64d766-290b-44c6-8670-155b83b0925b) opens the transcript reader.\n- [Ask thread: cache reads](http://localhost:8080/ask?thread=demo-cache) opens that thread over this page.\n- [Compare](http://localhost:8080/compare?metric=token_parts) opens the Compare page.\n- [ClickHouse FINAL](https://clickhouse.com/docs/sql-reference/statements/select/from#final-modifier) is an external page.",
         "state": "done"
       }
     ]

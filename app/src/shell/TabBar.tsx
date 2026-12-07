@@ -1,9 +1,9 @@
 import { AccountStatus } from './AccountStatus'
 import { Link, useRouterState } from '@tanstack/react-router'
-import { EllipsisIcon, HistoryIcon, MessageSquareTextIcon } from 'lucide-react'
+import { EllipsisIcon, MessageSquareTextIcon } from 'lucide-react'
 import { setDockOpen, useDockOpen } from './agent-context'
 import { DOCK_ID } from './dock/Dock'
-import { CLASSIC_HREF, MORE_ITEMS, NAV_ITEMS, navOwner, TAB_PATHS } from './nav'
+import { MORE_ITEMS, NAV_ITEMS, navOwner, TAB_PATHS } from './nav'
 import { closeSheet, openSheet } from './sheet/Sheet'
 import { UpdateMoreRow } from './update/UpdateButton'
 
@@ -14,7 +14,7 @@ import { UpdateMoreRow } from './update/UpdateButton'
 const EXACT = { exact: true, includeSearch: false } as const
 
 /**
- * The "More" sheet: the update row (owner only), the account, the pages that have no tab, then the Classic app.
+ * The "More" sheet: the update row (owner only), the account, then the pages that have no tab.
  * - A page row tap goes to the page, and the path change closes the sheet. The update row opens the update details as the next sheet level.
  */
 function MoreList() {
@@ -40,12 +40,6 @@ function MoreList() {
             </Link>
           </li>
         ))}
-        <li>
-          <a className="sheet-row" href={CLASSIC_HREF}>
-            <HistoryIcon aria-hidden />
-            <span>Classic app</span>
-          </a>
-        </li>
       </ul>
     </nav>
   )

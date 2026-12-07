@@ -10,6 +10,7 @@ describe('session link names', () => {
       `/session/${id}`,
       `${SITE_ORIGIN}/#/session/${id}?part=p1`,
       `/app/session/${id}`,
+      `/classic/#/session/${id}`,
     ])
       expect(linkedSessionId(href)).toBe(id)
     expect(linkedSessionId('/session/root?node=subagent-1&part=p1')).toBe('subagent-1')
@@ -17,13 +18,7 @@ describe('session link names', () => {
     expect(linkedSessionId('/session/%ZZ')).toBeUndefined()
   })
   it('does not read titles for another site or a non-session destination', () => {
-    for (const href of [
-      `https://example.com/session/${id}`,
-      '/sessions',
-      '/classic/#/session/a',
-      'javascript:alert(1)',
-      '#session',
-    ])
+    for (const href of [`https://example.com/session/${id}`, '/sessions', 'javascript:alert(1)', '#session'])
       expect(linkedSessionId(href)).toBeUndefined()
   })
   it('gives real titles priority and never shows an ID fallback', () => {

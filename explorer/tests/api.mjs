@@ -200,24 +200,14 @@ describe('ClickHouse requests and answers', () => {
     }
   })
 
-  test('the app is served at / and the old explorer at /classic/, and paths cannot leave either folder', async () => {
+  test('the app is served at / and at old /classic/ links, and paths cannot leave its folder', async () => {
     const app = await start()
     const index = await call(app.base, '/')
     assert.equal(index.status, 200)
     assert.equal(index.text, APP_INDEX)
     assert.match(index.headers.get('content-type'), /text\/html/)
     assert.match(index.headers.get('content-security-policy'), /default-src 'none'/)
-    const classic = await call(app.base, '/classic/')
-    assert.equal(classic.status, 200)
-    assert.match(classic.text, /<title>intellagents<\/title>/)
-    const assets = [...classic.text.matchAll(/(?:href|src)="([^"]+\.(?:css|js))"/g)].map((m) => m[1])
-    assert.deepEqual(
-      assets,
-      ['style.css', 'core.js', 'vendor/marked.esm.js', 'vendor/chart.umd.min.js', 'app.js'],
-      'relative, so they load under /classic/',
-    )
-    for (const asset of assets) assert.equal((await call(app.base, `/classic/${asset}`)).status, 200, asset)
-    assert.match((await call(app.base, '/classic/vendor/chart.umd.min.js')).text, /Chart\.js v4\.6\.2/)
+    assert.equal((await call(app.base, '/classic/')).text, APP_INDEX, 'the app maps an old /classic/#/… link')
     for (const p of [
       '/../lib/app.mjs',
       '/%2e%2e/lib/app.mjs',
@@ -225,10 +215,6 @@ describe('ClickHouse requests and answers', () => {
       '/vendor/../../server.mjs',
       '/nope.html',
       '/%E0%A4%A',
-      '/classic/..%2flib%2fapp.mjs',
-      '/classic/%2e%2e/server.mjs',
-      '/classic/nope.html',
-      '/classic/missing',
     ]) {
       assert.equal((await call(app.base, p)).status, 404, p)
     }
