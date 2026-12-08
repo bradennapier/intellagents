@@ -62,6 +62,23 @@ LOCK = None
 """The open lock file of this process. `os.execv` closes it, so the `up` that `update` starts takes the lock again."""
 
 
+DB_CONFIG_FILES = ('stack/clickhouse/config.d/idb.xml', 'stack/clickhouse/users.d/idb.xml', 'stack/clickhouse/users.d/curator.xml')
+"""The files that compose.yaml mounts into the db container, relative to ROOT. tests/test_stack.py compares the two lists."""
+
+
+def db_config_hash():
+    """The first 16 hex digits of the SHA-256 of the DB_CONFIG_FILES. A missing file counts as empty.
+    - compose.yaml mounts each file as one file. After `git pull` writes a new file, a running container keeps the old one. `ensure()`
+      writes this value to IDB_DB_CONFIG_HASH, and compose recreates db when the value changes. The value stays the same when no file
+      changes, so `up` does not recreate db for no reason.
+    """
+    digest = hashlib.sha256()
+    for name in DB_CONFIG_FILES:
+        path = ROOT / name
+        digest.update(name.encode() + b'\0' + (path.read_bytes() if path.exists() else b'') + b'\0')
+    return digest.hexdigest()[:16]
+
+
 class Install:
     """One install: an env file and a compose project. The main install uses .env. The demo uses .env.demo."""
 
@@ -88,7 +105,8 @@ class Install:
             handle.write('\n'.join(lines) + '\n')
 
     def ensure(self):
-        """Create the env file on the first run: free ports, random passwords and the time zone. Keep every value it has."""
+        """Create the env file on the first run: free ports, random passwords and the time zone. Keep every value it has, except
+        IDB_DB_CONFIG_HASH (db_config_hash()), which follows the ClickHouse files."""
         values = self.read()
         changed = not self.env_file.exists()
         defaults = {'COMPOSE_PROJECT_NAME': self.project, 'TZ': local_time_zone(), 'ASK_BASE_URL': ''}
@@ -106,6 +124,10 @@ class Install:
             if not values.get(name):
                 values[name] = secrets.token_urlsafe(32)
                 changed = True
+        config = db_config_hash()
+        if values.get('IDB_DB_CONFIG_HASH') != config:
+            values['IDB_DB_CONFIG_HASH'] = config
+            changed = True
         orb = f"https://app.{values['COMPOSE_PROJECT_NAME']}.orb.local" if on_orbstack() else ''
         if values.get('IDB_ORBSTACK_ORIGIN', '') != orb:
             values['IDB_ORBSTACK_ORIGIN'] = orb
@@ -289,6 +311,9 @@ def start(install, build=True, step=None):
     with step(Step.MIGRATE):
         say('Applying the database schema.')
         stack.migrate(None)
+        problem = stack.row_policy_problem()
+        if problem:
+            raise SystemExit(problem)
     return values
 
 

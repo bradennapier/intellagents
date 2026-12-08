@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import history  # noqa: E402 — scripts/history.py; stack.py is also loaded by file path (tests/test_stack.py)
@@ -718,6 +719,35 @@ try {
 }
 process.exit(failed ? 1 : 0);
 '''
+
+
+USERS_FILE = ROOT / 'stack/clickhouse/users.d/idb.xml'
+"""The ClickHouse users file that compose.yaml mounts into the db container."""
+
+
+def expected_row_policies(path=USERS_FILE):
+    """{(user, database, table): filter} of each row filter in the users file: the filters of hidden projects (spec settings-onboarding M3)."""
+    users = ElementTree.parse(path).getroot().find('users')
+    return {(user.tag, database.tag, table.tag): ' '.join((table.findtext('filter') or '').split())
+            for user in users for database in user.findall('databases/*') for table in database}
+
+
+def row_policy_problem():
+    """None when the db container runs each row filter of the users file of this checkout, else the reason.
+    - A container keeps the users file that it started with, because compose.yaml mounts it as one file. `./intellagents` writes
+      IDB_DB_CONFIG_HASH, so compose recreates the container when the file changes. This check finds a container that missed it.
+    """
+    rows = sql("SELECT arrayJoin(apply_to_list) AS user, database, table, select_filter FROM system.row_policies "
+               "WHERE storage = 'users_xml'", 'JSONEachRow')
+    running = {(row['user'], row['database'], row['table']): ' '.join(row['select_filter'].split())
+               for row in map(json.loads, rows.splitlines()) if row}
+    stale = sorted(f'{user} on {database}.{table}' for (user, database, table), text in expected_row_policies().items()
+                   if running.get((user, database, table)) != text)
+    if not stale:
+        return None
+    return (f'The database does not use the hidden-project filters of stack/clickhouse/users.d/idb.xml ({len(stale)} differ, '
+            f'for example {stale[0]}). Hidden projects stay visible. In this folder, run docker compose up -d --force-recreate db '
+            'to recreate the database container (the data stays), then run ./intellagents up again.')
 
 
 def check_access(_args):

@@ -13,6 +13,9 @@ services:
       IDB_READER_PASSWORD: ${IDB_READER_PASSWORD:?Run ./intellagents up}
       IDB_AGENT_PASSWORD: ${IDB_AGENT_PASSWORD:?Run ./intellagents up}
       IDB_CURATOR_PASSWORD: ${IDB_CURATOR_PASSWORD:?Run ./intellagents up}
+      # A hash of the mounted ClickHouse files (./intellagents writes it). A single-file mount keeps the old file after git pull,
+      # so a new value makes compose recreate db, and db reads the new files.
+      IDB_DB_CONFIG_HASH: ${IDB_DB_CONFIG_HASH:-}
     volumes:
       - db-data:/var/lib/clickhouse
       # Single files, not folders: a read-only users.d folder makes the image entrypoint exit.

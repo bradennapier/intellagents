@@ -30,6 +30,34 @@ const cases: [string, SqlKind][] = [
   ['CREATE TABLE ai.project_summaries (project String) ENGINE = Memory', SqlKind.Refused],
   ['CREATE TABLE scratch.p AS SELECT * FROM ai.projects', SqlKind.Refused],
   ['INSERT INTO scratch.x SELECT project FROM ai.projects', SqlKind.Refused],
+  /** A copy of data parts skips the row filters of hidden projects. A copy of rows (INSERT … SELECT) reads through them. */
+  ['CREATE TABLE scratch.p CLONE AS idb.parts', SqlKind.Refused],
+  ['CREATE TABLE IF NOT EXISTS scratch.r CLONE AS idb.raw_lines', SqlKind.Refused],
+  ['CREATE OR REPLACE TABLE scratch.p CLONE AS idb.parts', SqlKind.Refused],
+  ['REPLACE TABLE scratch.p CLONE AS idb.parts', SqlKind.Refused],
+  ['/* note */ CREATE TABLE scratch.p CLONE AS idb.parts', SqlKind.Refused],
+  ['-- note\nCREATE TABLE scratch.p CLONE AS idb.parts', SqlKind.Refused],
+  ['(CREATE TABLE scratch.p CLONE AS idb.parts)', SqlKind.Refused],
+  ['CREATE TABLE `scratch`.`p` CLONE   AS `idb`.`parts`', SqlKind.Refused],
+  ['create table scratch.p clone as idb.parts', SqlKind.Refused],
+  ['ALTER TABLE scratch.p ATTACH PARTITION tuple() FROM idb.parts', SqlKind.Refused],
+  ['ALTER TABLE scratch.p ATTACH PARTITION ALL FROM idb.parts', SqlKind.Refused],
+  ['ALTER TABLE scratch.p REPLACE PARTITION tuple() FROM idb.parts', SqlKind.Refused],
+  ['ALTER TABLE idb.parts MOVE PARTITION tuple() TO TABLE scratch.p', SqlKind.Refused],
+  ['CREATE TABLE scratch.p AS idb.parts', SqlKind.Write],
+  ["CREATE TABLE scratch.m AS idb.parts ENGINE = Merge('idb', '^parts$')", SqlKind.Write],
+  ['INSERT INTO scratch.p SELECT * FROM idb.parts', SqlKind.Write],
+  /** A statement that changes data and names ai, idb or otel as a whole could empty ai.projects with no table name. */
+  ["TRUNCATE ALL TABLES FROM ai LIKE 'projects'", SqlKind.Refused],
+  ['TRUNCATE DATABASE ai', SqlKind.Refused],
+  ['DROP DATABASE ai', SqlKind.Refused],
+  ['DROP DATABASE IF EXISTS `idb`', SqlKind.Refused],
+  ['RENAME DATABASE ai TO scratch_ai', SqlKind.Refused],
+  ['DETACH DATABASE otel', SqlKind.Refused],
+  ["ALTER DATABASE ai MODIFY COMMENT 'x'", SqlKind.Refused],
+  ['CREATE DATABASE IF NOT EXISTS ai', SqlKind.Refused],
+  ['EXCHANGE TABLES ai.projects AND scratch.p', SqlKind.Refused],
+  ['DROP DATABASE scratch', SqlKind.Destructive],
   ['CREATE TABLE scratch.x (n UInt64) ENGINE = MergeTree ORDER BY n', SqlKind.Write],
   ['CREATE DATABASE scratch', SqlKind.Write],
   ['CREATE DATABASE IF NOT EXISTS scratch', SqlKind.Write],
@@ -92,11 +120,11 @@ const cases: [string, SqlKind][] = [
     'MODIFY COLUMN seq UInt64',
     'RENAME COLUMN seq TO n',
     'CLEAR COLUMN seq',
-    'REPLACE PARTITION 1 FROM ai.other',
-    'MOVE PARTITION 1 TO TABLE ai.other',
     "ATTACH PARTITION 'p'",
     'ADD CONSTRAINT c0 CHECK 0',
   ].map((action) => [`ALTER TABLE ai.notes ${action}`, SqlKind.Destructive] satisfies [string, SqlKind]),
+  ['ALTER TABLE ai.notes REPLACE PARTITION 1 FROM ai.other', SqlKind.Refused],
+  ['ALTER TABLE ai.notes MOVE PARTITION 1 TO TABLE ai.other', SqlKind.Refused],
   ['INSERT INTO ai.notes VALUES (1)', SqlKind.Destructive],
   ['INSERT INTO TABLE ai.notes VALUES (1)', SqlKind.Destructive],
   ['INSERT INTO "ai"."x" VALUES (1)', SqlKind.Destructive],
@@ -286,6 +314,18 @@ describe('formatter failure and quote masking', () => {
     expect(await classify(sql, db.reader)).toEqual({
       kind: SqlKind.Refused,
       reason: expect.stringMatching(/table function|engine/),
+    })
+  })
+  it.each([
+    'REPLACE TABLE scratch.p CLONE AS idb.parts',
+    'CREATE OR REPLACE TABLE scratch.p CLONE AS idb.parts',
+    'ALTER TABLE scratch.p (ATTACH PARTITION tuple() FROM idb.parts)',
+  ])('refuses a copy of data parts whatever the first token, when normalization accepts %s', async (sql) => {
+    const db = new FakeDatabase()
+    db.query.mockResolvedValueOnce({ columns: [], rows: [{ sql }], rowCount: 1, elapsedMs: 0 })
+    expect(await classify(sql, db.reader)).toEqual({
+      kind: SqlKind.Refused,
+      reason: expect.stringContaining('CLONE AS'),
     })
   })
   it('refuses more than one statement even if normalization returns both', async () => {

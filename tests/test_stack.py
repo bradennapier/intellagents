@@ -77,6 +77,28 @@ class InstallSettingsTest(unittest.TestCase):
                 cli.ROOT = saved
             self.assertEqual(first, second)
 
+    def test_the_db_config_hash_follows_the_mounted_files(self):
+        """A changed users file gives a new IDB_DB_CONFIG_HASH, so compose recreates db. No change keeps the value and db."""
+        with tempfile.TemporaryDirectory() as folder:
+            saved = cli.ROOT
+            cli.ROOT = Path(folder)
+            try:
+                users = Path(folder) / cli.DB_CONFIG_FILES[1]
+                users.parent.mkdir(parents=True)
+                users.write_text('<clickhouse/>')
+                install = self.make(folder)
+                first = install.ensure()
+                self.assertEqual(first['IDB_DB_CONFIG_HASH'], cli.db_config_hash())
+                self.assertEqual(install.ensure(), first)
+                users.write_text('<clickhouse><users/></clickhouse>')
+                second = install.ensure()
+            finally:
+                cli.ROOT = saved
+        self.assertNotEqual(second.pop('IDB_DB_CONFIG_HASH'), first.pop('IDB_DB_CONFIG_HASH'))
+        self.assertEqual(second, first)
+        self.assertIn('IDB_DB_CONFIG_HASH: ${IDB_DB_CONFIG_HASH:-}', (ROOT / 'compose.yaml').read_text())
+        self.assertEqual(sorted(cli.DB_CONFIG_FILES), sorted(re.findall(r'\./(stack/clickhouse/[^:]+):', (ROOT / 'compose.yaml').read_text())))
+
     def test_a_busy_port_is_skipped(self):
         import socket
         with socket.socket() as busy:
@@ -84,6 +106,30 @@ class InstallSettingsTest(unittest.TestCase):
             port = busy.getsockname()[1]
             self.assertNotEqual(cli.free_port(port, set()), port)
         self.assertEqual(cli.free_port(40000, {40000}), 40001)
+
+
+class RowPolicyTest(unittest.TestCase):
+    """The row filters of hidden projects (spec settings-onboarding M3): `up` stops when the db container runs other filters."""
+
+    def test_reader_and_agent_have_the_same_filters(self):
+        want = stack.expected_row_policies()
+        reader = {key[1:]: text for key, text in want.items() if key[0] == 'reader'}
+        agent = {key[1:]: text for key, text in want.items() if key[0] == 'agent'}
+        self.assertEqual(reader, agent)
+        self.assertEqual({user for user, _db, _table in want}, {'reader', 'agent'})
+        self.assertIn(('idb', 'raw_lines'), reader)
+
+    def test_a_db_container_with_other_filters_stops_up(self):
+        rows = [json.dumps({'user': user, 'database': database, 'table': table, 'select_filter': text})
+                for (user, database, table), text in stack.expected_row_policies().items()]
+        saved = stack.sql
+        try:
+            stack.sql = lambda query, fmt=None, params=None, timeout=None: '\n'.join(rows)
+            self.assertIsNone(stack.row_policy_problem())
+            stack.sql = lambda query, fmt=None, params=None, timeout=None: '\n'.join(rows[1:])
+            self.assertIn('--force-recreate db', stack.row_policy_problem())
+        finally:
+            stack.sql = saved
 
 
 class AskAddressTest(unittest.TestCase):
@@ -789,6 +835,7 @@ class StepEventsTest(TempHome):
                 order.append('use_for_stack')
         self.patch(cli.subprocess, 'run', lambda *args, **kwargs: type('Done', (), {'returncode': 0})())
         self.patch(cli.stack, 'migrate', lambda args: order.append('migrate'))
+        self.patch(cli.stack, 'row_policy_problem', lambda: order.append('row policies'))
         self.patch(cli, 'say', lambda text: None)
         self.patch(cli, 'check_docker', lambda: order.append('docker'))
         broken = Fake()
@@ -804,6 +851,12 @@ class StepEventsTest(TempHome):
                 with self.assertRaises(SystemExit):
                     cli.start(install, step=cli.Steps(True))
                 self.assertEqual(events_of(out.getvalue())[-1], {'step': 'build', 'state': 'failed', 'message': error})
-        self.assertEqual(order[:4], ['docker', 'compose', 'use_for_stack', 'migrate'])
+        self.assertEqual(order[:5], ['docker', 'compose', 'use_for_stack', 'migrate', 'row policies'])
         self.assertEqual([(e['step'], e['state']) for e in good],
                          [('build', 'running'), ('build', 'done'), ('migrate', 'running'), ('migrate', 'done')])
+        self.patch(cli, 'check_docker', lambda: None)
+        self.patch(cli.stack, 'row_policy_problem', lambda: 'The database does not use the hidden-project filters.')
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            cli.start(Fake(), step=cli.Steps(True))
+        self.assertEqual(events_of(out.getvalue())[-1],
+                         {'step': 'migrate', 'state': 'failed', 'message': 'The database does not use the hidden-project filters.'})

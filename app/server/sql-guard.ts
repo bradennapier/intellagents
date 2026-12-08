@@ -86,6 +86,20 @@ const databaseFunctions = new Set(['merge', 'loop', 'mergetreeindex', 'mergetree
 const projectSettingsTables = new Set(['projects', 'project_summaries'])
 const projectSettingsRefusal =
   'Ask can read ai.projects and ai.project_summaries, but SQL cannot change them. The owner changes project settings on the Projects page and in Settings.'
+/**
+ * The databases of the stored data. A statement that changes data and names one of them as a whole is refused (`TRUNCATE DATABASE ai`, `RENAME DATABASE ai`, `TRUNCATE ALL TABLES FROM ai`).
+ * - Such a statement could empty or move `ai.projects`, the source of the row filters of hidden projects, with no table name for {@link projectSettingsTables} to find.
+ */
+const storeDatabases = new Set(['ai', 'idb', 'otel'])
+const storeDatabaseRefusal =
+  'SQL that changes data cannot name the ai, idb or otel database as a whole. Name one table in a database outside them.'
+/**
+ * Refused because the copy reads the data parts of the source table directly, with no row filter of hidden projects (spec settings-onboarding M3).
+ * - `CREATE TABLE … CLONE AS`, and `ATTACH`, `REPLACE` or `MOVE PARTITION` with `FROM` or `TO TABLE`.
+ * - `INSERT … SELECT` and `CREATE TABLE … AS SELECT` read through the row filters, so they stay allowed.
+ */
+const partCopyRefusal =
+  'SQL cannot copy the data parts of a table (CLONE AS, or a partition with FROM or TO TABLE). Use INSERT INTO … SELECT to copy rows.'
 const threadRefusal =
   'Ask threads can be private to one account. SQL cannot use ai.threads, ai.messages, ai.stream_runs or ai.stream_chunks.'
 const databaseFunctionRefusal = `${threadRefusal} Give merge, loop, mergeTreeIndex and mergeTreeProjection a quoted database name other than ai, for example merge('idb', '^parts$').`
@@ -202,6 +216,25 @@ function namesAiTable(parts: string[], tables: ReadonlySet<string>): boolean {
   )
 }
 
+/** True when a token names a database of {@link storeDatabases} with no table: the token has no `.` before or after it. */
+function namesStoreDatabase(parts: string[]): boolean {
+  return parts.some(
+    (part, index) =>
+      storeDatabases.has(identifier(part)?.toLowerCase() ?? '') && parts[index - 1] !== '.' && parts[index + 1] !== '.',
+  )
+}
+
+/**
+ * True for a `CLONE AS` or a partition copy ({@link partCopyRefusal}). `upper` holds the tokens in upper case.
+ * - Each check looks at every token, not at the first one: `CREATE OR REPLACE TABLE … CLONE AS` and `REPLACE TABLE … CLONE AS` copy parts too.
+ * - The caller runs it only for a statement that is not a read, so a column named `clone` in a write is refused too.
+ */
+function copiesDataParts(upper: string[]): boolean {
+  if (upper.some((part, index) => part === 'CLONE' && upper[index + 1] === 'AS')) return true
+  if (!upper.includes('ALTER') || !upper.some((part) => part === 'PARTITION' || part === 'PART')) return false
+  return upper.some((part, index) => part === 'FROM' || (part === 'TO' && upper[index + 1] === 'TABLE'))
+}
+
 /** Refuses a statement that names a table of {@link threadTables} in `ai`, or can reach `ai` through a table function of {@link databaseFunctions}. Quoted strings are separate tokens and never match. */
 function threadAccess(parts: string[]): SqlClassification | null {
   if (namesAiTable(parts, threadTables)) return { kind: SqlKind.Refused, reason: threadRefusal }
@@ -278,10 +311,15 @@ export async function classify(
   if (/^(?:SELECT|WITH|SHOW|DESCRIBE|EXPLAIN)\b/i.test(text))
     return { kind: SqlKind.Read, reason: 'This statement reads data.' }
   if (namesAiTable(parts, projectSettingsTables)) return { kind: SqlKind.Refused, reason: projectSettingsRefusal }
+  if (namesStoreDatabase(parts)) return { kind: SqlKind.Refused, reason: storeDatabaseRefusal }
+  const upper = parts.map((part) => part.toUpperCase())
+  if (copiesDataParts(upper)) return { kind: SqlKind.Refused, reason: partCopyRefusal }
   if (/^CREATE\s+DATABASE\b/i.test(text)) return { kind: SqlKind.Write, reason: 'Creating a database is allowed.' }
 
-  if (parts.at(-1) === ';') parts.pop()
-  const upper = parts.map((part) => part.toUpperCase())
+  if (parts.at(-1) === ';') {
+    parts.pop()
+    upper.pop()
+  }
   let destination: ReturnType<typeof target>
   if (upper[0] === 'CREATE' && (upper[1] === 'TABLE' || upper[1] === 'VIEW')) {
     destination = target(parts, upper.slice(2, 5).join(' ') === 'IF NOT EXISTS' ? 5 : 2)
