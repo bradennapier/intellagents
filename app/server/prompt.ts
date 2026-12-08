@@ -16,6 +16,8 @@ Session fields describe the project, repository, worktree, folder, branch, machi
 Tickets found in branch or worktree names differ from ticket_mentions found in prompts.
 The stored tickets and ticket_mentions are candidates. A real ticket passes idb_project_tickets(project, tickets): a prefix from ai.projects, a hyphen, and 3 or 4 digits. Always apply it.
 PR references use owner/repo#123. Subagent records link to their parent sessions.
+ai.projects holds the settings of each project. Read it with FINAL and deleted = 0. The alias column is the name that the user gave the project. Name a project by its alias when it has one, and filter with the project column.
+The data of a project with hidden = 1 is not readable. Do not name a hidden project in an answer.
 The newest AI title takes priority over T3 Code titles, then Claude Desktop titles. Native sessions can share the current T3 title.
 When no saved title exists, use the first useful prompt.
 Metadata lines do not count as core messages. T3-only chat content is outside transcript capture.

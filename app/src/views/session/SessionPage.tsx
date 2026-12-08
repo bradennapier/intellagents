@@ -46,6 +46,22 @@ const EXACT_VIEW = { exact: true, includeSearch: true } as const
 const sessionRoute = getRouteApi('/session/$id')
 
 /**
+ * The message of a session with no rows. The row filters remove every row of a session of a hidden project (spec settings-onboarding M3), so the page asks {@link SessionQuery.Hidden} why.
+ */
+function MissingSession({ id }: { id: string }) {
+  const params = useMemo(() => ({ session: id }), [id])
+  const hidden = useSavedQuery(SessionQuery.Hidden, { params })
+  if (hidden.isPending && !hidden.missing && !hidden.catalogError) return null
+  if (Number(hidden.data?.rows[0]?.hidden) === 1)
+    return (
+      <p role="alert">
+        This session belongs to a hidden project. <Link to="/settings">Show hidden projects in Settings</Link>
+      </p>
+    )
+  return <p role="alert">No session with ID {id} is in the database.</p>
+}
+
+/**
  * The phone form of a long title (mobile/MOBILE.md "Session page" item 1): `reader-phone.css` cuts the title at 3 lines, and a "Show the title" button opens the rest.
  * - The button renders only on a phone and only when the title is longer than 3 lines. A new heading starts closed.
  */
@@ -247,7 +263,7 @@ export function SessionPage() {
           Loading the session.
         </p>
       ) : null}
-      {loaded && !root ? <p role="alert">No session with ID {id} is in the database.</p> : null}
+      {loaded && !root ? <MissingSession id={id} /> : null}
       {root && node ? (
         isWorkflow(node) ? (
           <WorkflowHeader run={node} mainLink={mainLink} />

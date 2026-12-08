@@ -74,6 +74,18 @@ const threadTables = new Set(['threads', 'messages', 'stream_runs', 'stream_chun
  * - Only a quoted database name other than ai passes: a bare name can be a `WITH` alias (`WITH 'ai' AS d … merge(d, …)`), and an expression can build "ai" (`'a' || 'i'`).
  */
 const databaseFunctions = new Set(['merge', 'loop', 'mergetreeindex', 'mergetreeprojection'])
+/**
+ * The `ai` tables of the project settings (spec settings-onboarding M3). Ask may read them. A statement that names one and does more than read is refused.
+ * - `ai.projects` is the source of the row filters of hidden projects (`stack/clickhouse/users.d/idb.xml`), so Ask must not change it.
+ * - A REVOKE on the `agent` user does not work: the server writes `ai.projects` as `agent` (`projects.ts`).
+ * <agent>
+ * - `ai.project_summaries` does not exist yet. Milestone M5 adds it. Milestone M4 adds `idb.discovered`.
+ * - Each new table that holds project data needs a row filter for `reader` and `agent` in `idb.xml`, and a case in `tests/test_hidden_projects.py`.
+ * </agent>
+ */
+const projectSettingsTables = new Set(['projects', 'project_summaries'])
+const projectSettingsRefusal =
+  'Ask can read ai.projects and ai.project_summaries, but SQL cannot change them. The owner changes project settings on the Projects page and in Settings.'
 const threadRefusal =
   'Ask threads can be private to one account. SQL cannot use ai.threads, ai.messages, ai.stream_runs or ai.stream_chunks.'
 const databaseFunctionRefusal = `${threadRefusal} Give merge, loop, mergeTreeIndex and mergeTreeProjection a quoted database name other than ai, for example merge('idb', '^parts$').`
@@ -180,16 +192,21 @@ export function maskQuotedText(sql: string): string {
   return result
 }
 
+/** True when the tokens name `ai.<table>` for a table of `tables`. Quoted strings are separate tokens and never match. */
+function namesAiTable(parts: string[], tables: ReadonlySet<string>): boolean {
+  return parts.some(
+    (part, index) =>
+      identifier(part)?.toLowerCase() === 'ai' &&
+      parts[index + 1] === '.' &&
+      tables.has(identifier(parts[index + 2])?.toLowerCase() ?? ''),
+  )
+}
+
 /** Refuses a statement that names a table of {@link threadTables} in `ai`, or can reach `ai` through a table function of {@link databaseFunctions}. Quoted strings are separate tokens and never match. */
 function threadAccess(parts: string[]): SqlClassification | null {
+  if (namesAiTable(parts, threadTables)) return { kind: SqlKind.Refused, reason: threadRefusal }
   for (const [index, part] of parts.entries()) {
     const name = identifier(part)?.toLowerCase()
-    if (
-      name === 'ai' &&
-      parts[index + 1] === '.' &&
-      threadTables.has(identifier(parts[index + 2])?.toLowerCase() ?? '')
-    )
-      return { kind: SqlKind.Refused, reason: threadRefusal }
     if (name && parts[index + 1] === '(' && databaseFunctions.has(name)) {
       const first = parts[index + 2]
       const database = first?.startsWith("'") && parts[index + 3] === ',' ? first.slice(1, -1) : undefined
@@ -260,6 +277,7 @@ export async function classify(
   if (thread) return thread
   if (/^(?:SELECT|WITH|SHOW|DESCRIBE|EXPLAIN)\b/i.test(text))
     return { kind: SqlKind.Read, reason: 'This statement reads data.' }
+  if (namesAiTable(parts, projectSettingsTables)) return { kind: SqlKind.Refused, reason: projectSettingsRefusal }
   if (/^CREATE\s+DATABASE\b/i.test(text)) return { kind: SqlKind.Write, reason: 'Creating a database is allowed.' }
 
   if (parts.at(-1) === ';') parts.pop()

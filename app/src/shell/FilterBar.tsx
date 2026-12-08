@@ -2,7 +2,8 @@ import { useNavigate } from '@tanstack/react-router'
 import { SlidersHorizontalIcon, XIcon } from 'lucide-react'
 import { type ChangeEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { type FilterValue, useEffectiveFilters, useFilterValues, useGlobalFilters } from '../data/client'
-import { formatCompact, projectName } from '../data/format'
+import { formatCompact } from '../data/format'
+import { useProjectSettings } from '../data/project-links'
 import {
   applyFilterPatch,
   DEFAULT_RANGE,
@@ -66,9 +67,12 @@ function dimensionOptions(values: readonly FilterValue[] | undefined, current: s
   return list
 }
 
-/** "storefront (479.8K parts)": the count always has its unit (audit S11). The panel foot says what a part is. */
-const optionLabel = (key: DimensionKey, option: FilterValue) => {
-  const name = key === 'project' ? projectName(option.value) : option.value
+/**
+ * "storefront (479.8K parts)": the count always has its unit (audit S11). The panel foot says what a part is.
+ * - A project shows its alias (`projectText`). The option value stays the project name.
+ */
+const optionLabel = (key: DimensionKey, option: FilterValue, projectText: (project: string) => string) => {
+  const name = key === 'project' ? projectText(option.value) : option.value
   return option.parts > 0 ? `${name} (${formatCompact(option.parts)} parts)` : name
 }
 
@@ -135,6 +139,8 @@ function DimensionSelect({
   id?: string
 }) {
   const current = filters[dimension]
+  const { labelFor } = useProjectSettings()
+  const projectText = (project: string) => labelFor(project).text
   return (
     <select
       id={id}
@@ -145,8 +151,12 @@ function DimensionSelect({
     >
       <option value="">{allLabel(dimension)}</option>
       {dimensionOptions(values, current).map((option) => (
-        <option key={option.value} value={option.value}>
-          {optionLabel(dimension, option)}
+        <option
+          key={option.value}
+          value={option.value}
+          title={dimension === 'project' ? labelFor(option.value).title : undefined}
+        >
+          {optionLabel(dimension, option, projectText)}
         </option>
       ))}
     </select>
@@ -346,7 +356,8 @@ function FilterFields({ level }: { level: InlineLevel }) {
 function PhoneFilters() {
   const filters = useGlobalFilters()
   const [open, setOpen] = useState(false)
-  const summary = filterButtonSummary(filters, projectName)
+  const { labelFor } = useProjectSettings()
+  const summary = filterButtonSummary(filters, (project) => labelFor(project).text)
   return (
     <div className="filters filters-phone">
       <button type="button" className="filter-more filter-summary" aria-haspopup="dialog" onClick={() => setOpen(true)}>
@@ -382,6 +393,7 @@ function DesktopFilterBar() {
   const formRef = useRef<HTMLFormElement>(null)
   const level = useInlineLevel(formRef)
   const panelId = useId()
+  const { labelFor } = useProjectSettings()
   const titleId = useId()
 
   /** The badge counts only the active filters that sit in the panel at this width, not the ones the bar shows inline (audit S15). */
@@ -394,7 +406,7 @@ function DesktopFilterBar() {
           : DIMENSION_KEYS.filter((key) => key !== 'project')
     return inPanel.filter((key) => filters[key as keyof GlobalFilters] !== undefined).length
   }, [filters, level])
-  const summary = level === InlineLevel.None ? filterButtonSummary(filters, projectName) : null
+  const summary = level === InlineLevel.None ? filterButtonSummary(filters, (project) => labelFor(project).text) : null
   const activeDimensions = DIMENSION_KEYS.filter((key) => key !== 'project' && filters[key])
 
   return (

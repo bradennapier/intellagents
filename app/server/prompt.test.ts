@@ -78,6 +78,9 @@ describe('session titles in the prompt', () => {
     )
     expect(coreDataNotes).toContain('When no saved title exists, use the first useful prompt.')
   })
+  it('names a project by its alias and filters by the project name (spec settings-onboarding M3)', () => {
+    expect(coreDataNotes).toContain('Name a project by its alias when it has one, and filter with the project column.')
+  })
 })
 
 describe('filters and page context in the prompt', () => {

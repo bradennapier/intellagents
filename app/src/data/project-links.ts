@@ -11,6 +11,7 @@ import {
   TICKET_ID_PLACEHOLDER,
 } from '../../shared/contract'
 import { fetchJson } from './client'
+import { NO_PROJECT_VALUE, projectName } from './format'
 
 /**
  * `GET /api/ai/projects`, `PUT` and `DELETE /api/ai/projects/<project>` (`app/server/projects.ts`).
@@ -34,6 +35,8 @@ export interface ProjectLinkSettings {
   ticket_url: string
   /** The project's detected `owner/name` repository, or `''`. {@link prLabel} compares a PR with it. */
   detected_repo: string
+  /** The display name of the project, or `''`. Use {@link projectLabel} to show a project. */
+  alias: string
 }
 
 /** The settings when the list has not loaded or failed. */
@@ -42,6 +45,7 @@ export const NO_PROJECT_SETTINGS: ProjectLinkSettings = {
   ticket_prefixes: [],
   ticket_url: '',
   detected_repo: '',
+  alias: '',
 }
 
 const PR_REF = /^([\w.-]+)\/([\w.-]+)#(\d+)$/
@@ -121,14 +125,32 @@ export function repoUrl(settings: Pick<ProjectLinkSettings, 'repo_url'>): string
 export function projectSettings(list: ProjectList | undefined, project: string): ProjectLinkSettings {
   if (!list) return NO_PROJECT_SETTINGS
   const item = list.projects.find((entry) => entry.project === project)
-  if (item) return { ...item.effective, detected_repo: item.detected_repo }
+  if (item) return { ...item.effective, detected_repo: item.detected_repo, alias: item.alias ?? '' }
   return {
     repo_url: '',
     ticket_prefixes: list.defaults.ticket_prefixes,
     ticket_url: list.defaults.ticket_url,
     detected_repo: '',
+    alias: '',
   }
 }
+
+/** The text and the tooltip of a project name. */
+export interface ProjectLabel {
+  /** The alias when the project has one, else {@link projectName}. */
+  text: string
+  /** The project name, for the `title` tooltip, when `text` is an alias. Filters and URLs always use the project name. */
+  title: string | undefined
+}
+
+/** The {@link ProjectLabel} of a project name with the `alias` of its settings. */
+export function projectLabel(project: string, alias: string): ProjectLabel {
+  return alias === '' ? { text: projectName(project), title: undefined } : { text: alias, title: projectName(project) }
+}
+
+/** The names of the hidden projects in the list. The row filters already remove their data from every query. */
+export const hiddenProjects = (list: ProjectList | undefined): string[] =>
+  list?.projects.filter((item) => item.hidden).map((item) => item.project) ?? []
 
 /** The path of one project. The "no project" row uses {@link ProjectKey.NonePath}, because a path segment cannot be empty. */
 export function projectPath(project: string): string {
@@ -149,6 +171,7 @@ export const deleteProject = (project: string): Promise<{ ok: boolean }> =>
 /**
  * The project list, loaded once per 5 minutes, and {@link projectSettings} bound to it.
  * - `settingsFor` gives {@link NO_PROJECT_SETTINGS} while the list loads or after an error, so a row renders at once without links.
+ * - `labelFor` gives the {@link projectLabel} of a project name: its alias, with the name as the tooltip.
  */
 export function useProjectSettings() {
   const result = useQuery({
@@ -159,5 +182,10 @@ export function useProjectSettings() {
   })
   const { data } = result
   const settingsFor = useCallback((project: string) => projectSettings(data, project), [data])
-  return { ...result, settingsFor }
+  const labelFor = useCallback(
+    (project: string) =>
+      projectLabel(project, projectSettings(data, project === NO_PROJECT_VALUE ? ProjectKey.None : project).alias),
+    [data],
+  )
+  return { ...result, settingsFor, labelFor }
 }

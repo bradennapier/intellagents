@@ -12,7 +12,7 @@ import {
   type TicketSettings,
 } from '../../../shared/contract'
 import { projectName } from '../../data/format'
-import { deleteProject, projectKeys, saveProject, useProjectSettings } from '../../data/project-links'
+import { deleteProject, projectKeys, projectLabel, saveProject, useProjectSettings } from '../../data/project-links'
 import { announce } from '../../shell/announce'
 import { Card } from '../../shell/Card'
 import { usePhone } from '../../shell/phone'
@@ -120,6 +120,7 @@ function EditForm({ item, defaults, onClose }: { item: ProjectItem; defaults: Ti
       saved={draftFrom(item)}
       defaults={defaults}
       repoPlaceholder={item.detected_repo_url}
+      aliasPlaceholder={projectName(item.project)}
       onSave={async (input) => {
         await writes.save(item.project, input)
         onClose()
@@ -139,7 +140,8 @@ function EditDialog({ item, defaults, onClose }: { item: ProjectItem; defaults: 
   const phone = usePhone()
   const dialogRef = useRef<HTMLDialogElement>(null)
   const titleId = useId()
-  const title = projectName(item.project)
+  const label = projectLabel(item.project, item.alias ?? '')
+  const title = label.text
 
   useLayoutEffect(() => {
     if (phone) return
@@ -160,7 +162,9 @@ function EditDialog({ item, defaults, onClose }: { item: ProjectItem; defaults: 
   return (
     <dialog ref={dialogRef} className="projects-dialog" aria-labelledby={titleId} onClose={onClose}>
       <header className="projects-dialog-head">
-        <h2 id={titleId}>{title}</h2>
+        <h2 id={titleId} title={label.title}>
+          {title}
+        </h2>
         <button
           type="button"
           className="icon-button"

@@ -150,11 +150,27 @@ function database(): FakeDatabase {
   return db
 }
 
-async function request(db: FakeDatabase, pathname: string, method: string = HttpMethod.Get, body: unknown = {}) {
-  const response = await invokeHandler(
-    (req, res) => handleRest(req, res, { pathname, method, body }, db.store, async () => [...Models]),
-    pathname,
-  )
+/** The signed-in account of a test request. The explorer sets `explorerInstallOwner` for the owner (`app/server/account.ts`). */
+const Viewer = {
+  Owner: 'owner-account',
+  Member: 'member-account',
+  /** A machine request (Basic auth): no account. */
+  Machine: '',
+} as const
+type Viewer = (typeof Viewer)[keyof typeof Viewer]
+
+async function request(
+  db: FakeDatabase,
+  pathname: string,
+  method: string = HttpMethod.Get,
+  body: unknown = {},
+  viewer: Viewer = Viewer.Owner,
+) {
+  const response = await invokeHandler((req, res) => {
+    if (viewer !== Viewer.Machine)
+      Object.assign(req, { explorerAccountId: viewer, explorerInstallOwner: viewer === Viewer.Owner })
+    return handleRest(req, res, { pathname, method, body }, db.store, async () => [...Models])
+  }, pathname)
   return { status: response.status, data: JSON.parse(response.text) as Record<string, unknown> }
 }
 
@@ -359,6 +375,49 @@ describe('Projects API', () => {
       project: ProjectKey.Defaults,
       effective: { ticket_prefixes: ['SHOP'], ticket_url: 'https://t.example/{id}' },
     })
+  })
+
+  it('lets only the owner change a project (spec settings-onboarding M3)', async () => {
+    const db = database()
+    const path = `${ApiPath.Projects}/storefront`
+    for (const method of [HttpMethod.Put, HttpMethod.Delete]) {
+      await expect(request(db, path, method, { hidden: true }, Viewer.Member)).rejects.toMatchObject({
+        status: HttpStatus.Forbidden,
+      })
+      await expect(request(db, path, method, { hidden: true }, Viewer.Machine)).rejects.toMatchObject({ status: 401 })
+    }
+    expect(db.insert).not.toHaveBeenCalled()
+    expect((await request(db, ApiPath.Projects, HttpMethod.Get, {}, Viewer.Member)).data.canChange).toBe(false)
+    expect((await request(db, ApiPath.Projects)).data.canChange).toBe(true)
+  })
+
+  it('keeps the other columns when a save changes one field, and keeps the alias on "Use the defaults"', async () => {
+    const db = database()
+    const path = `${ApiPath.Projects}/storefront`
+    const stored = () => db.tables.get(AiTable.Projects)?.find((row) => row.project === 'storefront')
+    await request(db, path, HttpMethod.Put, { ticket_prefixes: ['OPS'] })
+    await request(db, path, HttpMethod.Put, { alias: ' Shop ' })
+    const hidden = await request(db, path, HttpMethod.Put, { hidden: true })
+    expect(stored()).toMatchObject({ ticket_prefixes: ['OPS'], alias: 'Shop', hidden: 1, deleted: 0 })
+    expect(hidden.data).toMatchObject({
+      alias: 'Shop',
+      hidden: true,
+      sessions: 0,
+      hosts: [],
+      agents: [],
+      configured: true,
+    })
+    await request(db, path, HttpMethod.Delete)
+    expect(stored()).toMatchObject({ ticket_prefixes: [], alias: 'Shop', hidden: 1, deleted: 0 })
+    const listed = (await request(db, ApiPath.Projects)).data.projects as ProjectItem[]
+    expect(listed.find((item) => item.project === 'storefront')).toMatchObject({ configured: false, hidden: true })
+    await expect(request(db, path, HttpMethod.Delete)).rejects.toThrow('no own settings')
+    await expect(
+      request(db, `${ApiPath.Projects}/${encodeURIComponent(ProjectKey.Defaults)}`, HttpMethod.Put, { hidden: true }),
+    ).rejects.toThrow('cannot be hidden')
+    await expect(
+      request(db, `${ApiPath.Projects}/${encodeURIComponent(ProjectKey.NonePath)}`, HttpMethod.Put, { hidden: true }),
+    ).rejects.toThrow('cannot be hidden')
   })
 
   it('refuses a delete of the defaults, a delete with no own row, an empty name and other methods', async () => {

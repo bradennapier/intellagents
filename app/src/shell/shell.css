@@ -1850,6 +1850,15 @@ progress.spinner:indeterminate::-moz-progress-bar {
 
 /* ---------- Page header and stub cards shared by the views ---------- */
 
+/* The shell line of hidden projects (HiddenProjectsNote.tsx), above each page, with the gutter of `.view`. */
+.hidden-projects-note {
+  max-inline-size: 2200px;
+  margin: 0 auto;
+  padding: var(--space-2) var(--page-gutter) 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
 .view {
   max-inline-size: 2200px;
   margin: 0 auto;

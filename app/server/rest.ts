@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createThreadSchema, settingsInputSchemaFor } from '../shared/contract'
 import { updateScopedThreadSchema } from '../shared/threads'
-import { viewerAccount } from './account'
+import { accountId, isInstallOwner, viewerAccount } from './account'
 import { recoverSavedThread } from './chat-streams'
 import { ApiPath, HttpMethod, HttpStatus } from './constants'
 import { handleDashboards } from './dashboards-rest'
@@ -60,13 +60,21 @@ export async function handleRest(
   }
   if (pathname === ApiPath.Projects) {
     if (method === HttpMethod.Get)
-      return jsonResponse(res, await new ProjectStore(store.clients, store.telemetryReader).list())
+      return jsonResponse(res, {
+        ...(await new ProjectStore(store.clients, store.telemetryReader).list()),
+        canChange: isInstallOwner(req),
+      })
     throw new RequestError('Use GET for the project list.', HttpStatus.MethodNotAllowed)
   }
   const project = /^\/api\/ai\/projects\/([^/]+)$/.exec(pathname)
   if (project?.[1]) {
     const name = projectFromPath(project[1])
     const projects = new ProjectStore(store.clients, store.telemetryReader)
+    if (method === HttpMethod.Put || method === HttpMethod.Delete) {
+      accountId(req)
+      if (!isInstallOwner(req))
+        throw new RequestError('Only an owner account can change project settings.', HttpStatus.Forbidden)
+    }
     if (method === HttpMethod.Put)
       return jsonResponse(res, await projects.put(name, settingsInputSchemaFor(name).parse(body)))
     if (method === HttpMethod.Delete) {
