@@ -14,6 +14,8 @@ export interface QueryOptions {
   signal?: AbortSignal | undefined
   params?: Record<string, string>
   settings?: Record<string, string>
+  /** The time limit of this request. The default is {@link Limits.TimeoutMs}. */
+  timeoutMs?: number
 }
 export interface QueryResult {
   columns: ResultColumn[]
@@ -153,7 +155,7 @@ export function createClickHouseClient(
           .replace(/\0/g, '\\0'),
       )
     }
-    const timeout = AbortSignal.timeout(Limits.TimeoutMs)
+    const timeout = AbortSignal.timeout(options.timeoutMs ?? Limits.TimeoutMs)
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
     let response: Response
     let text: string

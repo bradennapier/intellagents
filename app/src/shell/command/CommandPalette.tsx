@@ -92,7 +92,7 @@ interface PaletteItem {
   look: ItemLook
   title: string
   harness?: string
-  /** The main model of a session item, for the mark of a Pi session (`HarnessMark`). */
+  /** The main model of a session item, for the vendor mark of the session (`HarnessMark`). */
   model?: string
   icon?: LucideIcon
   detail?: string

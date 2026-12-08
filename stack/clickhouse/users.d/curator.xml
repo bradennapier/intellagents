@@ -1,0 +1,25 @@
+<!--
+  The curator user: the session delete of the app (app/server/session-delete.ts) is its only client.
+  compose.yaml mounts this file read-only next to idb.xml. ClickHouse reads each file of users.d.
+  The password comes from the environment. ./intellagents up writes a random value to .env.
+-->
+<clickhouse>
+  <users>
+    <curator>
+      <password from_env="IDB_CURATOR_PASSWORD"/>
+      <!-- The app container of this stack only: ClickHouse resolves the compose service name and compares the client address. -->
+      <networks><host>app</host></networks>
+      <profile>default</profile>
+      <quota>default</quota>
+      <!-- No row filter: a delete must also reach the rows that the reader and agent filters hide. No INSERT outside the tombstone table. -->
+      <grants>
+        <query>GRANT SELECT, ALTER DELETE ON idb.*</query>
+        <query>GRANT SELECT, ALTER DELETE ON otel.*</query>
+        <query>GRANT SELECT, ALTER DELETE ON ai.*</query>
+        <query>GRANT INSERT ON idb.deleted_sessions</query>
+        <!-- The delete route lists the mutations that did not finish in its time limit. -->
+        <query>GRANT SELECT ON system.mutations</query>
+      </grants>
+    </curator>
+  </users>
+</clickhouse>

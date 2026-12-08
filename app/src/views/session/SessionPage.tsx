@@ -20,6 +20,7 @@ import { SessionHooks } from './hooks/SessionHooks'
 import { SessionMedia } from './reader/media'
 import { Reader } from './reader/Reader'
 import { parseRows } from './reader/transcript-model'
+import { SessionMenu } from './DeleteSession'
 import { SessionHeader, WorkflowHeader } from './SessionHeader'
 import { SessionSummary } from './SessionSummary'
 import { SessionTreeDrawer, TREE_BUTTON_ID, TreeButton } from './SessionTree'
@@ -112,6 +113,7 @@ function useTitleClamp(heading: string) {
  * - Session data ignores the global filters; the shell's top bar says so.
  * - The header describes the node on screen ({@link SessionHeader}, {@link WorkflowHeader}). For a node below the top, the breadcrumb links the main session.
  * - The title of the main session is the destination of the session-title morph from a list row ({@link useSharedElement}).
+ * - The title row has the session menu ({@link SessionMenu}) for an owner account. Its delete starts at the node on screen.
  */
 export function SessionPage() {
   const { id } = sessionRoute.useParams()
@@ -255,6 +257,7 @@ export function SessionPage() {
             <span>Ask about this session</span>
           </button>
         ) : null}
+        {root && node ? <SessionMenu sessionId={node.session_id} /> : null}
       </header>
       {tree.error ? <p role="alert">{tree.error.message}</p> : null}
       {!loaded && !tree.error ? (

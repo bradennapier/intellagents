@@ -44,8 +44,10 @@ import updater  # noqa: E402  (scripts/updater.py: the host updater service)
 
 COLLECTOR = ROOT / 'bin' / 'idb'
 INSTALLED_COLLECTOR = Path.home() / '.local/share/intellagents/collector'
-PASSWORDS = ('IDB_INGEST_PASSWORD', 'IDB_OTEL_PASSWORD', 'IDB_READER_PASSWORD', 'IDB_AGENT_PASSWORD', 'EXPLORER_PASSWORD', 'IDB_UPDATER_PASSWORD')
-"""`ensure()` adds each missing password, also to an older `.env`. `IDB_UPDATER_PASSWORD` signs the requests of the host updater."""
+PASSWORDS = ('IDB_INGEST_PASSWORD', 'IDB_OTEL_PASSWORD', 'IDB_READER_PASSWORD', 'IDB_AGENT_PASSWORD', 'EXPLORER_PASSWORD', 'IDB_UPDATER_PASSWORD',
+             'IDB_CURATOR_PASSWORD')
+"""`ensure()` adds each missing password, also to an older `.env`. `IDB_UPDATER_PASSWORD` signs the requests of the host updater.
+`IDB_CURATOR_PASSWORD` is the database user of the session delete (stack/clickhouse/users.d/curator.xml)."""
 SETUP_TOKEN = '/var/lib/intelligents/setup-token'
 EVENT_PREFIX = '@intellagents-event '
 """Each event line of `--events` starts with this text, and compact JSON follows (docs/specs/in-app-updater C1)."""
@@ -60,8 +62,8 @@ LOCK = None
 """The open lock file of this process. `os.execv` closes it, so the `up` that `update` starts takes the lock again."""
 
 
-DB_CONFIG_FILES = ('stack/clickhouse/config.d/idb.xml', 'stack/clickhouse/users.d/idb.xml')
-"""The files that compose.yaml mounts into the db container, relative to ROOT."""
+DB_CONFIG_FILES = ('stack/clickhouse/config.d/idb.xml', 'stack/clickhouse/users.d/idb.xml', 'stack/clickhouse/users.d/curator.xml')
+"""The files that compose.yaml mounts into the db container, relative to ROOT. tests/test_stack.py compares the two lists."""
 
 
 def db_config_hash():

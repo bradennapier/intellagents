@@ -25,14 +25,25 @@ const DEFAULTS_ROW = {
   created_at: TestTime,
   updated_at: TestTime,
 }
-/** Rows of the activity query (`idb.parts`): one per project, host, agent program and repository. */
+/** Rows of the activity query (`idb.parts`): one per project, host, agent program, repository and model. */
 const ACTIVITY = [
   {
     project: 'storefront',
     host: 'laptop',
     harness: 'claude-code',
     repo: 'acme/storefront',
-    sessions: 1300,
+    model: 'claude-opus-5-5',
+    sessions: 652,
+    first_ts: '2026-09-01T00:00:00.000Z',
+    last_ts: '2026-11-17T19:25:11.066Z',
+  },
+  {
+    project: 'storefront',
+    host: 'laptop',
+    harness: 'claude-code',
+    repo: 'acme/storefront',
+    model: 'x-ai/grok-4',
+    sessions: 648,
     first_ts: '2026-09-01T00:00:00.000Z',
     last_ts: '2026-11-17T19:25:11.066Z',
   },
@@ -41,6 +52,7 @@ const ACTIVITY = [
     host: 'laptop',
     harness: 'codex',
     repo: 'acme/storefront',
+    model: '',
     sessions: 85,
     first_ts: '2026-10-01T00:00:00.000Z',
     last_ts: '2026-11-17T10:00:00.000Z',
@@ -50,6 +62,7 @@ const ACTIVITY = [
     host: 'workstation',
     harness: 'claude-code',
     repo: 'storefront',
+    model: 'x-ai/grok-4',
     sessions: 8,
     first_ts: '2026-11-15T00:00:00.000Z',
     last_ts: '2026-11-16T00:00:00.000Z',
@@ -59,6 +72,7 @@ const ACTIVITY = [
     host: 'workstation',
     harness: 'claude-code',
     repo: '',
+    model: 'claude-sonnet-5-5',
     sessions: 419,
     first_ts: '2026-08-01T00:00:00.000Z',
     last_ts: '2026-11-17T19:26:06.312Z',
@@ -68,6 +82,7 @@ const ACTIVITY = [
     host: 'ci',
     harness: 'claude-code',
     repo: '',
+    model: '',
     sessions: 6,
     first_ts: '2026-11-16T11:00:00.000Z',
     last_ts: '2026-11-16T11:14:13.441Z',
@@ -214,7 +229,7 @@ describe('Projects API', () => {
     expect((JSON.parse(response.text) as { projects: unknown[] }).projects).toHaveLength(3)
   })
 
-  it('gives each project its machines, folders, agent programs, worktrees, branches and first activity', async () => {
+  it('gives each project its machines, folders, agent programs with their top model, worktrees, branches and first activity', async () => {
     const projects = (await request(database(), ApiPath.Projects)).data.projects as ProjectItem[]
     const monorepo = projects.find((item) => item.project === 'storefront')
     expect(monorepo).toMatchObject({
@@ -224,8 +239,8 @@ describe('Projects API', () => {
       worktrees: 3,
       branches: 4,
       agents: [
-        { harness: 'claude-code', sessions: 1308 },
-        { harness: 'codex', sessions: 85 },
+        { harness: 'claude-code', sessions: 1308, model: 'x-ai/grok-4' },
+        { harness: 'codex', sessions: 85, model: '' },
       ],
     })
     expect(monorepo?.hosts).toEqual([

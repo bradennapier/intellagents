@@ -44,7 +44,7 @@
       <quota>default</quota>
       <!-- file_progress is SQL SECURITY DEFINER: offsets and line counts only, never transcript text (idb reconcile). -->
       <!-- blobs and attachments: the files that T3 Code prompts name and the images of a cut line (stack/sql/099-media.sql). Insert only. -->
-      <grants><query>GRANT INSERT ON idb.raw_lines</query><query>GRANT SELECT ON idb.file_progress</query><query>GRANT INSERT ON idb.blobs</query><query>GRANT INSERT ON idb.attachments</query></grants>
+      <grants><query>GRANT INSERT ON idb.raw_lines</query><query>GRANT SELECT ON idb.file_progress</query><query>GRANT INSERT ON idb.blobs</query><query>GRANT INSERT ON idb.attachments</query><query>GRANT SELECT ON idb.deleted_keys</query></grants>
     </ingest>
     <otel>
       <password from_env="IDB_OTEL_PASSWORD"/>

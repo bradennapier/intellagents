@@ -10,6 +10,7 @@
  * - Focus moves into the menu only after a keyboard open (Enter, Space or ArrowDown on the trigger).
  * </agent>
  */
+import './action-menu.css'
 import { CheckIcon, type LucideIcon, MoreHorizontalIcon } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, type ToggleEvent, useId, useRef, useState } from 'react'
 import { usePhone } from '../../shell/phone'

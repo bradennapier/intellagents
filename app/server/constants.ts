@@ -22,7 +22,12 @@ export const AiTable = {
 } as const
 export type AiTable = (typeof AiTable)[keyof typeof AiTable]
 
-export const DatabaseUser = { Reader: 'reader', Agent: 'agent' } as const
+export const DatabaseUser = {
+  Reader: 'reader',
+  Agent: 'agent',
+  /** The session delete only (`session-delete.ts`, `stack/clickhouse/users.d/curator.xml`). */
+  Curator: 'curator',
+} as const
 export const MessageRole = { User: 'user', Assistant: 'assistant', System: 'system' } as const
 export const HttpMethod = { Get: 'GET', Post: 'POST', Put: 'PUT', Patch: 'PATCH', Delete: 'DELETE' } as const
 export const HttpStatus = {
@@ -57,6 +62,8 @@ export interface ServerConfig {
   clickhouseUrl: string
   readerPassword: string
   agentPassword: string
+  /** `IDB_CURATOR_PASSWORD`. Empty or missing: the session delete answers 503. */
+  curatorPassword?: string | undefined
   proxyBaseUrl: string
   proxyKeyFile: string
 }

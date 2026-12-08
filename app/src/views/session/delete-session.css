@@ -1,0 +1,154 @@
+/* The session menu and the delete dialog (`DeleteSession.tsx`). */
+
+.session-title-row:has(.session-actions) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.session-title-row .session-actions {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+/* A modal dialog. The fill, blur and edge come from the overlay surface (`shell/overlay.css`). */
+.delete-dialog {
+  box-sizing: border-box;
+  inline-size: min(40rem, calc(100dvw - 24px));
+  max-inline-size: none;
+  max-block-size: min(90dvh, 48rem);
+  margin: min(8dvh, 5rem) auto auto;
+  padding: 0;
+  --overlay-shadow: var(--glass-shine), var(--shadow-overlay);
+  border-radius: var(--radius-lg);
+  color: var(--fg);
+  overscroll-behavior: contain;
+}
+
+.delete-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: var(--scrim);
+}
+
+.delete-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+
+  & h2 {
+    margin: 0;
+    font-size: var(--text-lg);
+    font-weight: var(--weight-semibold);
+  }
+
+  & h3 {
+    margin: var(--space-2) 0 0;
+    font-size: var(--text-md);
+    font-weight: var(--weight-semibold);
+  }
+
+  & p {
+    margin: 0;
+  }
+}
+
+.delete-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding-inline-start: var(--space-5);
+}
+
+.delete-files {
+  margin: var(--space-1) 0;
+  padding-inline-start: var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.delete-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+
+  & legend {
+    padding: 0 var(--space-1);
+    font-weight: var(--weight-semibold);
+  }
+
+  & label {
+    display: flex;
+    align-items: start;
+    gap: var(--space-2);
+    overflow-wrap: anywhere;
+  }
+}
+
+.delete-note {
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--error);
+  border-radius: var(--radius-md);
+
+  & ul {
+    margin: var(--space-1) 0 0;
+    padding-inline-start: var(--space-4);
+  }
+}
+
+.delete-word-input {
+  max-inline-size: 16rem;
+  min-block-size: var(--control-h);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+}
+
+.delete-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.delete-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: var(--space-2);
+}
+
+/* The submit of this form deletes: the error color, not the accent of a primary submit (`shell.css`). */
+.delete-dialog-actions .text-button.delete-danger {
+  border-color: var(--error);
+  background: color-mix(in oklab, var(--error) 14%, var(--surface-2));
+  box-shadow: var(--edge-light);
+  color: var(--error);
+
+  &:disabled {
+    border-color: var(--border-control);
+    background: var(--surface-2);
+    color: var(--fg-subtle);
+  }
+}
+
+@media (hover: hover) {
+  .delete-dialog-actions .text-button.delete-danger:hover:not(:disabled) {
+    border-color: var(--error);
+    background: color-mix(in oklab, var(--error) 24%, var(--surface-2));
+    box-shadow: var(--edge-light);
+  }
+}
+
+@media (pointer: coarse) {
+  .delete-dialog-actions .text-button,
+  .delete-word-input {
+    min-block-size: 44px;
+  }
+}

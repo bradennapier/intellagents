@@ -524,6 +524,8 @@ export const projectAgentSchema = z.object({
   harness: z.string(),
   /** Top-level sessions of the project with this program. */
   sessions: z.number().int().nonnegative(),
+  /** The model of most of these sessions, for the mark of the program (`HarnessMark`). `''` when no session has a model. */
+  model: z.string(),
 })
 export type ProjectAgent = z.infer<typeof projectAgentSchema>
 

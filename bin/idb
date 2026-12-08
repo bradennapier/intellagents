@@ -515,6 +515,60 @@ class State:
         self.put(file_key, 0, {}, None, None)
 
 
+# ---------- deleted sessions (stack/sql/099-deleted-sessions.sql, spec settings-onboarding M6) ----------
+
+DELETED_SQL = 'SELECT session_id, file_key FROM idb.deleted_keys(host = {host:String}) FORMAT JSONEachRow'
+DELETED_REREAD = 60  # seconds. Before each file, a list older than this is read again, so a long full-history pass sees a new delete.
+# ClickHouse codes of a server with no idb.deleted_keys (a server before M6): 46 UNKNOWN_FUNCTION and 60 UNKNOWN_TABLE.
+DELETED_MISSING_CODES = ('46', '60')
+
+
+def fetch_deleted(host, password, url=None):
+    """(session IDs, file keys) that the owner deleted in the app, as the ingest user. None when the server has no idb.deleted_keys.
+    Raises for any other failure. url is the ClickHouse HTTP URL, default db_url()."""
+    query = urllib.parse.urlencode({'query': DELETED_SQL, 'param_host': host})
+    req = urllib.request.Request(f'{url or db_url()}/?{query}', headers={'Authorization': basic_auth(password)})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as response:
+            rows = [json.loads(raw) for raw in response.read().decode().splitlines() if raw]
+    except urllib.error.HTTPError as failure:
+        if (failure.headers.get('X-ClickHouse-Exception-Code') if failure.headers else None) in DELETED_MISSING_CODES:
+            return None
+        raise
+    return {row['session_id'] for row in rows if row.get('session_id')}, {row['file_key'] for row in rows if row.get('file_key')}
+
+
+class DeletedList:
+    """The sessions that the owner deleted in the app. The transcript files still hold their lines, so each path that sends data
+    checks this list: ship_file (sweep, full-history pass, resend, reconcile --fix), ship_metadata and ship_media.
+    - A row is skipped when its session, its parent session or its file key is in the list.
+    - Failure rule: when the read fails, `error` is set and the sweep sends no transcript, metadata or media. A server with no
+      idb.deleted_keys gives an empty list, so the collector sends as before."""
+
+    def __init__(self, host, password, clock=time.monotonic):
+        self.host, self.password, self.clock = host, password, clock
+        self.sessions, self.keys, self.read_at, self.error = set(), set(), None, None
+        self.refresh()
+
+    def refresh(self):
+        """Read the list when the last read is older than DELETED_REREAD. Returns False after a failed read."""
+        if self.error:
+            return False
+        if self.read_at is not None and self.clock() - self.read_at < DELETED_REREAD:
+            return True
+        try:
+            found = fetch_deleted(self.host, self.password)
+        except Exception as failure:  # noqa: BLE001 — any failure stops the sending (failure rule)
+            self.error = f'deleted list: {type(failure).__name__}: {failure}'[:300]
+            return False
+        self.sessions, self.keys = found or (set(), set())
+        self.read_at = self.clock()
+        return True
+
+    def skips(self, *session_ids, file_key=''):
+        return bool(file_key and file_key in self.keys) or any(sid and sid in self.sessions for sid in session_ids)
+
+
 # ---------- session metadata ----------
 
 def metadata_record(obj, source, session_id, thread_id='', project_root=''):
@@ -739,8 +793,9 @@ def desktop_metadata(root):
             yield path, metadata_record(obj, 'claude-desktop', sid, obj.get('sessionId') or '')
 
 
-def ship_metadata(state, host, password, post=None):
+def ship_metadata(state, host, password, post=None, deleted=None):
     """Ship each metadata or link record that is new or changed since it last shipped (its digest is in the meta table).
+    - deleted (DeletedList): a meta record of a deleted session, and a link record whose child or parent is deleted, never ship.
     - harness meta: titles and workspaces from T3 Code and Claude Desktop (idb.session_meta_mv reads them).
     - harness link: T3 Code parent links (t3_links; idb.links_mv reads them). session_id is the child, parent_session_id the parent.
     - Antigravity titles and workspaces (antigravity_metadata, source antigravity), built in their own try block.
@@ -765,6 +820,8 @@ def ship_metadata(state, host, password, post=None):
             records[(record['source'], record['session_id'])] = ('meta', path, record)
     sent = 0
     for key, (harness, path, record) in records.items():
+        if deleted and deleted.skips(*((record['child_id'], record['parent_id']) if harness == 'link' else (record['session_id'],))):
+            continue
         record['host'] = host
         body = json.dumps(record, sort_keys=True, ensure_ascii=False)
         digest = hashlib.sha256(body.encode()).hexdigest()
@@ -1476,8 +1533,9 @@ def hub_stops_media(failure):
     return failure.code in (401, 403, 404, 408, 429) or failure.code >= 500
 
 
-def ship_media(state, host, password, post=None, folder=None):
+def ship_media(state, host, password, post=None, folder=None, deleted=None):
     """Send each queued attachment: the blob once per sha256 (the blobs table of the state), then its idb.attachments row.
+    - deleted (DeletedList): a record of a deleted session or file is given up, never sent.
     - Each record is handled alone, so one bad record never blocks the records after it.
     - A file that exists but cannot be read is sent as status unreadable.
     - A network error, or an HTTP error that hub_stops_media accepts, stops the sending. The queue keeps the rest for the next sweep.
@@ -1511,6 +1569,9 @@ def ship_media(state, host, password, post=None, folder=None):
         except (ValueError, KeyError, TypeError, AttributeError) as failure:
             first_error = first_error or f'media: corrupt record: {type(failure).__name__}'
             finish(record_key, MediaQueue.GIVEN_UP)
+            continue
+        if deleted and deleted.skips(record.get('session_id', ''), file_key=record.get('file_key', '')):
+            finish(record_key, MediaQueue.GIVEN_UP, path, record)
             continue
         try:
             try:
@@ -2079,9 +2140,10 @@ def post_rows(payload, password, url=None):
 LINE_TIME_KEY = {ANTIGRAVITY: 'created_at'}
 
 
-def ship_file(harness, profile, path, file_key, state, host, password, post=None):
+def ship_file(harness, profile, path, file_key, state, host, password, post=None, deleted=None):
     """Ship the new whole lines of one file. Returns (lines, bytes). Advances the stored offset only after a 2xx, except past the
-    new lines of a Pi file when Pi drops them all (they have no row to send)."""
+    new lines of a Pi file when Pi drops them all (they have no row to send).
+    - deleted (DeletedList): the line of a deleted session is skipped with its media, and the offset moves past it."""
     post = post or post_rows
     offset, ctx, old_size, old_mtime = state.get(file_key)
     head = pi_head_hash(path) if harness == PI else ''  # read once, before the size: flush compares it again before each post
@@ -2112,7 +2174,7 @@ def ship_file(harness, profile, path, file_key, state, host, password, post=None
                                     'ts': to_ch_time(datetime.datetime.fromtimestamp(written, datetime.timezone.utc).isoformat())})
         except Exception as failure:  # noqa: BLE001 — a media failure never stops transcript capture
             state.media_errors.append(f'{file_key}: uploads: {type(failure).__name__}: {failure}'[:300])
-    batch, batch_bytes, shipped_lines, shipped_bytes = [], 0, 0, 0
+    batch, batch_bytes, shipped_lines, shipped_bytes, skipped_lines = [], 0, 0, 0, 0
     end = offset
     stopped = False
     pi_media = []  # Pi: the media of the lines in the batch, queued after its post, so that a stopped read queues nothing
@@ -2160,6 +2222,12 @@ def ship_file(harness, profile, path, file_key, state, host, password, post=None
         line_ts = to_ch_time(obj.get(LINE_TIME_KEY.get(harness, 'timestamp'))) if isinstance(obj, dict) else ''
         if line_ts:
             ctx['last_ts'] = line_ts
+        if deleted and deleted.skips(ctx.get('session_id'), ctx.get('parent_session_id'), ctx.get('parent_agent_id'), file_key=file_key):
+            end = start + len(raw)
+            if harness == PI:
+                ctx['pi_lines'] = int(ctx.get('pi_lines') or 0) + 1  # the next kept line keeps its position
+            skipped_lines += 1
+            continue
         text = raw.rstrip(b'\n')
         media = isinstance(obj, dict) and not (harness == PI and extra.get('copied')) and (
             len(text) > MAX_LINE or any(hint in raw for hint in MEDIA_HINTS) or (harness == ANTIGRAVITY and obj.get('type') == 'GENERIC'))
@@ -2200,9 +2268,10 @@ def ship_file(harness, profile, path, file_key, state, host, password, post=None
     flush()
     if stopped:
         return 0, 0
-    if shipped_lines == 0:
+    if shipped_lines == 0 or skipped_lines:
         # Pi: past the new lines when Pi drops them all. They have no row, so no post confirms them. (After a post, flush saved end.)
-        state.put(file_key, end if harness == PI else offset, {k: ctx.get(k) for k in CTX_KEYS if ctx.get(k) is not None},
+        # A skipped line of a deleted session has no row either: each line before end is sent or skipped.
+        state.put(file_key, end if harness == PI or skipped_lines else offset, {k: ctx.get(k) for k in CTX_KEYS if ctx.get(k) is not None},
                   stat.st_size, stat.st_mtime)
     return shipped_lines, shipped_bytes
 
@@ -2239,6 +2308,7 @@ def sweep(max_age_days=SWEEP_DAYS, wait=False, prepare=None):
     state = State(STATE / 'offsets.sqlite3')
     if prepare:
         prepare(state)
+    deleted = DeletedList(client['host'], password)
     skipped_marker = STATE / 'compressed_skipped'
     if ZSTD and skipped_marker.exists():
         # An earlier sweep had no compression.zstd and skipped .jsonl.zst files. The 14-day window would never visit old ones.
@@ -2248,8 +2318,12 @@ def sweep(max_age_days=SWEEP_DAYS, wait=False, prepare=None):
         max_age_days = 0  # until one full sweep of this VERSION finishes cleanly, every sweep covers all history (background priority)
     started, files, lines, size, network_error, file_errors = time.time(), 0, 0, 0, None, []
     for harness, profile, path, file_key in iter_files(max_age_days, float(client.get('codex_since') or 0)):
+        if not deleted.refresh():
+            break  # failure rule (DeletedList): send nothing more in this sweep
+        if deleted.skips(file_key=file_key):
+            continue
         try:
-            n, b = ship_file(harness, profile, path, file_key, state, client['host'], password)
+            n, b = ship_file(harness, profile, path, file_key, state, client['host'], password, deleted=deleted)
         except urllib.error.HTTPError as failure:
             # The hub answered but refused this file's rows: skip the file and keep shipping the others.
             file_errors.append(f'{file_key}: HTTP {failure.code}')
@@ -2264,9 +2338,9 @@ def sweep(max_age_days=SWEEP_DAYS, wait=False, prepare=None):
         lines += n
         size += b
     metadata = 0
-    if not network_error:
+    if not network_error and not deleted.error:
         try:
-            metadata = ship_metadata(state, client['host'], password)
+            metadata = ship_metadata(state, client['host'], password, deleted=deleted)
         except Exception as failure:
             file_errors.append(f'metadata: {type(failure).__name__}')
     hooks, hooks_error, hooks_bad = 0, None, 0
@@ -2276,13 +2350,13 @@ def sweep(max_age_days=SWEEP_DAYS, wait=False, prepare=None):
         except Exception as failure:  # noqa: BLE001 — the hook inventory never stops transcript capture
             hooks_error = f'hooks: {type(failure).__name__}'
     media, media_error = 0, None
-    if not network_error:
+    if not network_error and not deleted.error:
         try:
-            media, media_error = ship_media(state, client['host'], password)
+            media, media_error = ship_media(state, client['host'], password, deleted=deleted)
         except Exception as failure:  # noqa: BLE001 — media never stops transcript capture
             media_error = f'media: {type(failure).__name__}'
     media_error = media_error or (f'media queue: {state.media_errors[0]}' if state.media_errors else None)
-    if max_age_days == 0 and not network_error and not file_errors:
+    if max_age_days == 0 and not network_error and not file_errors and not deleted.error:
         write_private(STATE / 'history_done', VERSION + '\n')
     compressed = skipped_compressed(float(client.get('codex_since') or 0))
     if compressed:
@@ -2290,7 +2364,7 @@ def sweep(max_age_days=SWEEP_DAYS, wait=False, prepare=None):
     write_result({'metadata': metadata, 'metadata_error': agy_errors[0] if agy_errors else None, 'hooks': hooks, 'hooks_error': hooks_error, 'hooks_bad_files': hooks_bad,
                   'media': media, 'media_error': media_error, 'files': files, 'lines': lines, 'bytes': size, 'seconds': round(time.time() - started, 1), 'error': network_error,
                   'file_errors': len(file_errors), 'first_file_error': file_errors[0] if file_errors else None,
-                  'full_history': max_age_days == 0, 'compressed_skipped': compressed})
+                  'full_history': max_age_days == 0, 'compressed_skipped': compressed, 'deleted_error': deleted.error})
     return 0  # an unreachable hub is not a failure; the next run resumes
 
 
@@ -2392,8 +2466,9 @@ def fetch_progress(host, password, url=None):
     return {row['file_key']: (int(row['last_offset']), int(row['lines'])) for row in rows}
 
 
-def reconcile_check(host, password, codex_since, fetch=None):
+def reconcile_check(host, password, codex_since, fetch=None, deleted=None):
     """{class: [(file_key, detail)]} for every local transcript file (iter_files with no age limit, Codex from codex_since).
+    - deleted (DeletedList): a file of a deleted session is ok. The sweep never sends it, so its missing lines are no gap.
     Reads files only: it never writes a transcript, and it never touches a session's working folder (the sweep reads the hook
     config files there, ship_hooks)."""
     state = State(STATE / 'offsets.sqlite3')
@@ -2403,6 +2478,10 @@ def reconcile_check(host, password, codex_since, fetch=None):
     history_done = history_current()
     result = {name: [] for name in CLASSES}
     for harness, _profile, path, file_key in iter_files(0, codex_since):
+        ctx = state.get(file_key)[1] if deleted and deleted.sessions else {}
+        if deleted and deleted.skips(ctx.get('session_id'), ctx.get('parent_session_id'), ctx.get('parent_agent_id'), file_key=file_key):
+            result[OK].append((file_key, 'deleted in the app'))
+            continue
         try:
             scan, mtime = cached_scan(state, path, file_key)
         except FileNotFoundError:
@@ -2496,15 +2575,19 @@ def reconcile(args):
             if len(missing) > 10:
                 print(f'  missing   ... and {len(missing) - 10} more')
         return 1 if any(missing for _stored, missing in result.values()) else 0
+    deleted = DeletedList(host, password)
+    if deleted.error:
+        print(f'idb reconcile: the server cannot give the list of deleted sessions ({deleted.error})')
+        return 2
     try:
-        result = reconcile_check(host, password, since)
+        result = reconcile_check(host, password, since, deleted=deleted)
         gaps = [file_key for name in GAPS for file_key, _ in result[name]]
         print_reconcile(host, result, ' (before --fix)' if args.fix and gaps else '')
         if args.fix and gaps:
             # Resending is safe: raw_lines is a ReplacingMergeTree on (host, file_key, offset), so a resent line merges.
             print(f'idb reconcile --fix: resending {len(gaps)} files from offset 0')
             sweep(max_age_days=0, wait=True, prepare=lambda state: [state.reset(file_key) for file_key in gaps])
-            result = reconcile_check(host, password, since)
+            result = reconcile_check(host, password, since, deleted=deleted)
             print_reconcile(host, result, ' (after --fix)')
     except urllib.error.HTTPError as error:
         print(f'idb reconcile: the server refused the progress query (HTTP {error.code}). Apply the newest database schema (./intellagents migrate).')
