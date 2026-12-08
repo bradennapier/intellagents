@@ -3,6 +3,7 @@ import { useState } from 'react'
 import {
   CableIcon,
   CircleArrowUpIcon,
+  FileTextIcon,
   FingerprintIcon,
   FolderGit2Icon,
   KeyRoundIcon,
@@ -24,6 +25,7 @@ import { AccountConnections } from './AccountConnections'
 import { AgentTokens } from './AgentTokens'
 import { AiSettingsCards } from './AiSettings'
 import { HookAnalysisSettings } from './HookAnalysisSettings'
+import { ProjectSummariesSettings } from './ProjectSummariesSettings'
 import { ProjectVisibility } from './ProjectVisibility'
 import { UpdateSettings, useShowUpdates } from './UpdateSettings'
 
@@ -125,6 +127,12 @@ export function SettingsPage() {
             <ProjectVisibility />
           </Card>
           <AiSettingsCards accountId={account.data.id} />
+          <Card
+            className="settings-summaries"
+            title={<SectionTitle icon={FileTextIcon}>Project summaries</SectionTitle>}
+          >
+            <ProjectSummariesSettings />
+          </Card>
           <Card className="settings-hooks" title={<SectionTitle icon={WebhookIcon}>Hook analysis</SectionTitle>}>
             <HookAnalysisSettings accountId={account.data.id} />
           </Card>
