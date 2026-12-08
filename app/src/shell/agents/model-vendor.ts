@@ -1,3 +1,4 @@
+import { Harness } from '../../gallery/format'
 import { VENDOR_ICONS, VendorIconKey } from './vendor-icons'
 
 /** The vendors whose mark is the brand mark that Claude Code or Codex already shows (AgentMarks.tsx), not an icon of {@link VENDOR_ICONS}. */
@@ -12,7 +13,7 @@ export type Vendor = VendorIconKey | BrandVendor
 
 /**
  * The vendor prefix of an OpenRouter model id (`x-ai/grok-4.7` gives `x-ai`), and its mark.
- * - A prefix that is not in this list gives no mark: the session then shows the Pi mark.
+ * - A prefix that is not in this list gives no mark: the session then shows the mark of its agent program.
  */
 const BY_PREFIX: Readonly<Record<string, Vendor>> = {
   anthropic: BrandVendor.claude,
@@ -74,6 +75,25 @@ export function modelVendor(model: string): Vendor | undefined {
     return Object.hasOwn(BY_PREFIX, prefix) ? BY_PREFIX[prefix] : undefined
   }
   return BY_NAME.find(([pattern]) => pattern.test(id))?.[1]
+}
+
+/**
+ * The vendor whose models each agent program runs by default. A session on a model of this vendor keeps the program mark.
+ * - Pi and any other program have no own vendor: a known vendor of the model always shows.
+ */
+const HARNESS_VENDOR: ReadonlyMap<string, Vendor> = new Map<string, Vendor>([
+  [Harness.claude_code, BrandVendor.claude],
+  [Harness.codex, BrandVendor.openai],
+  [Harness.antigravity, VendorIconKey.gemini],
+])
+
+/**
+ * The vendor mark that a session of `harness` on `model` shows in place of the program mark.
+ * - `undefined` when the vendor of the model is not known, or is the own vendor of the program ({@link HARNESS_VENDOR}).
+ */
+export function markVendor(harness: string, model: string): Vendor | undefined {
+  const vendor = modelVendor(model)
+  return vendor === HARNESS_VENDOR.get(harness) ? undefined : vendor
 }
 
 /** The display name of a vendor, for the accessible name of its mark. */

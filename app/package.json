@@ -21,6 +21,7 @@
     "@assistant-ui/react": "0.15.38",
     "@assistant-ui/react-streamdown": "0.3.23",
     "@better-auth/passkey": "1.7.28",
+    "@lobehub/icons": "6.21.0",
     "@modelcontextprotocol/client": "2.4.0",
     "@simplewebauthn/server": "13.3.3",
     "@streamdown/cjk": "1.0.5",

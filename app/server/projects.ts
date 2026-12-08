@@ -45,6 +45,7 @@ const activityRowSchema = z.object({
   host: z.string(),
   harness: z.string(),
   repo: z.string(),
+  model: z.string(),
   sessions: z.number(),
   first_ts: z.string(),
   last_ts: z.string(),
@@ -69,17 +70,18 @@ const OWNER_REPO = /^[\w.-]+\/[\w.-]+$/
 const WORKTREE_PATH = /\/\.(?:claude\/worktrees|t3\/worktrees|worktrees)\//
 
 /**
- * Top-level sessions per project, machine, agent program and repository, with their first and last activity.
- * - A flat grouping (about 40 rows): the server sums it per project and per machine. About 25 ms for all time.
- * <agent>Reads `idb.parts` (no FINAL: count, min, max and any are safe with unmerged duplicates). Keep it this cheap: a `cwd` or `git_branch` read here doubled the time (they are plain strings of 115 MB and 42 MB), so those come from {@link FOLDERS_SQL}.</agent>
+ * Top-level sessions per project, machine, agent program, repository and model, with their first and last activity.
+ * - A flat grouping (about 40 rows without the model): the server sums it per project and per machine. About 25 ms for all time.
+ * - `model` follows the rule of `idb.sessions.model` (`stack/sql/090-views.sql`), but it also skips `<synthetic>`: it only picks the mark of a program.
+ * <agent>Reads `idb.parts` (no FINAL: count, min, max, any and anyLast are safe with unmerged duplicates). Keep it this cheap: a `cwd` or `git_branch` read here doubled the time (they are plain strings of 115 MB and 42 MB), so those come from {@link FOLDERS_SQL}.</agent>
  */
-const ACTIVITY_SQL = `SELECT project, host, harness, repo, count() AS sessions, min(first_ts) AS first_ts, max(last_ts) AS last_ts
+const ACTIVITY_SQL = `SELECT project, host, harness, repo, model, count() AS sessions, min(first_ts) AS first_ts, max(last_ts) AS last_ts
 FROM (
   SELECT session_id, anyIf(project, project != '') AS project, any(host) AS host, any(harness) AS harness, anyIf(repo, repo != '') AS repo,
-    min(ts) AS first_ts, max(ts) AS last_ts
+    anyLastIf(model, model NOT IN ('', '<synthetic>')) AS model, min(ts) AS first_ts, max(ts) AS last_ts
   FROM idb.parts WHERE session_id = root_session_id GROUP BY session_id
 )
-GROUP BY project, host, harness, repo`
+GROUP BY project, host, harness, repo, model`
 
 /**
  * Top-level sessions per project, machine, folder and "in a worktree", with their worktree and branch names.
@@ -148,10 +150,15 @@ export function projectActivity(
     const folderRows = folders.filter((row) => row.project === project)
     const repos = new Map<string, number>()
     const harnesses = new Map<string, number>()
+    const harnessModels = new Map<string, Map<string, number>>()
     const hosts = new Map<string, { sessions: number; first_ts: string; last_ts: string }>()
     for (const row of rows) {
       if (row.repo.includes('/')) add(repos, row.repo, row.sessions)
       add(harnesses, row.harness, row.sessions)
+      if (row.model !== '') {
+        const models = harnessModels.get(row.harness) ?? new Map<string, number>()
+        harnessModels.set(row.harness, add(models, row.model, row.sessions))
+      }
       const host = hosts.get(row.host) ?? { sessions: 0, first_ts: '', last_ts: '' }
       hosts.set(row.host, {
         sessions: host.sessions + row.sessions,
@@ -181,7 +188,11 @@ export function projectActivity(
       last_ts: rows.reduce((time, row) => maxTime(time, row.last_ts), ''),
       detected_repo: detected,
       hosts: hostList,
-      agents: ranked(harnesses).map(([harness, sessions]) => ({ harness, sessions })),
+      agents: ranked(harnesses).map(([harness, sessions]) => ({
+        harness,
+        sessions,
+        model: ranked(harnessModels.get(harness) ?? new Map<string, number>())[0]?.[0] ?? '',
+      })),
       worktrees: new Set(folderRows.flatMap((row) => row.worktrees)).size,
       branches: new Set(folderRows.flatMap((row) => row.branches)).size,
     })

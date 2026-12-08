@@ -52,7 +52,7 @@ export interface SessionLinkFacts {
   pendingId: string | undefined
   title: string
   harness: string
-  /** The main model of the session, for the mark of a Pi session (`HarnessMark`). `''` until the label loads. */
+  /** The main model of the session, for the vendor mark of the session (`HarnessMark`). `''` until the label loads. */
   model: string
 }
 

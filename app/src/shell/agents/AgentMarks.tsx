@@ -2,7 +2,7 @@ import './agents.css'
 import { BotIcon, WorkflowIcon } from 'lucide-react'
 import { useId } from 'react'
 import { Harness, harnessLabel, modelLabel } from '../../gallery/format'
-import { BrandVendor, modelVendor, type Vendor, vendorLabel } from './model-vendor'
+import { BrandVendor, markVendor, modelVendor, type Vendor, vendorLabel } from './model-vendor'
 import { VENDOR_ICONS } from './vendor-icons'
 
 interface MarkProps {
@@ -250,55 +250,63 @@ export function PiMark(props: MarkProps) {
 }
 
 /**
+ * Removes the `<title>` child that each `@lobehub/icons` brand component draws.
+ * - A mark has its name in `aria-label` and a `title` attribute ({@link Mark}). A `<title>` child adds a native tooltip next to the HTML tooltip of `shell/tip/text-tip.ts`, and on a decorative mark it shows the text of the brand file ("Azure" for Microsoft).
+ * - The brand component sets its children after the props, so no prop removes the `<title>`. React does not put it back: its props never change.
+ */
+const dropTitle = (svg: SVGSVGElement | null) => {
+  svg?.querySelector(':scope > title')?.remove()
+}
+
+/**
  * The mark of a model vendor ({@link modelVendor}).
  * - A {@link BrandVendor} shows the Claude or OpenAI mark, with its brand color.
- * - Any other vendor shows its one-color icon of {@link VENDOR_ICONS} in the text color.
+ * - Any other vendor shows its one-color brand component of {@link VENDOR_ICONS} in the text color.
  */
 export function VendorMark({ vendor, title, className = '' }: MarkProps & { vendor: Vendor }) {
   if (vendor === BrandVendor.claude) return <ClaudeMark className={className} {...(title ? { title } : {})} />
   if (vendor === BrandVendor.openai) return <OpenAIMark className={className} {...(title ? { title } : {})} />
-  const icon = VENDOR_ICONS[vendor]
+  const { Icon } = VENDOR_ICONS[vendor]
   return (
-    <svg
-      viewBox="0 0 24 24"
-      preserveAspectRatio="xMidYMid"
-      fill="currentColor"
-      fillRule={icon.fillRule}
+    <Icon
+      ref={dropTitle}
       className={`agent-mark agent-mark-vendor ${className}`}
       {...(title ? { role: 'img', 'aria-label': title, title } : { 'aria-hidden': true })}
-    >
-      {icon.paths.map((d) => (
-        <path key={d} d={d} />
-      ))}
-    </svg>
+    />
   )
 }
 
 /**
- * The mark of an agent program (`harness`): Claude for Claude Code, OpenAI for Codex, the color Antigravity mark for Antigravity, a neutral robot for any other program.
- * - The Claude and OpenAI marks take the brand tokens `--brand-claude` and `--brand-openai` (`ui.css`, through `.agent-mark-claude` and `.agent-mark-openai` in agents.css). The robot takes the text color.
- * - Pi runs models of many vendors: a Pi session shows the {@link VendorMark} of its `model`, else the {@link PiMark}. With a known
- *   vendor, its accessible name also names the model, for example "Pi, Grok Latest". Else the name is "Pi".
+ * The mark of an agent program (`harness`): Claude for Claude Code, OpenAI for Codex, the color Antigravity mark for Antigravity, π for Pi, a neutral robot for any other program.
+ * - The Claude and OpenAI marks take the brand tokens `--brand-claude` and `--brand-openai` (`ui.css`, through `.agent-mark-claude` and `.agent-mark-openai` in agents.css). The robot and π take the text color.
+ * - A session on a model of another vendor shows the {@link VendorMark} of that vendor ({@link markVendor}): a Claude Code session on `x-ai/grok-4` shows the Grok mark.
+ *   Its accessible name then also names the model, for example "Claude Code, Grok 4".
  */
 export function HarnessMark({ harness, title, model = '' }: { harness: string; title?: boolean; model?: string }) {
   const name = title ? harnessLabel(harness) || 'Agent' : undefined
+  const vendor = markVendor(harness, model)
+  if (vendor) {
+    const label = name ? `${name}, ${modelLabel(model) || vendorLabel(vendor)}` : undefined
+    return <VendorMark vendor={vendor} {...(label ? { title: label } : {})} />
+  }
   if (harness === Harness.claude_code) return <ClaudeMark {...(name ? { title: name } : {})} />
   if (harness === Harness.codex) return <OpenAIMark {...(name ? { title: name } : {})} />
   if (harness === Harness.antigravity) return <AntigravityMark {...(name ? { title: name } : {})} />
-  if (harness === Harness.pi) {
-    const vendor = modelVendor(model)
-    const piName = name && vendor ? `${name}, ${modelLabel(model) || vendorLabel(vendor)}` : name
-    return vendor ? (
-      <VendorMark vendor={vendor} {...(piName ? { title: piName } : {})} />
-    ) : (
-      <PiMark {...(piName ? { title: piName } : {})} />
-    )
-  }
+  if (harness === Harness.pi) return <PiMark {...(name ? { title: name } : {})} />
   return name ? (
     <BotIcon className="agent-mark" role="img" aria-label={name} />
   ) : (
     <BotIcon className="agent-mark" aria-hidden />
   )
+}
+
+/**
+ * The decorative mark of one model row: the vendor of `model`, else the {@link HarnessMark} of its agent program.
+ * - Unlike {@link HarnessMark}, a model of the program's own vendor also shows its vendor: an Antigravity row on `gemini-3-pro` shows the Gemini mark.
+ */
+export function ModelMark({ harness, model }: { harness: string; model: string }) {
+  const vendor = modelVendor(model)
+  return vendor ? <VendorMark vendor={vendor} /> : <HarnessMark harness={harness} />
 }
 
 /** The mark of the workflow segment. */

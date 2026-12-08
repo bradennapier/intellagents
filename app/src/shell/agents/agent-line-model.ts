@@ -22,9 +22,17 @@ export interface MainSegment {
   otherRequests: number
 }
 
+/** One agent program of an {@link AgentsSegment}. */
+export interface AgentProgram {
+  harness: string
+  nodes: number
+  /** The named model of most nodes of the program, for its mark. `''` when no node has a named model. */
+  model: string
+}
+
 export interface AgentsSegment {
   kind: typeof SegmentKind.Agents
-  programs: readonly { harness: string; nodes: number }[]
+  programs: readonly AgentProgram[]
   /** Subagent and delegated nodes in the session family. */
   nodes: number
   fresh_tokens: number
@@ -74,9 +82,21 @@ export function agentSegments(card: SessionCard): AgentSegment[] {
       .reduce((total, use) => total + use.requests, 0),
   }
   const groups = card.agents.filter((group) => group.kind !== AgentKind.WorkflowAgent && group.nodes > 0)
-  const byProgram = new Map<string, number>()
-  for (const group of groups) byProgram.set(group.harness, (byProgram.get(group.harness) ?? 0) + group.nodes)
-  const programs = Array.from(byProgram, ([harness, nodes]) => ({ harness, nodes })).sort((a, b) => b.nodes - a.nodes)
+  const byProgram = new Map<string, { nodes: number; models: Map<string, number> }>()
+  for (const group of groups) {
+    const program = byProgram.get(group.harness) ?? { nodes: 0, models: new Map<string, number>() }
+    program.nodes += group.nodes
+    if (isNamedModel(group.model)) program.models.set(group.model, (program.models.get(group.model) ?? 0) + group.nodes)
+    byProgram.set(group.harness, program)
+  }
+  /** A tie keeps the model of the group with more fresh tokens: the groups come most fresh tokens first. */
+  const topModel = (models: Map<string, number>): string =>
+    [...models].reduce<[string, number]>((top, entry) => (entry[1] > top[1] ? entry : top), ['', 0])[0]
+  const programs = Array.from(byProgram, ([harness, { nodes, models }]): AgentProgram => ({
+    harness,
+    nodes,
+    model: topModel(models),
+  })).sort((a, b) => b.nodes - a.nodes)
   const agents: AgentsSegment[] = groups.length
     ? [
         {
