@@ -57,7 +57,7 @@ export const HOOK_NOT_VISIBLE = 'This hook has no active source that you can see
  * The hook key of an `idb.hooks` row (`stack/sql/103-hook-keys.sql`). The matcher and the `if` rule are not in it.
  * <agent>`queries/hook_inventory.sql` uses the same call. Change both together.</agent>
  */
-export const HOOK_KEY_SQL = `idb_hook_key(agent, event, command, JSONExtractRaw(handler, 'args'), script_status, script_sha256)`
+export const HOOK_KEY_SQL = `idb_hook_key(agent, event, handler_type, command, handler, script_status, script_sha256)`
 
 /** The hook versions with an active source that `reader` can see. Read as `reader`, so the row filter of hidden projects applies. */
 const VISIBLE_VERSIONS_SQL = 'SELECT version_id FROM idb.hook_sources FINAL WHERE active = 1'
