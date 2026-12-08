@@ -18,6 +18,7 @@ const NO_KEY = 'no-key'
  * - `provider` `anthropic`: the Anthropic Messages API at `baseURL`, with the key as an API key.
  * - Any other provider: the OpenAI-compatible chat completions API at `baseURL/v1`.
  * - An empty `apiKey` (a provider with no key): no `x-api-key` or `Authorization` header.
+ * - A redirect fails the call: fetch keeps `x-api-key` on a redirect to another origin, so the key must not follow one.
  */
 export function createTextAdapter(
   model: { id: string; provider: string },
@@ -29,10 +30,12 @@ export function createTextAdapter(
     ? extendAdapter(createAnthropicChat, customModels)(model.id, apiKey, {
         baseURL: connection.baseURL,
         auth: 'api-key',
+        fetchOptions: { redirect: 'error' },
         ...(!connection.apiKey && { defaultHeaders: { 'x-api-key': null } }),
       })
     : extendAdapter(createOpenaiChatCompletions, customModels)(model.id, apiKey, {
         baseURL: connection.baseURL + '/v1',
+        fetchOptions: { redirect: 'error' },
         ...(!connection.apiKey && { defaultHeaders: { Authorization: null } }),
       })
 }

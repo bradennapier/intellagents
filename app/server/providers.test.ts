@@ -1,4 +1,5 @@
 /** The provider store and routes, the key rules, the test call and CLIProxyAPI detection, with local fake providers. @packageDocumentation */
+import { randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,14 +10,25 @@ import {
   AiFeature,
   DetectStatus,
   NO_FEATURE_MODELS,
+  PROVIDER_PROBLEM_TEXT,
   ProviderKind,
   ProviderPath,
+  ProviderProblem,
   providersAnswerSchema,
 } from '../shared/providers'
 import * as clickhouse from './clickhouse'
 import { ApiPath, HttpMethod } from './constants'
+import { jsonResponse, RequestError } from './errors'
 import { handleAi, HOOK_MODEL_NOT_SET } from './entry'
-import { detectCliProxy, normalizeBase, providerStore } from './providers'
+import { listModels } from './models'
+import {
+  detectCliProxy,
+  handleProviders,
+  normalizeBase,
+  providerConnections,
+  ProviderStore,
+  providerStore,
+} from './providers'
 import { FakeDatabase, invokeHandler, result } from './test-support'
 
 const directory = mkdtempSync(join(tmpdir(), 'ask-providers-'))
@@ -87,11 +99,11 @@ afterAll(async () => {
   rmSync(directory, { recursive: true, force: true })
 })
 
-function call(path: string, method: string, body?: unknown, owner = true) {
+function call(path: string, method: string, body?: unknown, owner = true, settings = config) {
   return invokeHandler((req, res) => {
     req.method = method
     Object.assign(req, { explorerAccountId: owner ? 'owner' : 'member', explorerInstallOwner: owner })
-    return handleAi(req, res, { pathname: path, method, body, config, log: console })
+    return handleAi(req, res, { pathname: path, method, body, config: settings, log: console })
   }, path)
 }
 const read = async () => providersAnswerSchema.parse(JSON.parse((await call(ProviderPath.List, HttpMethod.Get)).text))
@@ -216,6 +228,31 @@ describe('the provider routes', () => {
     expect((await read()).features).toEqual({ ...features, [AiFeature.HookAnalysis]: null })
   })
 
+  it('reads a feature of a removed provider as none, and saves the other features', async () => {
+    const before = await read()
+    await call(ProviderPath.Features, HttpMethod.Put, {
+      ...before.features,
+      [AiFeature.ProjectSummaries]: { provider: 'installer', model: 'claude-opus-5-5' },
+    })
+    const removed = { ...config, proxyBaseUrl: '' }
+    const after = providersAnswerSchema.parse(
+      JSON.parse((await call(ProviderPath.List, HttpMethod.Get, undefined, true, removed)).text),
+    )
+    expect(after.features).toEqual({ ...before.features, [AiFeature.ProjectSummaries]: null })
+    const saved = await call(
+      ProviderPath.Features,
+      HttpMethod.Put,
+      { ...after.features, [AiFeature.SessionNotes]: before.features[AiFeature.Ask] },
+      true,
+      removed,
+    )
+    expect(saved.status).toBe(200)
+    expect((await read()).features).toEqual({
+      ...before.features,
+      [AiFeature.SessionNotes]: before.features[AiFeature.Ask],
+    })
+  })
+
   it('runs hook analysis only with its assigned model', async () => {
     const db = new FakeDatabase()
     db.queryResult = result([])
@@ -261,7 +298,16 @@ describe('the address rules and CLIProxyAPI detection', () => {
     expect(normalizeBase('http://127.0.0.1/api')).toBe('http://host.docker.internal/api')
     expect(normalizeBase('http://[::1]:11434')).toBe('http://host.docker.internal:11434')
     expect(normalizeBase('https://openrouter.ai/api')).toBe('https://openrouter.ai/api')
-    expect(() => normalizeBase('ftp://example.invalid')).toThrow('base address')
+    for (const local of [
+      'HTTP://LOCALHOST:11434',
+      'http://localhost.:11434',
+      'http://0.0.0.0:11434',
+      'http://127.0.0.2:11434',
+      'http://[::ffff:127.0.0.1]:11434',
+    ])
+      expect(normalizeBase(local)).toBe('http://host.docker.internal:11434')
+    for (const bad of ['', 'ftp://example.invalid', 'http://db:8123/#', 'http://db:8123/play?', 'http://db:8123/?a=1'])
+      expect(() => normalizeBase(bad)).toThrow('base address')
     vi.stubEnv('ASK_LOCAL_HOST', '127.0.0.1')
   })
 
@@ -274,5 +320,86 @@ describe('the address rules and CLIProxyAPI detection', () => {
     expect(await detectCliProxy('wrong-test-key-0000', locked.base)).toEqual({ status: DetectStatus.KeyRequired })
     expect(await detectCliProxy(cliproxyKey, locked.base)).toEqual({ status: DetectStatus.Found, models: 1 })
     expect(await detectCliProxy('', closedBase)).toEqual({ status: DetectStatus.NotFound })
+  })
+})
+
+describe('a stored provider that the server cannot read', () => {
+  it('leaves the row out of Ask, shows it in Settings, and still changes or deletes it', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'ask-providers-key-'))
+    const before = new ProviderStore(folder)
+    const lost = before.create({
+      name: 'Router',
+      kind: ProviderKind.OpenAiCompatible,
+      baseUrl: router.base,
+      key: routerKey,
+    })
+    const odd = before.create({ name: 'Odd', kind: ProviderKind.OpenAiCompatible, baseUrl: local.base, key: '' })
+    before.db.prepare('UPDATE providers SET kind=? WHERE id=?').run('unknown-format', odd.id)
+    before.db.close()
+    writeFileSync(join(folder, 'encryption.key'), randomBytes(32))
+    const after = new ProviderStore(folder)
+    const route = (path: string, method: string, body?: unknown) =>
+      invokeHandler(async (req, res) => {
+        req.method = method
+        Object.assign(req, { explorerAccountId: 'owner', explorerInstallOwner: true })
+        try {
+          await handleProviders(req, res, { pathname: path, method, body, config }, after)
+        } catch (error) {
+          if (!(error instanceof RequestError)) throw error
+          jsonResponse(res, { error: error.message }, error.status)
+        }
+      }, path)
+    try {
+      const log = { warn: vi.fn() }
+      const connections = await providerConnections(config, after, log)
+      expect(connections.map((connection) => connection.id)).toEqual(['installer'])
+      expect((await listModels(connections)).map((model) => model.id)).toEqual(['claude-opus-5-5'])
+      expect(log.warn.mock.calls).toEqual([
+        ['A stored model provider cannot be read.', lost.id, ProviderProblem.Key],
+        ['A stored model provider cannot be read.', odd.id, ProviderProblem.Kind],
+      ])
+      const listed = await route(ProviderPath.List, HttpMethod.Get)
+      expect(listed.status).toBe(200)
+      expect(providersAnswerSchema.parse(JSON.parse(listed.text)).providers.slice(1)).toEqual([
+        {
+          id: lost.id,
+          name: 'Router',
+          kind: ProviderKind.OpenAiCompatible,
+          hasKey: true,
+          keyEnd: '',
+          readOnly: false,
+          problem: ProviderProblem.Key,
+        },
+        {
+          id: odd.id,
+          name: 'Odd',
+          kind: ProviderKind.OpenAiCompatible,
+          hasKey: false,
+          keyEnd: '',
+          baseUrl: local.base,
+          readOnly: false,
+          problem: ProviderProblem.Kind,
+        },
+      ])
+      for (const secret of secrets()) expect(listed.text).not.toContain(secret)
+      const noKey = await route(`${ProviderPath.List}/${lost.id}`, HttpMethod.Put, {
+        name: 'Router',
+        kind: ProviderKind.OpenAiCompatible,
+        baseUrl: '',
+      })
+      expect(JSON.parse(noKey.text).error).toBe(`${PROVIDER_PROBLEM_TEXT[ProviderProblem.Key]} Nothing is saved.`)
+      const fixed = await route(`${ProviderPath.List}/${odd.id}`, HttpMethod.Put, {
+        name: 'Odd',
+        kind: ProviderKind.OpenAiCompatible,
+        baseUrl: '',
+      })
+      expect(fixed.status).toBe(200)
+      expect(after.get(odd.id)?.problem).toBeUndefined()
+      expect((await route(`${ProviderPath.List}/${lost.id}`, HttpMethod.Delete)).status).toBe(200)
+      expect(after.exists(lost.id)).toBe(false)
+    } finally {
+      after.db.close()
+      rmSync(folder, { recursive: true, force: true })
+    }
   })
 })

@@ -14,7 +14,7 @@ import { handleHooks } from './hooks'
 import { handleLinearIssue } from './linear'
 import { handleMcp } from './mcp'
 import { listModels, resolveModel } from './models'
-import { handleProviders, providerConnections, providerStore } from './providers'
+import { featureModel, handleProviders, providerConnections } from './providers'
 import { handleRest } from './rest'
 import { curatorClient, handleSessionDelete } from './session-delete'
 import { AiStore } from './store'
@@ -35,7 +35,7 @@ export async function handleAi(
   const telemetryReader =
     ctx.config.telemetry && createClickHouseClient({ ...ctx.config.telemetry, user: DatabaseUser.Reader })
   const store = new AiStore(createClients(ctx.config), telemetryReader)
-  const connections = () => providerConnections(ctx.config)
+  const connections = () => providerConnections(ctx.config, undefined, ctx.log)
   try {
     if (ctx.pathname === SETTINGS_PATH) {
       const owner = connectorOwner(req)
@@ -75,7 +75,7 @@ export async function handleAi(
         telemetry: store.telemetryReader,
         agent: store.clients.agent,
         model: async () => {
-          const choice = providerStore().feature(AiFeature.HookAnalysis)
+          const choice = await featureModel(ctx.config, AiFeature.HookAnalysis)
           if (!choice) throw new RequestError(HOOK_MODEL_NOT_SET, HttpStatus.Conflict)
           const { info, adapter } = await resolveModel(choice, await connections())
           return { id: info.id, adapter }
@@ -86,7 +86,7 @@ export async function handleAi(
       return
     } else if (!(await handleProviders(req, res, ctx))) {
       await handleRest(req, res, ctx, store, async () =>
-        listModels(await connections(), providerStore().feature(AiFeature.Ask), ctx.log),
+        listModels(await connections(), await featureModel(ctx.config, AiFeature.Ask), ctx.log),
       )
     }
   } catch (error) {

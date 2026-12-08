@@ -1,5 +1,7 @@
 /** Check the proxy URLs, credentials, and wire formats with local HTTP fixtures. @packageDocumentation */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { readFile } from 'node:fs/promises'
 import { chat } from '@tanstack/ai'
 import { ProviderKind } from '../shared/providers'
@@ -274,4 +276,43 @@ describe('the adapter of each provider kind', () => {
       status: 409,
     })
   })
+})
+
+describe('a redirect of a model call', () => {
+  it('fails the call, so the key does not go to the redirect target', async () => {
+    const target: string[] = []
+    const elsewhere = createServer((req, res) => {
+      target.push(`${req.method} ${req.url} ${req.headers['x-api-key'] ?? req.headers.authorization ?? ''}`)
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end('data: [DONE]\n\n')
+    })
+    await new Promise<void>((resolve) => elsewhere.listen(0, '127.0.0.1', resolve))
+    const elsewherePort = (elsewhere.address() as AddressInfo).port
+    const provider = createServer((req, res) => {
+      if (req.method === 'GET')
+        return void res
+          .writeHead(200, { 'Content-Type': 'application/json' })
+          .end(JSON.stringify({ data: [{ id: 'gpt-6.1-sol' }, { id: 'claude-opus-5-5', owned_by: 'anthropic' }] }))
+      res.writeHead(307, { Location: `http://127.0.0.1:${elsewherePort}${req.url}` }).end()
+    })
+    await new Promise<void>((resolve) => provider.listen(0, '127.0.0.1', resolve))
+    const connection: ProviderConnection = {
+      id: 'redirecting',
+      name: 'Redirecting',
+      kind: ProviderKind.OpenAiCompatible,
+      baseURL: `http://127.0.0.1:${(provider.address() as AddressInfo).port}`,
+      apiKey: 'redirect-test-key',
+    }
+    try {
+      for (const model of ['gpt-6.1-sol', 'claude-opus-5-5']) {
+        const { adapter } = await resolveModel({ provider: 'redirecting', model }, [connection])
+        const types: string[] = []
+        for await (const chunk of chat({ adapter, messages: [{ role: 'user', content: 'Hi.' }], threadId: 'thread-1' }))
+          types.push(chunk.type)
+        expect(types).toContain('RUN_ERROR')
+      }
+      expect(target).toEqual([])
+    } finally {
+      await Promise.all([provider, elsewhere].map((server) => new Promise((resolve) => server.close(resolve))))
+    }
+  }, 30_000)
 })

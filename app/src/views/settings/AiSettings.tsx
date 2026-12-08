@@ -18,6 +18,8 @@ import {
   type FeatureModels,
   KeyRule,
   PROVIDER_PRESETS,
+  PROVIDER_PROBLEM_TEXT,
+  ProviderProblem,
   ProviderKind,
   ProviderPath,
   ProviderPreset,
@@ -172,6 +174,7 @@ function AiProviders({ accountId, answer }: { accountId: string; answer: Provide
                   {KIND_LABEL[provider.kind]}. {keyText(provider)}.
                 </small>
                 {provider.baseUrl ? <small>{provider.baseUrl}</small> : null}
+                {provider.problem ? <small role="alert">{PROVIDER_PROBLEM_TEXT[provider.problem]}</small> : null}
                 {provider.readOnly ? (
                   <small>
                     Change it with <code>./intellagents ask</code>.
@@ -270,7 +273,8 @@ function ProviderDialog({
   const result = cliproxy && typeof detect === 'object' ? detect : null
   const found = result?.status === DetectStatus.Found
   const needsKey = result?.status === DetectStatus.KeyRequired
-  const keyRule = provider ? KeyRule.Optional : needsKey ? KeyRule.Required : info.key
+  const keyLost = provider?.problem === ProviderProblem.Key
+  const keyRule = keyLost || needsKey ? KeyRule.Required : provider ? KeyRule.Optional : info.key
   const title = provider ? `Edit ${provider.name}` : 'Add provider'
 
   useLayoutEffect(() => {
@@ -339,8 +343,9 @@ function ProviderDialog({
     }
   }
 
-  const keyHelp =
-    provider?.hasKey && provider.keyEnd
+  const keyHelp = keyLost
+    ? PROVIDER_PROBLEM_TEXT[ProviderProblem.Key]
+    : provider?.hasKey && provider.keyEnd
       ? `Leave it empty to keep the key ending in ${provider.keyEnd}.`
       : provider?.hasKey
         ? 'Leave it empty to keep the saved key.'
@@ -476,8 +481,8 @@ function ProviderDialog({
               name="key"
               type="password"
               value={key}
-              required={keyRule === KeyRule.Required && !provider?.hasKey}
-              autoComplete="off"
+              required={keyRule === KeyRule.Required && (!provider?.hasKey || keyLost)}
+              autoComplete="new-password"
               spellCheck={false}
               aria-describedby={keyHelp ? `${id}-key-help` : undefined}
               onChange={(event) => setKey(event.target.value)}

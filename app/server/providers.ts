@@ -22,6 +22,8 @@ import {
   INSTALLER_PROVIDER,
   type ModelChoice,
   NO_FEATURE_MODELS,
+  PROVIDER_PROBLEM_TEXT,
+  ProviderProblem,
   providerInputSchema,
   ProviderKind,
   ProviderPath,
@@ -38,38 +40,40 @@ import { catalogRows, installerConnection, requestCatalog, type ProviderConnecti
 interface StoredProvider {
   id: string
   name: string
+  /** {@link ProviderKind.OpenAiCompatible} when the stored kind is not known ({@link ProviderProblem.Kind}). */
   kind: ProviderKind
   /** The normalized base address ({@link normalizeBase}). */
   baseUrl: string
-  /** Empty for a provider with no key. */
+  /** Empty for a provider with no key, and for a key that does not decrypt. */
   key: string
+  /** Set when the server cannot use the row. {@link providerConnections} leaves such a row out. */
+  problem?: ProviderProblem
 }
 
 const kindSchema = z.enum(ProviderKind)
 const BAD_ADDRESS =
-  'Enter a base address that starts with http:// or https://, with no user name, password or query. For example https://openrouter.ai/api.'
+  'Enter a base address that starts with http:// or https://, with no user name, password, query or #. For example https://openrouter.ai/api.'
+/** The host names of the computer itself: `localhost`, `localhost.`, `0.0.0.0`, `127.0.0.0/8`, `[::1]` and `127.0.0.0/8` mapped to IPv6, in the form that `URL` gives. */
+const LOOPBACK = /^(localhost\.?|0\.0\.0\.0|127(\.\d{1,3}){3}|\[::1\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\])$/
 
 /**
- * The address as the app container sees it: in a container, `localhost` is the container itself.
- * - The rule of `container_address` in `./intellagents`.
+ * The address as the app container sees it: in a container, a loopback host is the container itself.
+ * - The rule of `container_address` in `./intellagents`, for every loopback host name and in any case.
  * - `ASK_LOCAL_HOST` replaces `host.docker.internal`, for a server that runs outside Docker.
  */
 export function containerAddress(base: string): string {
-  const host = process.env.ASK_LOCAL_HOST || 'host.docker.internal'
-  return base.replace(/^(https?:\/\/)(localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/, `$1${host}`)
+  const url = URL.parse(base)
+  if (!url || !LOOPBACK.test(url.hostname)) return base
+  url.hostname = process.env.ASK_LOCAL_HOST || 'host.docker.internal'
+  return url.href.replace(/\/+$/, '')
 }
 
 /** The stored form of a base address: no `/` or `/v1` at the end, and {@link containerAddress}. Another form gets 400. */
 export function normalizeBase(input: string): string {
   let base = input.trim().replace(/\/+$/, '')
   if (base.endsWith('/v1')) base = base.slice(0, -3).replace(/\/+$/, '')
-  let url: URL
-  try {
-    url = new URL(base)
-  } catch {
-    throw new RequestError(BAD_ADDRESS)
-  }
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash)
+  const url = /[?#]/.test(base) ? null : URL.parse(base)
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password)
     throw new RequestError(BAD_ADDRESS)
   return containerAddress(base)
 }
@@ -103,14 +107,24 @@ export class ProviderStore {
     decipher.setAuthTag(value.subarray(12, 28))
     return Buffer.concat([decipher.update(value.subarray(28)), decipher.final()]).toString('utf8')
   }
+  /** One row. It never throws for a key that does not decrypt or an unknown kind: it sets `problem`. */
   private provider(row: Record<string, unknown>): StoredProvider {
     const id = String(row.id)
+    const kind = kindSchema.safeParse(row.kind)
+    let key = ''
+    let problem: ProviderProblem | undefined = kind.success ? undefined : ProviderProblem.Kind
+    try {
+      key = this.open(id, row.key)
+    } catch {
+      problem = ProviderProblem.Key
+    }
     return {
       id,
       name: String(row.name),
-      kind: kindSchema.parse(row.kind),
+      kind: kind.success ? kind.data : ProviderKind.OpenAiCompatible,
       baseUrl: String(row.base_url),
-      key: this.open(id, row.key),
+      key,
+      ...(problem && { problem }),
     }
   }
   private transaction(action: () => void): void {
@@ -134,7 +148,11 @@ export class ProviderStore {
     const row = this.db.prepare('SELECT id, kind, name, base_url, key FROM providers WHERE id=?').get(id)
     return row ? this.provider(row) : undefined
   }
-  create(input: Omit<StoredProvider, 'id'>): StoredProvider {
+  /** True when the row exists. It reads no key. */
+  exists(id: string): boolean {
+    return this.db.prepare('SELECT 1 FROM providers WHERE id=?').get(id) !== undefined
+  }
+  create(input: Omit<StoredProvider, 'id' | 'problem'>): StoredProvider {
     const provider = { ...input, id: randomBytes(9).toString('base64url') }
     const now = Date.now()
     this.db
@@ -142,7 +160,7 @@ export class ProviderStore {
       .run(provider.id, provider.kind, provider.name, provider.baseUrl, this.seal(provider.id, provider.key), now, now)
     return provider
   }
-  update(provider: StoredProvider): void {
+  update(provider: Omit<StoredProvider, 'problem'>): void {
     this.db
       .prepare('UPDATE providers SET kind=?, name=?, base_url=?, key=?, updated_at=? WHERE id=?')
       .run(
@@ -161,6 +179,7 @@ export class ProviderStore {
       this.db.prepare('DELETE FROM feature_models WHERE provider=?').run(id)
     })
   }
+  /** The stored choices, also those of a provider that no longer exists. Use {@link featureModels} for the choices in effect. */
   features(): FeatureModels {
     const features = { ...NO_FEATURE_MODELS }
     const names = new Set<string>(Object.values(AiFeature))
@@ -170,9 +189,6 @@ export class ProviderStore {
         features[feature as AiFeature] = { provider: String(row.provider), model: String(row.model) }
     }
     return features
-  }
-  feature(feature: AiFeature): ModelChoice | null {
-    return this.features()[feature]
   }
   saveFeatures(features: FeatureModels): void {
     const now = Date.now()
@@ -190,38 +206,81 @@ export function providerStore(): ProviderStore {
   return (store ??= new ProviderStore(process.env.ASK_CONNECTOR_DIR ?? join(homedir(), '.local/state/ask-connectors')))
 }
 
-/** Every provider with its key: the `./intellagents ask` connection first, then the stored providers. */
+const connectionOf = (item: StoredProvider): ProviderConnection => ({
+  id: item.id,
+  name: item.name,
+  kind: item.kind,
+  baseURL: item.baseUrl,
+  apiKey: item.key,
+})
+
+/**
+ * Every provider that the server can use, with its key: the `./intellagents ask` connection first, then the stored providers.
+ * - A stored row with a {@link ProviderProblem} is left out, and the log gets its ID only. So one bad row does not stop Ask.
+ */
 export async function providerConnections(
   config: ServerConfig,
   providers: ProviderStore = providerStore(),
+  log: Pick<Console, 'warn'> = console,
 ): Promise<ProviderConnection[]> {
   const installer = await installerConnection(config)
-  return [
-    ...(installer ? [installer] : []),
-    ...providers.list().map((item) => ({
-      id: item.id,
-      name: item.name,
-      kind: item.kind,
-      baseURL: item.baseUrl,
-      apiKey: item.key,
-    })),
-  ]
+  const usable = providers.list().filter((item) => {
+    if (item.problem) log.warn('A stored model provider cannot be read.', item.id, item.problem)
+    return !item.problem
+  })
+  return [...(installer ? [installer] : []), ...usable.map(connectionOf)]
+}
+
+/**
+ * The stored feature models in effect.
+ * - A choice whose provider no longer exists reads as `null`, for example after `./intellagents ask --remove`. The next save then leaves it out.
+ * - A stored row with a {@link ProviderProblem} still exists, so its choices stay.
+ */
+export async function featureModels(
+  config: ServerConfig,
+  providers: ProviderStore = providerStore(),
+): Promise<FeatureModels> {
+  const known = await knownProviders(config, providers)
+  const stored = providers.features()
+  const features = { ...NO_FEATURE_MODELS }
+  for (const feature of Object.values(AiFeature)) {
+    const choice = stored[feature]
+    features[feature] = choice && known.has(choice.provider) ? choice : null
+  }
+  return features
+}
+
+/** The model of one feature, or `null` ({@link featureModels}). */
+export async function featureModel(
+  config: ServerConfig,
+  feature: AiFeature,
+  providers: ProviderStore = providerStore(),
+): Promise<ModelChoice | null> {
+  return (await featureModels(config, providers))[feature]
+}
+
+/** The IDs of the providers that exist: the `./intellagents ask` connection when it is set, and each stored row. */
+async function knownProviders(config: ServerConfig, providers: ProviderStore): Promise<Set<string>> {
+  const installer = await installerConnection(config)
+  return new Set([...(installer ? [installer.id] : []), ...providers.list().map((item) => item.id)])
 }
 
 /**
  * The browser form of a provider.
  * - `keyEnd` only for a key of 12 or more characters, so a short key does not show in full.
- * - `baseUrl` only for a provider with no key.
+ * - `baseUrl` only for a provider with no key. A key that does not decrypt counts as a key.
  */
-export function providerView(provider: ProviderConnection, readOnly = false): ProviderView {
+export function providerView(provider: ProviderConnection, readOnly = false, problem?: ProviderProblem): ProviderView {
+  const hasKey = provider.apiKey !== '' || problem === ProviderProblem.Key
   return {
     id: provider.id,
     name: provider.name,
     kind: provider.kind,
-    hasKey: provider.apiKey !== '',
+    hasKey,
     keyEnd: provider.apiKey.length >= 12 ? provider.apiKey.slice(-4) : '',
-    ...(!provider.apiKey && { baseUrl: provider.baseURL }),
+    ...(!hasKey && { baseUrl: provider.baseURL }),
     readOnly,
+    ...(problem && { problem }),
   }
 }
 
@@ -285,12 +344,14 @@ export async function detectCliProxy(key = '', base = containerAddress(CLIPROXYA
 }
 
 async function ownerAnswer(config: ServerConfig, providers: ProviderStore): Promise<ProvidersAnswer> {
+  const installer = await installerConnection(config)
   return {
     canChange: true,
-    providers: (await providerConnections(config, providers)).map((connection) =>
-      providerView(connection, connection.id === INSTALLER_PROVIDER),
-    ),
-    features: providers.features(),
+    providers: [
+      ...(installer ? [providerView(installer, true)] : []),
+      ...providers.list().map((item) => providerView(connectionOf(item), false, item.problem)),
+    ],
+    features: await featureModels(config, providers),
   }
 }
 
@@ -335,7 +396,7 @@ export async function handleProviders(
   if (pathname === ProviderPath.Features) {
     if (method !== HttpMethod.Put) throw wrongMethod()
     const features = featureModelsSchema.parse(body)
-    const known = new Set((await providerConnections(config, providers)).map((connection) => connection.id))
+    const known = await knownProviders(config, providers)
     if (Object.values(features).some((choice) => choice && !known.has(choice.provider)))
       throw new RequestError('A chosen model belongs to a provider that does not exist. Reload the page.')
     providers.saveFeatures(features)
@@ -362,12 +423,16 @@ export async function handleProviders(
   }
   if (id === INSTALLER_PROVIDER)
     throw new RequestError('Change this provider with ./intellagents ask.', HttpStatus.Forbidden)
-  const existing = providers.get(id)
-  if (!existing) throw new RequestError('This provider does not exist. Reload the page.', HttpStatus.NotFound)
+  if (!providers.exists(id))
+    throw new RequestError('This provider does not exist. Reload the page.', HttpStatus.NotFound)
   if (method === HttpMethod.Delete) {
     providers.remove(id)
   } else if (method === HttpMethod.Put) {
     const input = providerInputSchema.parse(body)
+    const existing = providers.get(id)
+    if (!existing) throw new RequestError('This provider does not exist. Reload the page.', HttpStatus.NotFound)
+    if (existing.problem === ProviderProblem.Key && !input.key)
+      throw new RequestError(`${PROVIDER_PROBLEM_TEXT[ProviderProblem.Key]} Nothing is saved.`)
     const baseUrl = input.baseUrl ? normalizeBase(input.baseUrl) : existing.baseUrl
     if (baseUrl !== existing.baseUrl && existing.key && !input.key)
       throw new RequestError('Enter the key again when you change the base address. Nothing is saved.')

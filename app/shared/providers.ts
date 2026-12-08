@@ -57,6 +57,21 @@ export const NO_FEATURE_MODELS: FeatureModels = {
   [AiFeature.ProjectSummaries]: null,
 }
 
+/** Why the server cannot use a stored provider. The row stays, so the owner can fix it or remove it. Ask leaves the provider out. */
+export const ProviderProblem = {
+  /** The key does not decrypt with the current `encryption.key`, for example after a restore of another key file. */
+  Key: 'key',
+  /** The stored kind is not a {@link ProviderKind}. */
+  Kind: 'kind',
+} as const
+export type ProviderProblem = (typeof ProviderProblem)[keyof typeof ProviderProblem]
+
+/** The text of each {@link ProviderProblem}, with the fix. */
+export const PROVIDER_PROBLEM_TEXT: Readonly<Record<ProviderProblem, string>> = {
+  [ProviderProblem.Key]: 'The saved key cannot be read. Enter the key again.',
+  [ProviderProblem.Kind]: 'The saved API format is not known. Edit the provider and choose the format again.',
+}
+
 /** One provider in an API answer. */
 export const providerViewSchema = z.object({
   id: z.string(),
@@ -69,6 +84,8 @@ export const providerViewSchema = z.object({
   baseUrl: z.string().optional(),
   /** True for {@link INSTALLER_PROVIDER}. */
   readOnly: z.boolean(),
+  /** Set when the server cannot use this provider. */
+  problem: z.enum(ProviderProblem).optional(),
 })
 export type ProviderView = z.infer<typeof providerViewSchema>
 
