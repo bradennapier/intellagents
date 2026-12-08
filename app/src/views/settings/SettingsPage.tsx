@@ -17,6 +17,7 @@ import { useEndSession } from '../../shell/BrowserSession'
 import { useExplorerAccount } from '../../data/account'
 import { Card } from '../../shell/Card'
 import { ViewHeader } from '../../shell/View'
+import { UnfinishedDeletes } from '../session/DeleteSession'
 import { AccountPasskeys } from './AccountPasskeys'
 import { AccountConnections } from './AccountConnections'
 import { AgentTokens } from './AgentTokens'
@@ -77,6 +78,7 @@ export function SettingsPage() {
             : 'Your account, your passkeys, your agent tokens, the services that Ask can use, the hidden projects and the hook analysis of this install.'
         }
       />
+      <UnfinishedDeletes />
       {account.isSuccess ? (
         <div className={showUpdates ? 'settings-grid settings-grid-updates' : 'settings-grid'}>
           <Card

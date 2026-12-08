@@ -88,6 +88,21 @@ describe('session delete route', () => {
     expect(await handleSessionDelete(account(true), res(), ctx('GET', '/api/ai/threads'), () => client)).toBe(false)
   })
 
+  it('gives an owner the deletes that are not done, and gives them to no other account', async () => {
+    const client = fakeCurator().client
+    const query = client.query
+    client.query = async (sql, options) =>
+      sql.includes('notEmpty(not_done)')
+        ? { columns: [], rows: [{ sessions: 2, tables: ['idb.usage'] }], rowCount: 1, elapsedMs: 0 }
+        : query(sql, options)
+    const owner = res()
+    await handleSessionDelete(account(true), owner, ctx('GET', SESSION_DELETE_PATH), () => client)
+    expect(JSON.parse(owner.body)).toEqual({ canDelete: true, unfinished: { sessions: 2, tables: ['idb.usage'] } })
+    const other = res()
+    await handleSessionDelete(account(false), other, ctx('GET', SESSION_DELETE_PATH), () => client)
+    expect(JSON.parse(other.body)).toEqual({ canDelete: false })
+  })
+
   it('refuses the plan and the delete to an account that is not an owner', async () => {
     const { client, statements } = fakeCurator()
     for (const req of [account(false), account()]) {
@@ -123,7 +138,7 @@ describe('session delete route', () => {
       ctx('POST', undefined, { confirm: 'delete', copies: [], threads: [] }),
       () => client,
     )
-    expect(JSON.parse(response.body)).toMatchObject({ sessions: 1, threads: 0, pending: [], failed: [] })
+    expect(JSON.parse(response.body)).toMatchObject({ sessions: 1, threads: 0, running: [], skipped: [], failed: [] })
   })
 
   it('writes the tombstones first, then deletes raw_lines, the derived tables, ai and otel in that order', async () => {
@@ -140,10 +155,10 @@ describe('session delete route', () => {
     expect(writes.slice(1).join('\n')).not.toContain('s-1')
   })
 
-  it('starts no delete on a table where a delete of the route is not done, and shows the table as pending', async () => {
+  it('starts no delete on a table where a delete of the route is not done, and shows the table as skipped', async () => {
     const { client, statements } = fakeCurator(['idb.parts'])
     const result = await deleteSession(client, 's-1', { confirm: 'delete', copies: [], threads: [] }, 'acct-1', console)
-    expect(result).toMatchObject({ pending: ['idb.parts'], failed: [] })
+    expect(result).toMatchObject({ running: [], skipped: ['idb.parts'], failed: [] })
     expect(statements.some((sql) => sql.startsWith('ALTER TABLE idb.parts '))).toBe(false)
     expect(statements.some((sql) => sql.startsWith('ALTER TABLE idb.raw_lines '))).toBe(true)
   })
@@ -452,7 +467,7 @@ describe.skipIf(!TEST_URL)('session delete on ClickHouse', () => {
       console,
       Date.now() - 180_000,
     )
-    expect(result).toMatchObject({ sessions: 6, threads: 1, pending: [], failed: [] })
+    expect(result).toMatchObject({ sessions: 6, threads: 1, running: [], skipped: [], failed: [] })
     const tables = await sql(
       `SELECT database, name FROM system.tables WHERE database IN ('idb', 'ai', 'otel') AND engine LIKE '%MergeTree' ORDER BY database, name`,
     )
@@ -621,7 +636,7 @@ describe.skipIf(!TEST_URL)('session delete on ClickHouse', () => {
     expect((await planDelete(curator, PI, 'acct-1')).continuedFrom).toEqual([PIP])
   }, 300_000)
 
-  it('skips a table with an unfinished delete of the route, and stops the second pass after its runs', async () => {
+  it('skips a table with an unfinished delete of the route, and keeps the delete open until it is done', async () => {
     const G = id('gggggggg-stuck')
     await admin.command(
       `INSERT INTO idb.raw_lines FORMAT JSONEachRow\n${JSON.stringify({
@@ -659,20 +674,48 @@ describe.skipIf(!TEST_URL)('session delete on ClickHouse', () => {
         console,
         Date.now() - 180_000,
       )
-      expect(result).toMatchObject({ pending: ['idb.usage'], failed: [] })
+      expect(result).toMatchObject({ running: [], skipped: ['idb.usage'], failed: [] })
       expect((await sql(`SELECT count() AS n FROM idb.raw_lines WHERE session_id = {g:String}`, { g: G }))[0]?.n).toBe(
         0,
       )
+      const tombstone = async () =>
+        (
+          await sql(
+            `SELECT second_pass_done, second_pass_tries, not_done, second_pass_at > now64(3) + INTERVAL 50 MINUTE AS later
+             FROM idb.deleted_sessions FINAL WHERE session_id = {g:String}`,
+            { g: G },
+          )
+        )[0]
       await runSecondPasses(curator, console, 2)
+      expect(await tombstone()).toEqual({
+        second_pass_done: 0,
+        second_pass_tries: 1,
+        not_done: ['idb.usage'],
+        later: 0,
+      })
       await runSecondPasses(curator, console, 2)
       expect(await unfinished()).toBe(1)
-      const [row] = await sql(
-        `SELECT second_pass_done, second_pass_tries, not_done FROM idb.deleted_sessions FINAL WHERE session_id = {g:String}`,
-        { g: G },
-      )
-      expect(row).toEqual({ second_pass_done: 1, second_pass_tries: 2, not_done: ['idb.usage'] })
-    } finally {
+      expect(await tombstone()).toEqual({
+        second_pass_done: 0,
+        second_pass_tries: 2,
+        not_done: ['idb.usage'],
+        later: 1,
+      })
+      expect(await runSecondPasses(curator, console, 2)).toBe(0)
       await admin.command(`KILL MUTATION WHERE database = 'idb' AND table = 'usage' AND is_done = 0 SYNC`)
+      /** The hour passes: the same rows, due now. */
+      await admin.command(
+        `INSERT INTO idb.deleted_sessions (session_id, host, file_key, thread_ids, deleted_at, second_pass_at, second_pass_tries, not_done, updated_at)
+         SELECT session_id, host, file_key, thread_ids, deleted_at, now64(3) - INTERVAL 1 MINUTE, second_pass_tries, not_done, now64(3)
+         FROM idb.deleted_sessions FINAL WHERE session_id = {g:String}`,
+        { params: { g: G } },
+      )
+      expect(await runSecondPasses(curator, console, 2)).toBeGreaterThanOrEqual(1)
+      expect(await tombstone()).toEqual({ second_pass_done: 1, second_pass_tries: 3, not_done: [], later: 0 })
+      expect((await sql(`SELECT count() AS n FROM idb.usage WHERE session_id = {g:String}`, { g: G }))[0]?.n).toBe(0)
+    } finally {
+      if (await unfinished())
+        await admin.command(`KILL MUTATION WHERE database = 'idb' AND table = 'usage' AND is_done = 0 SYNC`)
     }
   }, 300_000)
 })

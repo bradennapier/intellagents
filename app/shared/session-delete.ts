@@ -13,7 +13,7 @@ export const SESSION_DELETE_PATH = '/api/ai/session-delete'
 export const DELETE_WORD = 'delete'
 /** The most copies or Ask threads that one delete request can choose. */
 export const MAX_CHOSEN = 500
-/** The most runs of the second pass of one delete (`app/server/session-delete.ts` `runSecondPasses`). */
+/** The runs of the second pass once a minute. After them, a delete that is not done runs again once an hour (`app/server/session-delete.ts` `runSecondPasses`). */
 export const SECOND_PASS_TRIES = 10
 
 /** Why a session outside the delete set holds a copy of its lines. */
@@ -27,7 +27,11 @@ export const CopyKind = {
 } as const
 export type CopyKind = (typeof CopyKind)[keyof typeof CopyKind]
 
-export const deleteAccessSchema = z.object({ canDelete: z.boolean() })
+export const deleteAccessSchema = z.object({
+  canDelete: z.boolean(),
+  /** Owner only: the deleted sessions whose rows stay in some tables, because their delete is not done there. Absent when there are none. */
+  unfinished: z.object({ sessions: z.number(), tables: z.array(z.string()) }).optional(),
+})
 export type DeleteAccess = z.infer<typeof deleteAccessSchema>
 
 const fileSchema = z.object({ host: z.string(), path: z.string() })
@@ -75,8 +79,10 @@ export const deleteResultSchema = z.object({
   sessions: z.number(),
   threads: z.number(),
   files: z.array(fileSchema),
-  /** Tables with a delete that did not finish in its time limit. ClickHouse goes on with it. */
-  pending: z.array(z.string()),
+  /** Tables where this delete passed its time limit. ClickHouse goes on with it. */
+  running: z.array(z.string()),
+  /** Tables where this delete did not start, because an earlier delete of the route is not done there. The second pass starts it later. */
+  skipped: z.array(z.string()),
   /** Tables whose delete failed. The second pass tries them again. */
   failed: z.array(z.string()),
 })
