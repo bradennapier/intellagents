@@ -224,10 +224,14 @@ function namesStoreDatabase(parts: string[]): boolean {
   )
 }
 
-/** True for a `CLONE AS` or a partition copy ({@link partCopyRefusal}). `upper` holds the tokens in upper case. */
+/**
+ * True for a `CLONE AS` or a partition copy ({@link partCopyRefusal}). `upper` holds the tokens in upper case.
+ * - Each check looks at every token, not at the first one: `CREATE OR REPLACE TABLE … CLONE AS` and `REPLACE TABLE … CLONE AS` copy parts too.
+ * - The caller runs it only for a statement that is not a read, so a column named `clone` in a write is refused too.
+ */
 function copiesDataParts(upper: string[]): boolean {
-  if (upper[0] === 'CREATE') return upper.some((part, index) => part === 'CLONE' && upper[index + 1] === 'AS')
-  if (upper[0] !== 'ALTER' || !upper.some((part) => part === 'PARTITION' || part === 'PART')) return false
+  if (upper.some((part, index) => part === 'CLONE' && upper[index + 1] === 'AS')) return true
+  if (!upper.includes('ALTER') || !upper.some((part) => part === 'PARTITION' || part === 'PART')) return false
   return upper.some((part, index) => part === 'FROM' || (part === 'TO' && upper[index + 1] === 'TABLE'))
 }
 

@@ -33,6 +33,13 @@ const cases: [string, SqlKind][] = [
   /** A copy of data parts skips the row filters of hidden projects. A copy of rows (INSERT … SELECT) reads through them. */
   ['CREATE TABLE scratch.p CLONE AS idb.parts', SqlKind.Refused],
   ['CREATE TABLE IF NOT EXISTS scratch.r CLONE AS idb.raw_lines', SqlKind.Refused],
+  ['CREATE OR REPLACE TABLE scratch.p CLONE AS idb.parts', SqlKind.Refused],
+  ['REPLACE TABLE scratch.p CLONE AS idb.parts', SqlKind.Refused],
+  ['/* note */ CREATE TABLE scratch.p CLONE AS idb.parts', SqlKind.Refused],
+  ['-- note\nCREATE TABLE scratch.p CLONE AS idb.parts', SqlKind.Refused],
+  ['(CREATE TABLE scratch.p CLONE AS idb.parts)', SqlKind.Refused],
+  ['CREATE TABLE `scratch`.`p` CLONE   AS `idb`.`parts`', SqlKind.Refused],
+  ['create table scratch.p clone as idb.parts', SqlKind.Refused],
   ['ALTER TABLE scratch.p ATTACH PARTITION tuple() FROM idb.parts', SqlKind.Refused],
   ['ALTER TABLE scratch.p ATTACH PARTITION ALL FROM idb.parts', SqlKind.Refused],
   ['ALTER TABLE scratch.p REPLACE PARTITION tuple() FROM idb.parts', SqlKind.Refused],
@@ -307,6 +314,18 @@ describe('formatter failure and quote masking', () => {
     expect(await classify(sql, db.reader)).toEqual({
       kind: SqlKind.Refused,
       reason: expect.stringMatching(/table function|engine/),
+    })
+  })
+  it.each([
+    'REPLACE TABLE scratch.p CLONE AS idb.parts',
+    'CREATE OR REPLACE TABLE scratch.p CLONE AS idb.parts',
+    'ALTER TABLE scratch.p (ATTACH PARTITION tuple() FROM idb.parts)',
+  ])('refuses a copy of data parts whatever the first token, when normalization accepts %s', async (sql) => {
+    const db = new FakeDatabase()
+    db.query.mockResolvedValueOnce({ columns: [], rows: [{ sql }], rowCount: 1, elapsedMs: 0 })
+    expect(await classify(sql, db.reader)).toEqual({
+      kind: SqlKind.Refused,
+      reason: expect.stringContaining('CLONE AS'),
     })
   })
   it('refuses more than one statement even if normalization returns both', async () => {
