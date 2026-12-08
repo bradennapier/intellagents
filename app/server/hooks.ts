@@ -234,7 +234,7 @@ export async function readFacts(
            if(count() = 0, '', toString(min(ts))) AS first_at, if(count() = 0, '', toString(max(ts))) AS last_at
          FROM (SELECT * FROM idb.hook_runs FINAL WHERE harness = {agent:String} AND event = {event:String}
                AND has(JSONExtract({commands:String}, 'Array(String)'), command) LIMIT 1 BY part_uid)`,
-        { params: runParams, settings: QuerySettings.State },
+        { params: runParams, settings: QuerySettings.Analytics },
       )
     ).rows[0] ?? {}
   const commandless =
@@ -242,7 +242,7 @@ export async function readFacts(
       await telemetry.query(
         `SELECT count() AS runs FROM (SELECT part_uid FROM idb.hook_runs FINAL
          WHERE harness = {agent:String} AND event = {event:String} AND command = '' LIMIT 1 BY part_uid)`,
-        { params: { agent, event }, settings: QuerySettings.State },
+        { params: { agent, event }, settings: QuerySettings.Analytics },
       )
     ).rows[0] ?? {}
   const status = text(hook.script_status)

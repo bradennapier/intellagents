@@ -61,7 +61,7 @@ export const QuerySettings = {
    */
   State: { max_memory_usage: String(256 * MiB), max_threads: '2', max_execution_time: '30' },
   /**
-   * Analytic reads that Ask runs for the user (`run_query`, saved panels): 2 GiB, and large groups and sorts spill to disk at 1 GiB before the cap.
+   * Analytic reads that Ask runs for the user (`run_query`, saved panels, hook run counts): 2 GiB, and large groups and sorts spill to disk at 1 GiB before the cap.
    */
   Analytics: {
     max_memory_usage: String(2048 * MiB),
