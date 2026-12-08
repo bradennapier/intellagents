@@ -196,6 +196,7 @@ function missingTablesOf(query, error) {
  * @param {string} [config.mediaAttachmentsDir] - the T3 Code attachment folder, read only by a preview server on the T3 machine (`IDB_T3_ATTACHMENTS_DIR`)
  * @param {() => number} [config.now] - the clock of the update rules (`Date.now` by default). Tests move it.
  * @param {string} [config.updaterKey] - `IDB_UPDATER_PASSWORD`, the key that signs the requests of the host updater. Empty: `/api/updater/*` always answers 401.
+ * @param {string} [config.curatorPassword] - `IDB_CURATOR_PASSWORD`, the database password of the session delete. Set: the server runs the due second passes of each delete at start and once a minute.
  */
 export function createApp({
   queriesDir,
@@ -214,6 +215,7 @@ export function createApp({
   mediaAttachmentsDir,
   now = Date.now,
   updaterKey,
+  curatorPassword,
 }) {
   if (!explorerPassword) throw new Error('explorerPassword is required')
   /** `signal`: the close signal of the browser request (`closed` in the server callback). Without it the query runs to its end. */
@@ -278,7 +280,15 @@ export function createApp({
         pathname,
         method: req.method,
         body,
-        config: { clickhouseUrl, readerPassword, agentPassword, proxyBaseUrl, proxyKeyFile, telemetry },
+        config: {
+          clickhouseUrl,
+          readerPassword,
+          agentPassword,
+          curatorPassword,
+          proxyBaseUrl,
+          proxyKeyFile,
+          telemetry,
+        },
         log,
       })
     } catch (error) {
@@ -503,7 +513,18 @@ export function createApp({
     return serveStatic(req, res, appDir, pathname.slice(1), true)
   }
 
-  return http.createServer((req, res) => {
+  /**
+   * The second pass of a session delete must run also after a restart, so this timer does not wait for the first Ask request.
+   * - `runDueDeletes` (app/server/session-delete.ts) reads the due rows of `idb.deleted_sessions`. It logs its own failures.
+   */
+  const runDueDeletes = () =>
+    loadAi()
+      .then((module) => module.runDueDeletes?.({ clickhouseUrl, curatorPassword }, log))
+      .catch((error) => log.error('Session delete: the second pass did not start.', error?.message ?? error))
+  const deleteTimer = curatorPassword ? setInterval(runDueDeletes, 60_000).unref() : undefined
+  if (curatorPassword) setImmediate(runDueDeletes)
+
+  const server = http.createServer((req, res) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
     const started = Date.now()
     /**
@@ -544,4 +565,6 @@ export function createApp({
           )
       })
   })
+  server.once('close', () => clearInterval(deleteTimer))
+  return server
 }

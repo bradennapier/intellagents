@@ -72,6 +72,7 @@ const server = createApp({
   appDir: env.IDB_APP_DIR,
   mediaAttachmentsDir: env.IDB_T3_ATTACHMENTS_DIR,
   updaterKey: env.IDB_UPDATER_PASSWORD,
+  curatorPassword: env.IDB_CURATOR_PASSWORD,
 })
 server.once('close', () => agentTokens?.close())
 

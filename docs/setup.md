@@ -115,6 +115,7 @@ This starts a separate install with invented sessions on other ports. It does no
 - To end a stuck update, restart the service: `systemctl --user restart <project>-updater` (Linux) or `launchctl kickstart -k gui/$(id -u)/local.<project>.updater` (macOS).
 - The first update to this version runs in a terminal (`./intellagents update`), because the service does not exist before it.
 - `.env` has a sixth password, `IDB_UPDATER_PASSWORD`. Only the updater routes use it.
+- `.env` has a seventh password, `IDB_CURATOR_PASSWORD`. Only **Delete session** on the session page uses it. `up` adds it to an older `.env`.
 
 The first `up` after an update can fill the transcript parts of stored lines once. It prints a line for each machine. Messages that you sent while the agent worked show after this step. To also store the T3 Code files of those messages, run `python3 bin/idb media-backfill` once on each machine that ran T3 Code.
 

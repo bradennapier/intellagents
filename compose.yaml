@@ -12,11 +12,14 @@ services:
       IDB_OTEL_PASSWORD: ${IDB_OTEL_PASSWORD:?Run ./intellagents up}
       IDB_READER_PASSWORD: ${IDB_READER_PASSWORD:?Run ./intellagents up}
       IDB_AGENT_PASSWORD: ${IDB_AGENT_PASSWORD:?Run ./intellagents up}
+      IDB_CURATOR_PASSWORD: ${IDB_CURATOR_PASSWORD:?Run ./intellagents up}
     volumes:
       - db-data:/var/lib/clickhouse
       # Single files, not folders: a read-only users.d folder makes the image entrypoint exit.
       - ./stack/clickhouse/config.d/idb.xml:/etc/clickhouse-server/config.d/idb.xml:ro
       - ./stack/clickhouse/users.d/idb.xml:/etc/clickhouse-server/users.d/idb.xml:ro
+      # The user of the session delete. ClickHouse reads each file of users.d.
+      - ./stack/clickhouse/users.d/curator.xml:/etc/clickhouse-server/users.d/curator.xml:ro
     ports:
       # The collector (bin/idb) on this computer sends transcript lines here as user "ingest".
       - 127.0.0.1:${IDB_DB_PORT:-18123}:8123
@@ -54,6 +57,7 @@ services:
       IDB_QUERIES_DIR: /queries
       IDB_READER_PASSWORD: ${IDB_READER_PASSWORD:?Run ./intellagents up}
       IDB_AGENT_PASSWORD: ${IDB_AGENT_PASSWORD:?Run ./intellagents up}
+      IDB_CURATOR_PASSWORD: ${IDB_CURATOR_PASSWORD:?Run ./intellagents up}
       EXPLORER_PASSWORD: ${EXPLORER_PASSWORD:?Run ./intellagents up}
       IDB_UPDATER_PASSWORD: ${IDB_UPDATER_PASSWORD:-}
       # The browser addresses of this install. Local sign-in accepts only these.

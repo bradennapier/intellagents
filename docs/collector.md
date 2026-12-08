@@ -77,6 +77,7 @@ On each sweep, the collector reads the hook settings and sends each hook that is
 2. Claude Code `Stop` and `SessionEnd` hooks run `~/.local/share/intellagents/collector kick`. That asks the timer for one extra sweep, so a reply shows up within seconds. The hook exits at once and prints nothing. The app does not show the records of these hooks, also not the records of a collector at `~/.local/share/intelligents-db/idb`. So their failures do not show either. Every other hook shows.
 3. The sweep reads only new lines. It keeps an offset for each file in `~/.local/state/intellagents/`.
 4. When the database is down, nothing is lost. The files are the queue. The next sweep continues from the stored offsets.
+5. The sweep does not send a session that an owner deleted in the app: its lines, metadata and media stay on this computer. Before each file, the sweep reads the list of deleted sessions again when the last read is older than 60 seconds. When it cannot read the list, it sends nothing in that sweep. A server that has no such list gets all lines, as before.
 
 The first sweep imports all your history. After that, a file older than 14 days is read again only by `idb backfill` or `idb reconcile --fix`. The first sweep of each new collector version reads all history once more, so an update that adds a program or a folder also sends its older history. That pass sends no line twice: the collector skips each line that it sent before.
 

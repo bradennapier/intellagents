@@ -576,7 +576,7 @@ class Sandbox(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp())
         self.saved = {k: getattr(idb, k) for k in ('HOME', 'CONFIG', 'STATE', 'SHARE', 'CLAUDE_SETTINGS', 'CODEX_CONFIG',
                                                    'timer_install', 'timer_remove', 'timer_active', 'stable_python', 'tailscale_status',
-                                                   'local_stack_env', 'post_rows', 'fetch_progress', 'idle_priority')}
+                                                   'local_stack_env', 'post_rows', 'fetch_progress', 'fetch_deleted', 'idle_priority')}
         self.saved_config_dir = os.environ.pop('CLAUDE_CONFIG_DIR', None)
         idb.idle_priority = lambda: None
         idb.HOME, idb.CONFIG = self.home, self.home / '.config/intellagents'
@@ -589,6 +589,7 @@ class Sandbox(unittest.TestCase):
         idb.local_stack_env = lambda: {'IDB_INGEST_PASSWORD': 'pw'}
         self.posted = []
         idb.post_rows = lambda payload, password: self.posted.append(payload)
+        idb.fetch_deleted = lambda host, password: (set(), set())
         (self.home / '.claude').mkdir()
         (self.home / '.codex').mkdir()
 
@@ -2243,7 +2244,8 @@ class HookInventory(unittest.TestCase):
         (idb.CONFIG / 'ingest.env').write_text('IDB_INGEST_PASSWORD=pw\n')
         self.write('.claude/settings.json', self.hooks('Stop', 'echo sweep'))
         with patch.object(idb, 'post_rows', lambda payload, password: None), patch.object(idb, 'send_check', lambda url: (True, '')), \
-                patch.object(idb, 'idle_priority', lambda: None), contextlib.redirect_stdout(io.StringIO()):
+                patch.object(idb, 'idle_priority', lambda: None), patch.object(idb, 'fetch_deleted', lambda host, password: None), \
+                contextlib.redirect_stdout(io.StringIO()):
             idb.sweep(max_age_days=0)
             result = json.loads((idb.STATE / 'last_sweep.json').read_text())
             self.assertEqual((result['hooks'], result['hooks_error'], result['hooks_bad_files']), (2, None, 0))
