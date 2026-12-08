@@ -51,19 +51,19 @@ const FEATURES: readonly { feature: AiFeature; label: string; empty: string; hel
     feature: AiFeature.HookAnalysis,
     label: 'Hook analysis',
     empty: 'None (off)',
-    help: 'The Hooks tab of a session uses this model to explain each hook. With no model, it does not analyze.',
+    help: 'The hook analysis job uses this model for the projects with hook analysis on. With no model, it does not run.',
   },
   {
     feature: AiFeature.SessionNotes,
     label: 'Session titles and summaries',
     empty: 'None (off)',
-    help: 'The title and summary job will use this model. That job comes in a later update.',
+    help: 'The title and summary job uses this model, unless a project has its own model. Each project sets the job on the Projects page.',
   },
   {
     feature: AiFeature.ProjectSummaries,
     label: 'Project summaries',
     empty: 'None (off)',
-    help: 'Project summaries will use this model. They come in a later update.',
+    help: '"Write summary" on the Projects page and in Settings uses this model.',
   },
 ]
 

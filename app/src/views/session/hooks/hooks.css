@@ -46,6 +46,23 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Hook analysis is off for the project of the session (spec settings-onboarding M5). */
+.hook-analysis-off {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.hook-analysis-off p {
+  flex: 1 1 20rem;
+  margin: 0;
+}
+
 .hook-notes {
   display: grid;
   gap: var(--space-1);

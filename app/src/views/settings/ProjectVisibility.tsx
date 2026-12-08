@@ -11,6 +11,7 @@ import { useId, useState } from 'react'
 import { type ProjectItem, ProjectKey, type ProjectList } from '../../../shared/contract'
 import { projectKeys, projectLabel, saveProject, useProjectSettings } from '../../data/project-links'
 import { withSavedItem } from '../projects/projects-model'
+import { ProjectSummary, SummaryPlace } from '../projects/ProjectSummary'
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
 
@@ -112,6 +113,7 @@ function ProjectSwitch({
         />
         Hide
       </label>
+      <ProjectSummary item={item} place={SummaryPlace.Settings} />
     </li>
   )
 }

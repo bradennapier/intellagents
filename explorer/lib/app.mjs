@@ -524,6 +524,21 @@ export function createApp({
   const deleteTimer = curatorPassword ? setInterval(runDueDeletes, 60_000).unref() : undefined
   if (curatorPassword) setImmediate(runDueDeletes)
 
+  /**
+   * The AI jobs (spec settings-onboarding M5) check for work every 10 minutes. The first check comes 10 minutes after the start.
+   * - `runAiJobs` (app/server/ai-jobs.ts) needs the `agent` user to write titles, summaries and hook analyses. It logs its own failures.
+   */
+  const runAiJobs = () =>
+    loadAi()
+      .then((module) =>
+        module.runAiJobs?.(
+          { clickhouseUrl, readerPassword, agentPassword, curatorPassword, proxyBaseUrl, proxyKeyFile, telemetry },
+          log,
+        ),
+      )
+      .catch((error) => log.error('AI jobs: the run did not start.', error?.message ?? error))
+  const jobTimer = agentPassword ? setInterval(runAiJobs, 10 * 60_000).unref() : undefined
+
   const server = http.createServer((req, res) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
     const started = Date.now()
@@ -565,6 +580,9 @@ export function createApp({
           )
       })
   })
-  server.once('close', () => clearInterval(deleteTimer))
+  server.once('close', () => {
+    clearInterval(deleteTimer)
+    clearInterval(jobTimer)
+  })
   return server
 }

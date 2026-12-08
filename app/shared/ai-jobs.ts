@@ -1,0 +1,127 @@
+/**
+ * The AI job settings of each project, and the project summary (spec settings-onboarding M5).
+ * <agent>Client and server code. The columns are in `stack/sql/101-ai-jobs.sql`. The job runner is `app/server/ai-jobs.ts`.</agent>
+ * @packageDocumentation
+ */
+import { z } from 'zod'
+import { type ModelChoice, modelChoiceSchema } from './providers'
+
+/** The session title job of a project (`ai.projects.ai_titles`). */
+export const TitleMode = {
+  /** The value of the `*` row. The `*` row itself never stores it ({@link AI_JOB_DEFAULTS}). */
+  Inherit: 'inherit',
+  Off: 'off',
+  /** Titles only the sessions with no title from any source: Ask, T3 Code, Claude Desktop, Antigravity or another. */
+  Missing: 'missing',
+  /** Also titles the sessions with a title. The AI title then shows first (`idb.session_meta_preferred`). */
+  All: 'all',
+} as const
+export type TitleMode = (typeof TitleMode)[keyof typeof TitleMode]
+
+/** The session summary job and the hook analysis job of a project (`ai_summaries`, `hook_analysis`). */
+export const JobSwitch = {
+  /** The value of the `*` row. */
+  Inherit: 'inherit',
+  Off: 'off',
+  On: 'on',
+} as const
+export type JobSwitch = (typeof JobSwitch)[keyof typeof JobSwitch]
+
+/** The stored AI job settings of one `ai.projects` row. */
+export const projectAiSchema = z.object({
+  ai_titles: z.enum(TitleMode),
+  ai_summaries: z.enum(JobSwitch),
+  /** The model of the titles and summaries of this project. `null`: the model of the AI feature "Session titles and summaries". */
+  ai_model: modelChoiceSchema.nullable(),
+  /** Hook analysis of the hook versions with a folder in this project. Global hooks (no folder) follow the `*` row. */
+  hook_analysis: z.enum(JobSwitch),
+})
+export type ProjectAi = z.infer<typeof projectAiSchema>
+
+/** The settings of a project with no row, or with no AI settings: each value follows the `*` row. */
+export const INHERIT_AI: ProjectAi = {
+  ai_titles: TitleMode.Inherit,
+  ai_summaries: JobSwitch.Inherit,
+  ai_model: null,
+  hook_analysis: JobSwitch.Inherit,
+}
+
+/**
+ * The defaults of the app. They apply when the `*` row stores `inherit`: a row from before `101-ai-jobs.sql`, or one that the owner never saved.
+ */
+export const AI_JOB_DEFAULTS: ProjectAi = {
+  ai_titles: TitleMode.Missing,
+  ai_summaries: JobSwitch.Off,
+  ai_model: null,
+  hook_analysis: JobSwitch.Off,
+}
+
+/** The error text of a `*` save with `inherit` or a model. */
+export const DEFAULTS_AI_RULE =
+  'The defaults cannot inherit, and they cannot hold a model. Set the model of each AI feature in Settings, AI features.'
+
+/**
+ * `PUT /api/ai/projects/<project>/ai` body. Each field is optional: the server keeps the stored value of a field that the body does not have.
+ * - The `*` row refuses `inherit` and a model ({@link DEFAULTS_AI_RULE}).
+ */
+export const projectAiInputSchema = projectAiSchema.partial()
+export type ProjectAiInput = z.infer<typeof projectAiInputSchema>
+
+/** The {@link projectAiInputSchema} rule of the `*` row. */
+export const defaultsAiInputSchema = projectAiInputSchema.refine(
+  (input) =>
+    input.ai_titles !== TitleMode.Inherit &&
+    input.ai_summaries !== JobSwitch.Inherit &&
+    input.hook_analysis !== JobSwitch.Inherit &&
+    !input.ai_model,
+  DEFAULTS_AI_RULE,
+)
+
+/** The `*` row with {@link AI_JOB_DEFAULTS} in place of each `inherit`, and no model. */
+export function resolvedDefaults(star: ProjectAi | undefined): ProjectAi {
+  const row = star ?? INHERIT_AI
+  return {
+    ai_titles: row.ai_titles === TitleMode.Inherit ? AI_JOB_DEFAULTS.ai_titles : row.ai_titles,
+    ai_summaries: row.ai_summaries === JobSwitch.Inherit ? AI_JOB_DEFAULTS.ai_summaries : row.ai_summaries,
+    ai_model: null,
+    hook_analysis: row.hook_analysis === JobSwitch.Inherit ? AI_JOB_DEFAULTS.hook_analysis : row.hook_analysis,
+  }
+}
+
+/** The settings in effect for one project: its own values, else the resolved `*` row ({@link resolvedDefaults}). */
+export function effectiveAi(own: ProjectAi | undefined, defaults: ProjectAi): ProjectAi {
+  const row = own ?? INHERIT_AI
+  return {
+    ai_titles: row.ai_titles === TitleMode.Inherit ? defaults.ai_titles : row.ai_titles,
+    ai_summaries: row.ai_summaries === JobSwitch.Inherit ? defaults.ai_summaries : row.ai_summaries,
+    ai_model: row.ai_model,
+    hook_analysis: row.hook_analysis === JobSwitch.Inherit ? defaults.hook_analysis : row.hook_analysis,
+  }
+}
+
+/** The model of the titles and summaries of a project: its own model, else the feature model. `null`: the job skips the project. */
+export const notesModel = (own: ProjectAi | undefined, feature: ModelChoice | null): ModelChoice | null =>
+  own?.ai_model ?? feature
+
+/** The newest project summary (`ai.project_summaries`). */
+export const projectSummarySchema = z.object({
+  summary: z.string(),
+  model: z.string(),
+  created_at: z.string(),
+})
+export type ProjectSummary = z.infer<typeof projectSummarySchema>
+
+/** The paths of one project. The "no project" row uses `(none)`, as `PUT /api/ai/projects/<project>` does. */
+export const ProjectJobPath = {
+  /** `PUT`: the AI job settings ({@link projectAiInputSchema}). The answer is the project item. */
+  Ai: 'ai',
+  /** `POST`: writes one project summary. The answer is the {@link ProjectSummary}. */
+  Summary: 'summary',
+} as const
+export type ProjectJobPath = (typeof ProjectJobPath)[keyof typeof ProjectJobPath]
+
+/** The text of the 409 answer of "Write summary" for a project with no ingested session. */
+export const NO_SESSIONS_FOR_SUMMARY = 'This project has no ingested sessions, so it has no summary.'
+/** The text of the 409 answer of "Write summary" when the AI feature "Project summaries" has no model. */
+export const SUMMARY_MODEL_NOT_SET =
+  'Project summaries have no model. An owner can choose one in Settings, AI features.'

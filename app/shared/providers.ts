@@ -36,7 +36,7 @@ export const AiFeature = {
   Ask: 'ask',
   /** The session title and summary job (milestone M5). With no choice, the job does not run. */
   SessionNotes: 'sessionNotes',
-  /** Hook analysis (`app/server/hooks.ts`). With no choice, the Hooks tab cannot analyze. */
+  /** Hook analysis (`app/server/hooks.ts`): the job of milestone M5 and "Analyze again". With no choice, neither runs. */
   HookAnalysis: 'hookAnalysis',
   /** The project summary call (milestone M5). With no choice, it does not run. */
   ProjectSummaries: 'projectSummaries',

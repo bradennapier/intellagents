@@ -19,6 +19,8 @@ export const AiTable = {
   HookAnalyses: 'ai.hook_analyses',
   /** Install-wide hook analysis settings, such as `send_script_text`. */
   HookSettings: 'ai.hook_settings',
+  /** One row for each "Write summary" call (`stack/sql/101-ai-jobs.sql`, `app/server/ai-jobs.ts`). */
+  ProjectSummaries: 'ai.project_summaries',
 } as const
 export type AiTable = (typeof AiTable)[keyof typeof AiTable]
 

@@ -250,6 +250,21 @@ class HiddenProjectsTest(unittest.TestCase):
         self.assertEqual(1, self.server.count('idb.parts_mv', f"session_id = '{H}' AND part_index = 0", 'default'))
         self.assertIn('h.jsonl', self.server.run("SELECT file_key FROM idb.file_progress(host = 'laptop')", 'ingest'))
 
+    def test_project_summaries(self):
+        """ai.project_summaries (spec settings-onboarding M5): the row filter on project hides the summary of a hidden project."""
+        self.server.run(f"""INSERT INTO ai.project_summaries (project, summary, model) VALUES
+          ('{HIDDEN}', 'a secret summary', 'm'), ('{HIDDEN}', 'a newer secret summary', 'm'), ('{VISIBLE}', 'a visible summary', 'm')""", fmt=None)
+        self.set_hidden(1)
+        for user in FILTERED:
+            with self.subTest(user=user):
+                self.assertEqual(0, self.server.count('ai.project_summaries', f"project = '{HIDDEN}'", user))
+                self.assertEqual(1, self.server.count('ai.project_summaries', f"project = '{VISIBLE}'", user))
+        self.assertEqual(2, self.server.count('ai.project_summaries', f"project = '{HIDDEN}'", 'default'))
+        self.set_hidden(0)
+        for user in FILTERED:
+            with self.subTest(user=user, state='shown'):
+                self.assertEqual(2, self.server.count('ai.project_summaries', f"project = '{HIDDEN}'", user))
+
 
 if __name__ == '__main__':
     unittest.main()

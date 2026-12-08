@@ -71,3 +71,11 @@ One line for each decision, newest last.
   - Each delete of the route starts with a fixed condition that `system.mutations` keeps. A pass starts no delete on a table where such a delete is not done, and shows the table as pending. The second pass stops after 10 runs and keeps the tables that are not done in `not_done`. Reason: ClickHouse refuses inserts into a table at 1000 unfinished mutations.
   - The tombstone rows keep the chosen Ask threads, so the second pass deletes their rows again.
 - M6 security review: the second pass no longer marks a delete done while a table is left. After 10 runs once a minute, it runs once an hour until the delete is done. The rule that starts no delete beside an unfinished delete of the route stays, so mutations do not pile up. A table where the delete did not start is "skipped", not "pending". Settings shows one line while a delete is not done. Reason: the deleted text could stay in a table, and only the app log said so.
+
+## 2026-12-08
+
+- M5 build: a job attempt is an `ai.notes` row with the fixed ID `job-title-<session>` or `job-summary-<session>`. A failed call writes the same row with `deleted = 1`, so no reader shows it and the job does not try the session again. Reason: no new table, and the M3 filter of `ai.notes` already covers the rows. A model whose provider does not answer costs no attempt: the run skips its sessions.
+- M5 build: the AI settings of a project save through `PUT /api/ai/projects/<project>/ai`, with their own button in the edit dialog. Reason: the ticket form and its draft type stay as they are, and M4 changes the same PUT body.
+- M5 build: a `*` row with `inherit` means the app defaults (`missing`, `off`, `off`), so `migrate` rewrites no row. The `*` row refuses `inherit` and a model. Project summaries use only the model of the feature "Project summaries".
+- M5 build: the jobs read as `reader`, so a hidden project gets no new title, summary or hook analysis. A hook version is new when `ai.hook_analyses` has no row for it. The job takes at most 30 versions in each run, and does not try a failed analysis again. "Analyze again" on the Hooks tab still does.
+- M5 build: `migrate` also applies the files numbered 100 and up (`[0-9][0-9][0-9]-*.sql`), for `101-ai-jobs.sql`. M4 needs the same glob for `100-discovery.sql`. The first job run comes 10 minutes after the app starts.

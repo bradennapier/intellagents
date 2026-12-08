@@ -12,6 +12,7 @@ import { EmptyValue } from '../../shell/results/EmptyValue'
 import { ariaSort, SortHeader } from '../../shell/table/ResultTable'
 import { SortDirection } from '../../shell/table/table-model'
 import { CopyButton } from './CopyButton'
+import { ProjectSummary, SummaryPlace } from './ProjectSummary'
 import { noFolderText, repoLabel, RepoSource, repoSource, sortProjects, splitFolder } from './projects-model'
 import { ProjectSort } from './search'
 
@@ -216,6 +217,7 @@ function ProjectItemRows({ item, onEdit }: { item: ProjectItem; onEdit: (project
             {name}
           </div>
           <RepoLine item={item} />
+          <ProjectSummary item={item} place={SummaryPlace.Row} />
           <dl className="results-phone-stats">
             <div>
               <dt>Sessions</dt>

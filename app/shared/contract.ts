@@ -6,6 +6,7 @@
  * <agent>Change a shape here first, then both sides. The server validates chart specs with {@link chartSpecSchema}; the UI renders only validated specs.</agent>
  */
 import { z } from 'zod'
+import { projectAiSchema, projectSummarySchema } from './ai-jobs'
 import { chatSettingsSchema, DEFAULT_CHAT_SETTINGS } from './chat-settings'
 
 /** Kinds that `classify()` (app/server/sql-guard.ts) returns for one SQL statement. */
@@ -563,7 +564,7 @@ export const projectItemSchema = z.object({
   repo_url: z.string(),
   ticket_prefixes: z.array(z.string()),
   ticket_url: z.string(),
-  /** True when the project has its own settings row. A row that holds only an alias or the hidden state does not count. */
+  /** True when the project has its own settings row. A row that holds only an alias, the hidden state or AI job settings does not count. */
   configured: z.boolean(),
   /** The values that apply: the stored value when set, else the detected URL or the defaults. */
   effective: ticketSettingsSchema.extend({ repo_url: z.string() }),
@@ -585,6 +586,10 @@ export const projectItemSchema = z.object({
    * - Settings shows only its name. No other page lists it.
    */
   hidden: z.boolean().optional(),
+  /** The stored AI job settings (spec settings-onboarding M5). A project with no row inherits each value. */
+  ai: projectAiSchema.optional(),
+  /** The newest project summary, or `null`. Always `null` for a hidden project: the row filter removes its summaries. */
+  summary: projectSummarySchema.nullable().optional(),
 })
 export type ProjectItem = z.infer<typeof projectItemSchema>
 
@@ -596,5 +601,7 @@ export const projectListSchema = z.object({
   defaults: ticketSettingsSchema,
   projects: z.array(projectItemSchema),
   canChange: z.boolean().optional(),
+  /** The AI job settings of the `*` row, with the app defaults in place of `inherit` (`resolvedDefaults` in `ai-jobs.ts`). */
+  ai_defaults: projectAiSchema.optional(),
 })
 export type ProjectList = z.infer<typeof projectListSchema>
