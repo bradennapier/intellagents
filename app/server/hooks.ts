@@ -52,7 +52,10 @@ export interface HookAnalysisDeps {
   telemetry: ClickHouseClient
   /** Writes `ai.*` as `agent`. */
   agent: ClickHouseClient
-  /** Called once per request, before any database read: it throws the Ask errors (503 not connected, 502, 400). */
+  /**
+   * Called once per request, before any database read. It uses the model of the AI feature "Hook analysis".
+   * - It throws 409 when that feature has no model, and the Ask errors (503 not connected, 502, 400).
+   */
   model: () => Promise<HookModel>
   /** One structured model call. Default: {@link runHookModel}. */
   runModel?: (

@@ -7,12 +7,14 @@ import { ClickHouseError, createClickHouseClient, createClients } from './clickh
 import { ApiPath, DatabaseUser, HttpMethod, HttpStatus, type ServerConfig } from './constants'
 import { jsonResponse, RequestError } from './errors'
 import { SETTINGS_PATH, savedSettingsSchema } from '../shared/chat-settings'
+import { AiFeature } from '../shared/providers'
 import { accountId, viewerAccount } from './account'
 import { connectorOwner, connectorStore, handleConnectors } from './connectors'
 import { handleHooks } from './hooks'
 import { handleLinearIssue } from './linear'
 import { handleMcp } from './mcp'
-import { listProxyModels, requireChatModel, resolveModel } from './models'
+import { listModels, resolveModel } from './models'
+import { handleProviders, providerConnections, providerStore } from './providers'
 import { handleRest } from './rest'
 import { curatorClient, handleSessionDelete } from './session-delete'
 import { AiStore } from './store'
@@ -22,6 +24,8 @@ export { runDueDeletes } from './session-delete'
 
 /** The `Retry-After` of a temporary database failure, in seconds. TanStack AI waits for it before it reconnects a reply. */
 const RETRY_AFTER_SECONDS = 5
+/** The 409 message of a hook analysis request when the AI feature "Hook analysis" has no model. The Hooks tab shows it. */
+export const HOOK_MODEL_NOT_SET = 'Hook analysis has no model. An owner can choose one in Settings, AI features.'
 
 export async function handleAi(
   req: IncomingMessage,
@@ -31,6 +35,7 @@ export async function handleAi(
   const telemetryReader =
     ctx.config.telemetry && createClickHouseClient({ ...ctx.config.telemetry, user: DatabaseUser.Reader })
   const store = new AiStore(createClients(ctx.config), telemetryReader)
+  const connections = () => providerConnections(ctx.config)
   try {
     if (ctx.pathname === SETTINGS_PATH) {
       const owner = connectorOwner(req)
@@ -46,7 +51,14 @@ export async function handleAi(
         return await readChatStream(req, res, store)
       if (ctx.method !== HttpMethod.Post)
         throw new RequestError('Use POST to send chat messages.', HttpStatus.MethodNotAllowed)
-      await handleChat(req, res, ctx.body, store, (id) => resolveModel(id, ctx.config), ctx.log)
+      await handleChat(
+        req,
+        res,
+        ctx.body,
+        store,
+        async (model, provider) => resolveModel({ model, provider }, await connections()),
+        ctx.log,
+      )
     } else if (ctx.pathname === '/api/ai/chat/cancel') {
       if (ctx.method !== HttpMethod.Post)
         throw new RequestError('Use POST to stop a reply.', HttpStatus.MethodNotAllowed)
@@ -63,15 +75,19 @@ export async function handleAi(
         telemetry: store.telemetryReader,
         agent: store.clients.agent,
         model: async () => {
-          const info = requireChatModel(await listProxyModels(ctx.config))
-          return { id: info.id, adapter: (await resolveModel(info.id, ctx.config)).adapter }
+          const choice = providerStore().feature(AiFeature.HookAnalysis)
+          if (!choice) throw new RequestError(HOOK_MODEL_NOT_SET, HttpStatus.Conflict)
+          const { info, adapter } = await resolveModel(choice, await connections())
+          return { id: info.id, adapter }
         },
       })
       if (!handled) throw new RequestError('This Ask API route does not exist.', HttpStatus.NotFound)
     } else if (await handleSessionDelete(req, res, ctx, () => curatorClient(ctx.config))) {
       return
-    } else {
-      await handleRest(req, res, ctx, store, () => listProxyModels(ctx.config))
+    } else if (!(await handleProviders(req, res, ctx))) {
+      await handleRest(req, res, ctx, store, async () =>
+        listModels(await connections(), providerStore().feature(AiFeature.Ask), ctx.log),
+      )
     }
   } catch (error) {
     if (res.headersSent) throw error

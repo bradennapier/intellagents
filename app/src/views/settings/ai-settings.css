@@ -1,0 +1,160 @@
+/*
+ * The owner cards "AI providers" and "AI features" (AiSettings.tsx), and the provider dialog.
+ * - On a wide page each card spans the grid. They have no named area in settings.css, so they come after the named rows.
+ */
+.settings-grid > .settings-ai {
+  grid-column: 1 / -1;
+}
+
+.ai-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.ai-settings p,
+.ai-provider-form p {
+  margin: 0;
+  max-inline-size: var(--measure);
+  color: var(--fg-muted);
+  font-size: var(--text-md);
+  line-height: var(--leading-prose);
+}
+
+.ai-provider-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-provider-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.ai-provider-list strong {
+  display: block;
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-normal);
+}
+
+:is(.ai-provider-list, .ai-field) small {
+  display: block;
+  color: var(--fg-subtle);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+/* A link in help text: underlined, so it does not depend on color (Lighthouse "link-in-text-block"). */
+.ai-field small a {
+  text-decoration: underline;
+}
+
+.ai-features {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: var(--space-4);
+}
+
+.ai-field {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+/* A select in a field: the look of a settings input (settings.css). */
+.ai-select {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--control-h);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-md);
+}
+
+/* The provider dialog: the look of the Projects edit dialog. A click outside does not close it, so a typed key is not lost. */
+.ai-provider-dialog {
+  inline-size: min(34rem, calc(100dvw - 24px));
+  max-inline-size: none;
+  max-block-size: min(88dvh, 44rem);
+  margin: min(10dvh, 6rem) auto auto;
+  padding: 0;
+  --overlay-shadow: var(--glass-shine), var(--shadow-overlay);
+  border: 1px solid var(--overlay-edge);
+  border-radius: var(--radius-lg);
+  background: var(--overlay-fill);
+  -webkit-backdrop-filter: var(--overlay-blur);
+  backdrop-filter: var(--overlay-blur);
+  box-shadow: var(--overlay-shadow);
+  color: var(--fg);
+}
+
+.ai-provider-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+.ai-provider-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.ai-provider-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: var(--scrim);
+}
+
+.ai-provider-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-block-end: 1px solid var(--border);
+}
+
+.ai-provider-dialog-head h1 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.ai-provider-form {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  overflow: auto;
+}
+
+.ai-provider-form input {
+  inline-size: 100%;
+}
+
+.ai-provider-form input:user-invalid {
+  border-color: var(--error);
+}
+
+/* An empty live region leaves the flow, so it adds no gap. It stays in the accessibility tree, so its next message is still announced. */
+.ai-detect:empty {
+  position: absolute;
+}
+
+.ai-provider-actions {
+  justify-content: flex-end;
+}
+
+.ai-provider-form [role='alert'] {
+  color: var(--error);
+}

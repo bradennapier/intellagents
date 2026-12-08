@@ -29,20 +29,29 @@ const attemptTag = (state: string, browser: string) => digest(JSON.stringify([st
 const invalidAttempt = () =>
   new RequestError('This sign-in has expired or belongs to another browser or account. Start a new sign-in.')
 
+/**
+ * The AES-256 key of the app-state folder (`encryption.key`). It makes the folder and the key on the first call.
+ * - Connector grants and provider keys (`providers.ts`) use this key.
+ */
+export function encryptionKey(directory: string): Buffer {
+  mkdirSync(directory, { recursive: true, mode: 0o700 })
+  chmodSync(directory, 0o700)
+  const keyPath = join(directory, 'encryption.key')
+  try {
+    writeFileSync(keyPath, randomBytes(32), { mode: 0o600, flag: 'wx' })
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
+  }
+  const key = readFileSync(keyPath)
+  if (key.length !== 32) throw new Error('The connector encryption key is invalid.')
+  return key
+}
+
 export class ConnectorStore {
   readonly db: DatabaseSync
   private readonly key: Buffer
   constructor(directory: string) {
-    mkdirSync(directory, { recursive: true, mode: 0o700 })
-    chmodSync(directory, 0o700)
-    const keyPath = join(directory, 'encryption.key')
-    try {
-      writeFileSync(keyPath, randomBytes(32), { mode: 0o600, flag: 'wx' })
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
-    }
-    this.key = readFileSync(keyPath)
-    if (this.key.length !== 32) throw new Error('The connector encryption key is invalid.')
+    this.key = encryptionKey(directory)
     const databasePath = join(directory, 'grants.sqlite')
     this.db = new DatabaseSync(databasePath)
     chmodSync(databasePath, 0o600)

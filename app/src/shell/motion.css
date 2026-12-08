@@ -139,7 +139,15 @@
  * - The exit needs `overlay` and a discrete `display` transition: Chrome and Edge. Other browsers close at once, as every other dialog of the app.
  * <agent>A new dialog or menu with no motion of its own: add its class to the 2 lists below. Do not add a surface that moves with `translate` or `scale` in its own rules.</agent>
  */
-:is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog, .panel-menu, .sr-links-popover) {
+:is(
+  .ask-settings-dialog,
+  .schema-dialog,
+  .ask-query-history,
+  .projects-dialog,
+  .ai-provider-dialog,
+  .panel-menu,
+  .sr-links-popover
+) {
   opacity: 0;
   transition-property: opacity, scale, translate, display, overlay;
   transition-duration: var(--duration-base);
@@ -147,7 +155,7 @@
   transition-behavior: allow-discrete;
 }
 
-:is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog)[open],
+:is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog, .ai-provider-dialog)[open],
 :is(.panel-menu, .sr-links-popover):popover-open {
   opacity: 1;
 
@@ -156,7 +164,7 @@
   }
 }
 
-:is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog)::backdrop {
+:is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog, .ai-provider-dialog)::backdrop {
   opacity: 0;
   transition-property: opacity, display, overlay;
   transition-duration: var(--duration-base);
@@ -164,7 +172,7 @@
   transition-behavior: allow-discrete;
 }
 
-:is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog)[open]::backdrop {
+:is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog, .ai-provider-dialog)[open]::backdrop {
   opacity: 1;
 
   @starting-style {
@@ -173,12 +181,12 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog) {
+  :is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog, .ai-provider-dialog) {
     scale: 0.97;
     translate: 0 var(--space-2);
   }
 
-  :is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog)[open] {
+  :is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog, .ai-provider-dialog)[open] {
     scale: 1;
     translate: 0 0;
 
@@ -239,8 +247,16 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog, .panel-menu, .sr-links-popover),
-  :is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog)::backdrop {
+  :is(
+    .ask-settings-dialog,
+    .schema-dialog,
+    .ask-query-history,
+    .projects-dialog,
+    .ai-provider-dialog,
+    .panel-menu,
+    .sr-links-popover
+  ),
+  :is(.ask-settings-dialog, .schema-dialog, .ask-query-history, .projects-dialog, .ai-provider-dialog)::backdrop {
     transition-duration: 100ms;
   }
 

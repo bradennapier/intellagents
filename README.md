@@ -135,7 +135,7 @@ To collect telemetry, it adds settings to `~/.claude/settings.json` and `~/.code
 <details>
 <summary><b>🤖 Connect Ask to a model</b></summary>
 
-Ask needs a model API that speaks the OpenAI format. Run `./intellagents ask` and enter the address and key.
+Ask needs a model API that speaks the OpenAI format. Run `./intellagents ask` and enter the address and key. You can also add providers in **Settings → AI providers**, and choose the model of each AI feature in **Settings → AI features**.
 
 | Provider                                                                                                            | Address                     |
 | ------------------------------------------------------------------------------------------------------------------- | --------------------------- |

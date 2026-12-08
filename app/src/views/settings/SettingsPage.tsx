@@ -20,6 +20,7 @@ import { ViewHeader } from '../../shell/View'
 import { AccountPasskeys } from './AccountPasskeys'
 import { AccountConnections } from './AccountConnections'
 import { AgentTokens } from './AgentTokens'
+import { AiSettingsCards } from './AiSettings'
 import { HookAnalysisSettings } from './HookAnalysisSettings'
 import { ProjectVisibility } from './ProjectVisibility'
 import { UpdateSettings, useShowUpdates } from './UpdateSettings'
@@ -116,6 +117,7 @@ export function SettingsPage() {
           <Card className="settings-projects" title={<SectionTitle icon={FolderGit2Icon}>Projects</SectionTitle>}>
             <ProjectVisibility />
           </Card>
+          <AiSettingsCards accountId={account.data.id} />
           <Card className="settings-hooks" title={<SectionTitle icon={WebhookIcon}>Hook analysis</SectionTitle>}>
             <HookAnalysisSettings accountId={account.data.id} />
           </Card>

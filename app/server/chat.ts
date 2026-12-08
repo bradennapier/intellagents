@@ -103,7 +103,8 @@ export async function handleChat(
   res: ServerResponse,
   body: unknown,
   store: AiStore,
-  getModel: (id: string) => ReturnType<typeof resolveModel>,
+  /** `provider` is the `provider` field of the request: absent for a client of the time before providers. */
+  getModel: (id: string, provider?: string) => ReturnType<typeof resolveModel>,
   log: Console,
 ): Promise<void> {
   const params = await chatParamsFromRequestBody(body).catch(() => {
@@ -130,7 +131,7 @@ export async function handleChat(
     const stored = (await store.listMessages(threadId)).map((row) => row.message)
     const resume = params.resume?.length ? approvalBatch(params, stored) : undefined
     const messages = resume ? stored : selectedBranch(params.messages, stored)
-    const { adapter, info } = await getModel(request.model)
+    const { adapter, info } = await getModel(request.model, request.provider)
     const { tools, middleware, systemPrompts } = createTools(store, {
       ...request,
       owner,

@@ -13,8 +13,8 @@ beforeEach(() => vi.stubEnv('ASK_STREAM_LOCK_DIR', testLockDirectory))
 afterAll(() => rmSync(testLockDirectory, { recursive: true, force: true }))
 
 export const Models = [
-  { id: 'claude-opus-5-5', label: 'Opus', provider: 'anthropic' },
-  { id: 'gpt-6.1-sol', label: 'Sol', provider: 'openai' },
+  { id: 'claude-opus-5-5', label: 'Opus', provider: 'anthropic', providerId: 'installer', providerName: 'Installer' },
+  { id: 'gpt-6.1-sol', label: 'Sol', provider: 'openai', providerId: 'installer', providerName: 'Installer' },
 ] as const satisfies readonly ModelInfo[]
 
 export const TestId = {

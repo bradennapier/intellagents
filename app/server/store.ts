@@ -122,7 +122,12 @@ export class AiStore {
    * - A signed-in account starts a private thread. A machine request starts a shared thread with no owner.
    */
   async createThread(
-    input: { threadId?: string | undefined; title?: string | undefined; model?: string | undefined },
+    input: {
+      threadId?: string | undefined
+      title?: string | undefined
+      model?: string | undefined
+      provider?: string | undefined
+    },
     account: string | undefined,
     listModels: () => Promise<ModelInfo[]>,
   ): Promise<ScopedThread> {
@@ -138,7 +143,7 @@ export class AiStore {
         if (row.deleted) throw new RequestError('This thread was deleted. Create a new thread.', 409)
         return summary(row, account)
       }
-      const model = requireChatModel(await listModels(), input.model).id
+      const model = requireChatModel(await listModels(), input.model, input.provider).id
       const now = nextTimestamp()
       const row: ThreadRow = {
         thread_id: threadId,

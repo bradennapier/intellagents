@@ -38,7 +38,7 @@ function request(
 }
 
 const preferences = {
-  defaultModel: 'selected-model',
+  defaultModel: { provider: 'openrouter-id', model: 'x-ai/grok-4' },
   settings: {
     reasoningEffort: 'high',
     maxSteps: 2,
@@ -86,6 +86,27 @@ it('reads every saved setting in another browser and rejects stale, invalid, or 
   } finally {
     reopened.db.close()
   }
+})
+
+it('reads a model name of the time before providers as a model of the installer provider', async () => {
+  const owner = 'account:kai'
+  const stored = JSON.stringify({ ...preferences, defaultModel: 'stored-model' })
+  connectorStore().db.prepare('INSERT INTO settings VALUES (?,?,?)').run(owner, 'old-revision', stored)
+  const read = savedSettingsSchema.parse(JSON.parse((await request('kai')).text))
+  expect(read).toEqual({
+    revision: 'old-revision',
+    preferences: { ...preferences, defaultModel: { provider: 'installer', model: 'stored-model' } },
+  })
+  const write = await request('kai', undefined, SETTINGS_PATH, 'PUT', {
+    revision: 'old-revision',
+    preferences: { ...preferences, defaultModel: 'sent-model' },
+  })
+  expect(savedSettingsSchema.parse(JSON.parse(write.text)).preferences.defaultModel).toEqual({
+    provider: 'installer',
+    model: 'sent-model',
+  })
+  const row = connectorStore().db.prepare('SELECT data FROM settings WHERE owner=?').get(owner)
+  expect(JSON.parse(String(row?.data)).defaultModel).toEqual({ provider: 'installer', model: 'sent-model' })
 })
 
 it('denies personal routes to a machine even with the legacy cookie and an expected account header', async () => {
