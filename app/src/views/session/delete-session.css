@@ -9,6 +9,15 @@
   grid-row: 1;
 }
 
+/* The line in Settings while a delete is not done (`UnfinishedDeletes`). */
+.delete-unfinished {
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--error);
+  border-radius: var(--radius-md);
+}
+
 /* A modal dialog. The fill, blur and edge come from the overlay surface (`shell/overlay.css`). */
 .delete-dialog {
   box-sizing: border-box;

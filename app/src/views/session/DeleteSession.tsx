@@ -31,6 +31,23 @@ import { countOf } from './plural'
 
 const planPath = (sessionId: string) => apiPath(`${SESSION_DELETE_PATH}/${encodeURIComponent(sessionId)}`)
 
+/** One line in Settings while the rows of a deleted session stay in some tables. It renders nothing for an account that is not an owner. */
+export function UnfinishedDeletes() {
+  const access = useQuery({
+    queryKey: ['session-delete-unfinished'],
+    queryFn: () => fetchJson(apiPath(SESSION_DELETE_PATH), deleteAccessSchema),
+    retry: false,
+  })
+  const unfinished = access.data?.unfinished
+  if (!unfinished?.sessions) return null
+  return (
+    <p className="delete-unfinished" role="status">
+      The delete of {countOf(unfinished.sessions, 'session', 'sessions')} is not done in {unfinished.tables.join(', ')}.
+      The app tries again until it is done.
+    </p>
+  )
+}
+
 /** The session menu of the title row. It renders nothing for an account that is not an owner, or when the server has no delete route. */
 export function SessionMenu({ sessionId }: { sessionId: string }) {
   const access = useQuery({
@@ -297,16 +314,22 @@ function DeleteDone({
         {countOf(result.sessions, 'session', 'sessions')} and {countOf(result.threads, 'Ask thread', 'Ask threads')} are
         gone from the database. A second pass in 2 minutes removes lines that arrived during the delete.
       </p>
-      {result.pending.length ? (
+      {result.running.length ? (
+        <p>The delete still runs in {result.running.join(', ')}. Their rows stay until it ends.</p>
+      ) : null}
+      {result.skipped.length ? (
         <p>
-          The delete is not done yet in {result.pending.join(', ')}. Their rows stay until it is done. The second pass
-          tries these tables again once a minute, at most {SECOND_PASS_TRIES} times.
+          The delete did not start in {result.skipped.join(', ')}, because an earlier delete is not done there. Their
+          rows stay until the second pass starts it.
         </p>
       ) : null}
       {result.failed.length ? (
-        <p role="alert">
-          The delete failed in {result.failed.join(', ')}. The second pass tries these tables again once a minute, at
-          most {SECOND_PASS_TRIES} times. The app log has the cause.
+        <p role="alert">The delete failed in {result.failed.join(', ')}. Their rows stay. The app log has the cause.</p>
+      ) : null}
+      {result.running.length || result.skipped.length || result.failed.length ? (
+        <p>
+          The second pass tries these tables again once a minute {SECOND_PASS_TRIES} times, then once an hour, until the
+          delete is done. Settings shows a line while a delete is not done.
         </p>
       ) : null}
       <h3>What stays outside the delete</h3>

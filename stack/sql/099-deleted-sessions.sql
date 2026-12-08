@@ -4,7 +4,8 @@
 -- - thread_ids: the Ask threads that the owner chose. The second pass deletes their rows again.
 -- - second_pass_at: when the route runs the same deletes again, for lines that a sweep or a rebuild wrote during the first pass.
 --   The app runs each due pass at start and once a minute, and writes the rows again with the next second_pass_tries. The rows
---   are done (second_pass_done = 1) when no table is pending or failed, or after 10 runs. not_done keeps the tables of the last run.
+--   are done (second_pass_done = 1) only when no table is left. not_done keeps the tables of the last run. After 10 runs, a delete
+--   that is not done runs again once an hour, and Settings shows a line for it.
 -- - The collector reads idb.deleted_keys, never this table, and skips each listed session and file (bin/idb DeletedList).
 CREATE TABLE IF NOT EXISTS idb.deleted_sessions (
   session_id String, host LowCardinality(String), file_key String, thread_ids Array(String),

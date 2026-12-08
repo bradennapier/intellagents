@@ -31,6 +31,8 @@ import { jsonResponse, RequestError } from './errors'
 export const MUTATION_TIMEOUT_MS = 240_000
 /** The delay of the second pass, which removes lines that a sweep or a `rebuild` wrote during the first pass. */
 export const SECOND_PASS_DELAY_MS = 120_000
+/** The wait between 2 runs of a second pass that is still not done after {@link SECOND_PASS_TRIES} runs. */
+export const SLOW_RETRY_MS = 3_600_000
 /**
  * The first condition of each delete of this module. `system.mutations` keeps it in `command`, so {@link busyTables} finds the deletes of this route.
  * - Before a delete, a table with an unfinished delete of this route is skipped. So a stuck or failing mutation never gets a new one beside it each minute.
@@ -49,8 +51,10 @@ const MISSING_CODES: ReadonlySet<number> = new Set([60, 81])
 /** The result of one delete statement. */
 export const StatementOutcome = {
   Done: 'done',
-  /** The time limit passed, and ClickHouse goes on with the mutation. Or an earlier delete of this route is still unfinished on the table, so this delete did not start. */
-  Pending: 'pending',
+  /** The time limit passed, and ClickHouse goes on with the mutation that this delete started. */
+  Running: 'running',
+  /** An earlier delete of this route is not done on the table, so this delete did not start there ({@link busyTables}). */
+  Skipped: 'skipped',
   /** The table does not exist. */
   Missing: 'missing',
   Failed: 'failed',
@@ -378,13 +382,13 @@ async function busyTables(db: ClickHouseClient, tables: readonly string[]): Prom
 /**
  * One delete pass over every table of the scope. A timeout or a failure on one table does not stop the next table.
  * - The blob hashes and the stream run IDs are read first: the pass deletes the rows that name them.
- * - A table with an unfinished delete of this route is skipped and comes back as pending. When that read fails, the pass starts no delete.
+ * - A table with an unfinished delete of this route is skipped. When that read fails, the pass starts no delete.
  */
 export async function runDeletes(
   db: ClickHouseClient,
   scope: DeleteScope,
   log: Pick<Console, 'error'>,
-): Promise<{ pending: string[]; failed: string[] }> {
+): Promise<{ running: string[]; skipped: string[]; failed: string[] }> {
   const params = { ids: arrayParam(scope.ids), threads: arrayParam(scope.threads) }
   const [blobs, runs] = await Promise.all([
     db.query(
@@ -410,20 +414,22 @@ export async function runDeletes(
       'Session delete: cannot read system.mutations. No delete started.',
       error instanceof Error ? error.message : error,
     )
-    return { pending: [], failed: tables }
+    return { running: [], skipped: [], failed: tables }
   }
-  const pending: string[] = []
+  const running: string[] = []
+  const skipped: string[] = []
   const failed: string[] = []
   for (const statement of statements) {
-    const outcome = busy.has(statement.table) ? StatementOutcome.Pending : await runStatement(db, statement, log)
-    if (outcome === StatementOutcome.Pending) pending.push(statement.table)
+    const outcome = busy.has(statement.table) ? StatementOutcome.Skipped : await runStatement(db, statement, log)
+    if (outcome === StatementOutcome.Running) running.push(statement.table)
+    if (outcome === StatementOutcome.Skipped) skipped.push(statement.table)
     if (outcome === StatementOutcome.Failed) failed.push(statement.table)
   }
-  if (pending.length === 0) return { pending, failed }
+  if (running.length === 0) return { running, skipped, failed }
   try {
-    return { pending: [...(await busyTables(db, pending))].sort(), failed }
+    return { running: [...(await busyTables(db, running))].sort(), skipped, failed }
   } catch {
-    return { pending, failed }
+    return { running, skipped, failed }
   }
 }
 
@@ -440,7 +446,7 @@ async function runStatement(db: ClickHouseClient, statement: DeleteStatement, lo
   } catch (error) {
     if (error instanceof ClickHouseError && error.code !== undefined && MISSING_CODES.has(error.code))
       return StatementOutcome.Missing
-    if (error instanceof ClickHouseError && error.failure === DatabaseFailure.NoAnswer) return StatementOutcome.Pending
+    if (error instanceof ClickHouseError && error.failure === DatabaseFailure.NoAnswer) return StatementOutcome.Running
     log.error(`Session delete: ${statement.table} failed.`, error instanceof Error ? error.message : error)
     return StatementOutcome.Failed
   }
@@ -484,8 +490,9 @@ export async function deleteSession(
 
 /**
  * The second pass of each delete whose `second_pass_at` has passed. The app runs it at start and once a minute (`explorer/lib/app.mjs`).
- * - A pass with a pending or failed table runs again a minute later. After `maxTries` runs, the rows are done, and `not_done` keeps those tables.
- * - Each run writes the rows again with the next `second_pass_tries` (`ReplacingMergeTree(updated_at)`).
+ * - The rows are done only when no table is running, skipped or failed. Else `not_done` keeps those tables, and the pass runs again:
+ *   a minute later for the first `maxTries` runs, then once an hour ({@link SLOW_RETRY_MS}). A delete never stops with its rows left.
+ * - Each run writes the rows again with the next `second_pass_tries` (`ReplacingMergeTree(updated_at)`). The column is `UInt8`, so the count stops at 255.
  * Returns the number of sessions of the pass.
  */
 export async function runSecondPasses(
@@ -500,21 +507,23 @@ export async function runSecondPasses(
   const ids = unique(rows.map((row) => text(row, 'session_id')))
   if (ids.length === 0) return 0
   const threads = unique(rows.flatMap((row) => (row.thread_ids as string[] | undefined) ?? []))
-  const { pending, failed } = await runDeletes(db, { ids, threads }, log)
-  const notDone = unique([...pending, ...failed]).sort()
-  const updatedAt = new Date().toISOString()
+  const { running, skipped, failed } = await runDeletes(db, { ids, threads }, log)
+  const notDone = unique([...running, ...skipped, ...failed]).sort()
+  const now = Date.now()
   const next = rows.map((row) => {
-    const tries = Number(row.second_pass_tries ?? 0) + 1
+    const tries = Math.min(Number(row.second_pass_tries ?? 0) + 1, 255)
+    const slow = notDone.length > 0 && tries >= maxTries
     return {
       ...row,
+      second_pass_at: slow ? new Date(now + SLOW_RETRY_MS).toISOString() : row.second_pass_at,
       second_pass_tries: tries,
-      second_pass_done: notDone.length === 0 || tries >= maxTries ? 1 : 0,
+      second_pass_done: notDone.length === 0 ? 1 : 0,
       not_done: notDone,
-      updated_at: updatedAt,
+      updated_at: new Date(now).toISOString(),
     }
   })
-  if (notDone.length && next.some((row) => row.second_pass_done === 1))
-    log.error(`Session delete: the second pass stopped after ${maxTries} runs. Not done: ${notDone.join(', ')}.`)
+  if (notDone.length && next.some((row) => row.second_pass_tries >= maxTries))
+    log.error(`Session delete: the second pass is still not done in ${notDone.join(', ')}. It runs again in 1 hour.`)
   await db.command(
     `INSERT INTO idb.deleted_sessions (session_id, host, file_key, thread_ids, deleted_at, second_pass_at, second_pass_tries, second_pass_done, not_done, updated_at) FORMAT JSONEachRow\n${next
       .map((row) => JSON.stringify(row))
@@ -558,9 +567,24 @@ export async function runDueDeletes(
   }
 }
 
+/** The deleted sessions whose rows stay in some tables (`not_done`), for the line in Settings. Empty when there are none or the read fails. */
+async function unfinishedDeletes(curator: () => ClickHouseClient, log: Pick<Console, 'error'>) {
+  try {
+    const { rows } = await curator().query(
+      `SELECT uniqExact(session_id) AS sessions, arraySort(groupUniqArrayArray(not_done)) AS tables
+       FROM idb.deleted_sessions FINAL WHERE second_pass_done = 0 AND notEmpty(not_done)`,
+    )
+    const sessions = Number(rows[0]?.sessions ?? 0)
+    return sessions ? { unfinished: { sessions, tables: (rows[0]?.tables as string[] | undefined) ?? [] } } : {}
+  } catch (error) {
+    log.error('Session delete: cannot read the unfinished deletes.', error instanceof Error ? error.message : error)
+    return {}
+  }
+}
+
 /**
  * Routes {@link SESSION_DELETE_PATH}. Returns false for another path.
- * - `GET` the path: `{ canDelete }` for the signed-in account.
+ * - `GET` the path: `{ canDelete }` for the signed-in account, and `unfinished` for an owner when a delete is not done.
  * - `GET` and `POST` the path with a session ID: owner only (403). `POST` needs the typed word {@link DELETE_WORD} (400).
  */
 export async function handleSessionDelete(
@@ -574,7 +598,8 @@ export async function handleSessionDelete(
   if (ctx.pathname === SESSION_DELETE_PATH) {
     if (ctx.method !== HttpMethod.Get)
       throw new RequestError('Use GET for the delete access.', HttpStatus.MethodNotAllowed)
-    jsonResponse(res, { canDelete: isInstallOwner(req) })
+    const owner = isInstallOwner(req)
+    jsonResponse(res, { canDelete: owner, ...(owner ? await unfinishedDeletes(curator, ctx.log) : {}) })
     return true
   }
   if (!isInstallOwner(req)) throw new RequestError('Only an owner account can delete a session.', HttpStatus.Forbidden)
