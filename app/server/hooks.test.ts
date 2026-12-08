@@ -23,12 +23,12 @@ import {
   FAILED_RETRY_MS,
   handleHooks,
   type HookAnalysisDeps,
-  HOOK_CALLS_AT_ONCE,
   HOOK_MODEL_TIMEOUT_MS,
   readFacts,
   runHookModel,
 } from './hooks'
 import { ASK_NOT_CONNECTED } from './models'
+import { AI_CALLS_AT_ONCE } from './ai-calls'
 
 const v = (n: number) => n.toString(16).padStart(64, '0')
 const output: HookAnalysisOutput = {
@@ -279,7 +279,7 @@ describe('analyze hook versions', () => {
     })
     await analyzeHookVersions({ versionIds: [v(11), v(12), v(13), v(14)] }, deps(fakeDb(), runModel))
     expect(runModel).toHaveBeenCalledTimes(4)
-    expect(most).toBe(HOOK_CALLS_AT_ONCE)
+    expect(most).toBe(AI_CALLS_AT_ONCE)
   })
 
   it('writes a failed row with a fixed text and logs no model text', async () => {

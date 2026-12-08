@@ -54,7 +54,9 @@ describe('dashboards in the prompt', () => {
   it('tells the model that a thread is private or shared, and the scope of the open thread', () => {
     expect(systemPrompt).toContain(sharedRecordRules)
     expect(sharedRecordRules).toContain('A new thread is private: only its account sees its messages and tool results.')
-    expect(sharedRecordRules).toContain('SQL cannot read ai.threads, ai.messages, ai.stream_runs or ai.stream_chunks.')
+    expect(sharedRecordRules).toContain(
+      'SQL cannot read ai.threads, ai.messages, ai.stream_runs, ai.stream_chunks or ai.calls.',
+    )
     expect(sharedRecordRules).not.toContain('each Ask thread')
     expect(threadScopeLine(ThreadScope.Private)).toContain('only this account')
     expect(threadScopeLine(ThreadScope.Shared)).toContain('every account')

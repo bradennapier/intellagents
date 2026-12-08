@@ -1,4 +1,5 @@
 import {
+  ActivityIcon,
   BarChart3Icon,
   BookmarkIcon,
   DatabaseIcon,
@@ -41,6 +42,7 @@ export const NAV_ITEMS = [
   { to: '/dashboards', label: 'Dashboards', icon: LayoutDashboardIcon, group: NavGroup.Data },
   { to: '/saved', label: 'Saved', icon: BookmarkIcon, group: NavGroup.Data },
   { to: '/projects', label: 'Projects', icon: FolderGit2Icon, group: NavGroup.Workspace },
+  { to: '/ai-calls', label: 'AI calls', icon: ActivityIcon, group: NavGroup.Workspace },
   { to: '/settings', label: 'Settings', icon: SettingsIcon, group: NavGroup.Workspace },
 ] as const satisfies ReadonlyArray<{ to: string; label: string; icon: LucideIcon; group: NavGroup }>
 
@@ -84,7 +86,7 @@ export function routeTitle(pathname: string): string {
   return item?.label ?? 'Page not found'
 }
 
-/** Paths whose data ignores the global filters. The top bar hides the filter bar there, as the old explorer did on Session and SQL (`explorer/public/app.js:105`). Saved items have fixed queries. A dashboard has its own variable bar. Projects shows settings and all-time counts. */
+/** Paths whose data ignores the global filters. The top bar hides the filter bar there, as the old explorer did on Session and SQL (`explorer/public/app.js:105`). Saved items have fixed queries. A dashboard has its own variable bar. Projects shows settings and all-time counts. AI calls shows every call of the install. */
 export const ignoresFilters = (pathname: string): boolean =>
   pathname.startsWith('/session/') ||
   pathname === '/sql' ||
@@ -92,6 +94,7 @@ export const ignoresFilters = (pathname: string): boolean =>
   pathname.startsWith('/dashboards/') ||
   pathname === '/saved' ||
   pathname === '/projects' ||
+  pathname === '/ai-calls' ||
   pathname === '/settings'
 
 /**

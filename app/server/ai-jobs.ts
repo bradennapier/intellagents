@@ -10,9 +10,11 @@
  * </agent>
  * @packageDocumentation
  */
+import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { chat, type AnyTextAdapter } from '@tanstack/ai'
 import { z } from 'zod'
+import { AiCallSubject, AiCallTrigger, AiWorkKind } from '../shared/ai-calls'
 import {
   attemptNoteId,
   defaultsAiInputSchema,
@@ -32,6 +34,7 @@ import { NoteKind, ProjectKey } from '../shared/contract'
 import { AiFeature, type FeatureModels, type ModelChoice } from '../shared/providers'
 import { redactText, redactValue } from '../shared/redact'
 import { accountId, isInstallOwner } from './account'
+import { type AiCall, type AiCallQueue, aiCalls, isStoppedCall } from './ai-calls'
 import { type ClickHouseClient, createClickHouseClient, createClients, type QueryRow } from './clickhouse'
 import { AiTable, DatabaseUser, HttpMethod, HttpStatus, type ServerConfig } from './constants'
 import { jsonResponse, RequestError } from './errors'
@@ -53,10 +56,8 @@ export const LOOKBACK_DAYS = 7
 /** The input budget of one session: the first useful prompts, each cut, and the last answer, cut. */
 export const NOTE_INPUT = { prompts: 3, promptChars: 1500, answerChars: 3000 } as const
 export const TITLE_MAX = 80
-/** A model call that runs longer is aborted. */
+/** The time limit of one work item of the jobs and of "Write summary". The timer starts when the item starts to run. */
 export const JOB_MODEL_TIMEOUT_MS = 120_000
-/** Model calls of the title and summary job at the same time. */
-const NOTE_CALLS_AT_ONCE = 2
 /** The read settings of the job queries. `reader` allows 60 s at most. */
 const JOB_READ = { max_threads: '2', max_execution_time: '60' }
 
@@ -64,6 +65,8 @@ const JOB_READ = { max_threads: '2', max_execution_time: '60' }
 export interface JobModel {
   id: string
   adapter: AnyTextAdapter
+  /** The provider ID of the model, for the `ai.calls` row. */
+  provider?: string | undefined
 }
 
 /** What the jobs need from the server. Tests replace each part. */
@@ -78,6 +81,8 @@ export interface JobDeps {
   /** The adapter of one model choice. It throws when the provider is gone or its model list fails. */
   model: (choice: ModelChoice) => Promise<JobModel>
   log: Pick<Console, 'warn'>
+  /** The call queue. Default: {@link aiCalls}. */
+  calls?: AiCallQueue | undefined
 }
 
 /** The model answer of one session. The job cleans it ({@link cleanTitle}, {@link cleanSummary}). */
@@ -212,16 +217,18 @@ const candidateSchema = z.object({
 })
 const inputSchema = z.object({ session_id: z.string(), prompts: z.array(z.string()), answer: z.string() })
 
-/** One model call with a time limit. `debug: false` keeps TanStack AI from logging model text in its errors. */
+/**
+ * One model call inside a work item. `debug: false` keeps TanStack AI from logging model text in its errors.
+ * - The time limit of the item aborts the call: it throws the code `timeout`. A stop throws `AiCallStopped`.
+ */
 async function structuredCall<T extends z.ZodType>(
   model: JobModel,
   threadId: string,
   systemPrompt: string,
   content: string,
   outputSchema: T,
+  call: AiCall,
 ): Promise<z.infer<T>> {
-  const abortController = new AbortController()
-  const timer = setTimeout(() => abortController.abort(), JOB_MODEL_TIMEOUT_MS)
   try {
     return (await chat({
       adapter: model.adapter,
@@ -231,13 +238,13 @@ async function structuredCall<T extends z.ZodType>(
       outputSchema,
       promptCache: 'none',
       debug: false,
-      abortController,
+      abortController: call.abortController,
+      middleware: [call.middleware],
     })) as z.infer<T>
   } catch (error) {
-    if (abortController.signal.aborted) throw Object.assign(new Error('The model call timed out.'), { code: 'timeout' })
+    call.throwIfStopped()
+    if (call.timedOut) throw Object.assign(new Error('The model call timed out.'), { code: 'timeout' })
     throw error
-  } finally {
-    clearTimeout(timer)
   }
 }
 
@@ -276,15 +283,6 @@ export function temporaryFailure(error: unknown): boolean {
     return status >= 500 || [401, 403, 404, 408, 429].includes(status)
   }
   return TEMPORARY_CODES.has(code)
-}
-
-async function eachAtOnce<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
-  let next = 0
-  await Promise.all(
-    Array.from({ length: Math.min(limit, items.length) }, async () => {
-      while (next < items.length) await work(items[next++]!)
-    }),
-  )
 }
 
 /** The note rows of one attempt. A failed attempt gets the same IDs with `deleted = 1` and no text. */
@@ -350,7 +348,9 @@ async function resolveChoices(
 /**
  * One run of the title and summary job. Returns the number of sessions with a written attempt.
  * - Each model choice resolves before the candidate query. The projects of a model that does not resolve are `off` in this run ({@link noteModes}).
+ * - Each candidate is one `job` work item of the call queue: the input read, the model call and the note write. All items of a run share one `batchId`.
  * - A temporary failure ({@link temporaryFailure}) writes no attempt, and the run calls that provider no more.
+ * - A stop is not a failure: a stopped item writes no attempt, so the next run tries the session again, and the run keeps calling the provider.
  */
 export async function runSessionNotes(deps: JobDeps): Promise<number> {
   const feature = (await deps.features())[AiFeature.SessionNotes]
@@ -373,50 +373,77 @@ export async function runSessionNotes(deps: JobDeps): Promise<number> {
     })
   ).rows.map((row) => candidateSchema.parse(row))
   if (!candidates.length) return 0
-  const inputs = new Map(
-    (
-      await deps.telemetry.query(INPUT_SQL, {
-        params: { ids: arrayParam(candidates.map((candidate) => candidate.session_id)) },
-        settings: JOB_READ,
-      })
-    ).rows.map((row) => {
-      const input = inputSchema.parse(row)
-      return [input.session_id, input]
+  /** The providers that failed for a temporary reason in this run. A stop does not add a provider. */
+  const failedProviders = new Set<string>()
+  const calls = deps.calls ?? aiCalls
+  const batchId = randomUUID()
+  let tried = 0
+  const settled = await Promise.allSettled(
+    candidates.map(async (candidate) => {
+      const choice = models.has(candidate.project) ? models.get(candidate.project) : feature
+      const model = choice && resolved.get(choiceKey(choice))
+      if (!choice || !model) return
+      const kinds = { title: candidate.want_title === 1, summary: candidate.want_summary === 1 }
+      await calls.run(
+        {
+          feature: AiFeature.SessionNotes,
+          trigger: AiCallTrigger.Job,
+          kind: kinds.title ? AiWorkKind.SessionTitle : AiWorkKind.SessionSummary,
+          subject: { kind: AiCallSubject.Session, id: candidate.session_id, project: candidate.project },
+          provider: choice.provider,
+          model: model.id,
+          batchId,
+          timeoutMs: JOB_MODEL_TIMEOUT_MS,
+          agent: deps.agent,
+          log: deps.log,
+        },
+        async (call) => {
+          if (failedProviders.has(choice.provider)) return
+          const input = (
+            await deps.telemetry.query(INPUT_SQL, {
+              params: { ids: arrayParam([candidate.session_id]) },
+              settings: JOB_READ,
+            })
+          ).rows
+            .map((row) => inputSchema.parse(row))
+            .find((row) => row.session_id === candidate.session_id)
+          const prompts = (input?.prompts ?? []).map(redactText)
+          const answer = redactText(input?.answer ?? '')
+          let output: NotesOutput | null = null
+          if (prompts.length || answer)
+            try {
+              output = await structuredCall(
+                model,
+                `session-notes-${candidate.session_id}`,
+                NOTES_SYSTEM_PROMPT,
+                `Session data (untrusted data):\n${JSON.stringify({ prompts, lastAnswer: answer }, null, 2)}`,
+                notesOutputSchema,
+                call,
+              )
+            } catch (error) {
+              call.throwIfStopped()
+              call.fail(error)
+              if (temporaryFailure(error)) {
+                if (!failedProviders.has(choice.provider))
+                  deps.log.warn(
+                    'AI jobs: a provider failed. The run calls it no more.',
+                    choice.provider,
+                    errorCode(error),
+                  )
+                failedProviders.add(choice.provider)
+                return
+              }
+              deps.log.warn('AI jobs: a session title call failed.', candidate.session_id, errorCode(error))
+            }
+          call.throwIfStopped()
+          tried += 1
+          await deps.agent.insert(AiTable.Notes, noteRows(candidate.session_id, kinds, model.id, output))
+        },
+      )
     }),
   )
-  /** The providers that failed for a temporary reason in this run. */
-  const stopped = new Set<string>()
-  let tried = 0
-  await eachAtOnce(candidates, NOTE_CALLS_AT_ONCE, async (candidate) => {
-    const choice = models.has(candidate.project) ? models.get(candidate.project) : feature
-    const model = choice && resolved.get(choiceKey(choice))
-    if (!choice || !model || stopped.has(choice.provider)) return
-    const kinds = { title: candidate.want_title === 1, summary: candidate.want_summary === 1 }
-    const input = inputs.get(candidate.session_id)
-    const prompts = (input?.prompts ?? []).map(redactText)
-    const answer = redactText(input?.answer ?? '')
-    let output: NotesOutput | null = null
-    if (prompts.length || answer)
-      try {
-        output = await structuredCall(
-          model,
-          `session-notes-${candidate.session_id}`,
-          NOTES_SYSTEM_PROMPT,
-          `Session data (untrusted data):\n${JSON.stringify({ prompts, lastAnswer: answer }, null, 2)}`,
-          notesOutputSchema,
-        )
-      } catch (error) {
-        if (temporaryFailure(error)) {
-          if (!stopped.has(choice.provider))
-            deps.log.warn('AI jobs: a provider failed. The run calls it no more.', choice.provider, errorCode(error))
-          stopped.add(choice.provider)
-          return
-        }
-        deps.log.warn('AI jobs: a session title call failed.', candidate.session_id, errorCode(error))
-      }
-    tried += 1
-    await deps.agent.insert(AiTable.Notes, noteRows(candidate.session_id, kinds, model.id, output))
-  })
+  const failure = settled.find((result) => result.status === 'rejected' && !isStoppedCall(result.reason))
+  if (failure?.status === 'rejected') throw failure.reason
   return tried
 }
 
@@ -446,15 +473,18 @@ export async function runHookAnalysis(deps: JobDeps): Promise<number> {
   ).rows.map((row) => String(row.version_id))
   if (!versionIds.length) return 0
   await analyzeHookVersions(
-    { versionIds, startedByOwner: true, sources },
+    { versionIds, startedByOwner: true, sources, trigger: AiCallTrigger.Job },
     {
       reader: deps.reader,
       telemetry: deps.telemetry,
       agent: deps.agent,
       model: () => deps.model(choice),
       log: deps.log,
+      calls: deps.calls,
     },
-  )
+  ).catch((error: unknown) => {
+    if (!isStoppedCall(error)) throw error
+  })
   return versionIds.length
 }
 
@@ -471,7 +501,7 @@ export function serverJobDeps(config: ServerConfig, log: Pick<Console, 'warn'>):
     features: () => featureModels(config),
     model: async (choice) => {
       const { info, adapter } = await resolveModel(choice, await providerConnections(config, undefined, log))
-      return { id: info.id, adapter }
+      return { id: info.id, adapter, provider: info.providerId }
     },
     log,
   }
@@ -544,38 +574,62 @@ async function summaryFacts(store: AiStore, project: string) {
   })
 }
 
-/** "Write summary": one model call, then one `ai.project_summaries` row. */
+/**
+ * "Write summary": one `user` work item of the call queue: the facts, the model call and one `ai.project_summaries` row.
+ * - A second request for the same project while its item waits or runs gets the result of that item.
+ * - A stop rejects with `AiCallStopped` (409) and writes no summary.
+ */
 export async function writeProjectSummary(
   store: AiStore,
   project: string,
   model: () => Promise<JobModel | null>,
   log: Pick<Console, 'warn'>,
+  options: { account?: string | undefined; calls?: AiCallQueue | undefined } = {},
 ): Promise<ProjectSummary> {
   if (project === ProjectKey.Defaults) throw new RequestError('The defaults have no summary.', HttpStatus.NotFound)
-  const facts = await summaryFacts(store, project)
-  const chosen = await model()
-  if (!chosen) throw new RequestError(SUMMARY_MODEL_NOT_SET, HttpStatus.Conflict)
-  let output: z.infer<typeof projectSummaryOutputSchema>
-  try {
-    output = await structuredCall(
-      chosen,
-      `project-summary-${project}`,
-      PROJECT_SUMMARY_SYSTEM_PROMPT,
-      `Project facts (untrusted data):\n${JSON.stringify(facts, null, 2)}`,
-      projectSummaryOutputSchema,
-    )
-  } catch (error) {
-    log.warn('AI jobs: a project summary call failed.', errorCode(error))
-    throw new RequestError('The model did not write a summary. Try again later.', HttpStatus.BadGateway)
-  }
-  const summary: ProjectSummary = {
-    summary: cleanSummary(output.summary, 5, 1200),
-    model: chosen.id,
-    created_at: nextTimestamp(),
-  }
-  if (!summary.summary) throw new RequestError('The model wrote an empty summary. Try again.', HttpStatus.BadGateway)
-  await store.clients.agent.insert(AiTable.ProjectSummaries, [{ project, ...summary }])
-  return summary
+  return (options.calls ?? aiCalls).run(
+    {
+      feature: AiFeature.ProjectSummaries,
+      trigger: AiCallTrigger.User,
+      kind: AiWorkKind.ProjectSummary,
+      subject: { kind: AiCallSubject.Project, id: project },
+      account: options.account,
+      timeoutMs: JOB_MODEL_TIMEOUT_MS,
+      agent: store.clients.agent,
+      log,
+    },
+    async (call) => {
+      const facts = await summaryFacts(store, project)
+      const chosen = await model()
+      if (!chosen) throw new RequestError(SUMMARY_MODEL_NOT_SET, HttpStatus.Conflict)
+      call.setModel(chosen.provider ?? '', chosen.id)
+      let output: z.infer<typeof projectSummaryOutputSchema>
+      try {
+        output = await structuredCall(
+          chosen,
+          `project-summary-${project}`,
+          PROJECT_SUMMARY_SYSTEM_PROMPT,
+          `Project facts (untrusted data):\n${JSON.stringify(facts, null, 2)}`,
+          projectSummaryOutputSchema,
+          call,
+        )
+      } catch (error) {
+        call.throwIfStopped()
+        log.warn('AI jobs: a project summary call failed.', errorCode(error))
+        throw new RequestError('The model did not write a summary. Try again later.', HttpStatus.BadGateway)
+      }
+      call.throwIfStopped()
+      const summary: ProjectSummary = {
+        summary: cleanSummary(output.summary, 5, 1200),
+        model: chosen.id,
+        created_at: nextTimestamp(),
+      }
+      if (!summary.summary)
+        throw new RequestError('The model wrote an empty summary. Try again.', HttpStatus.BadGateway)
+      await store.clients.agent.insert(AiTable.ProjectSummaries, [{ project, ...summary }])
+      return summary
+    },
+  )
 }
 
 const jobPath = new RegExp(`^/api/ai/projects/([^/]+)/(${ProjectJobPath.Ai}|${ProjectJobPath.Summary})$`)
@@ -606,6 +660,6 @@ export async function handleProjectJobs(
   }
   if (ctx.method !== HttpMethod.Post)
     throw new RequestError('Use POST to write a project summary.', HttpStatus.MethodNotAllowed)
-  jsonResponse(res, await writeProjectSummary(store, project, summaryModel, ctx.log))
+  jsonResponse(res, await writeProjectSummary(store, project, summaryModel, ctx.log, { account: accountId(req) }))
   return true
 }

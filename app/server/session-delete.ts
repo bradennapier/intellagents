@@ -350,6 +350,12 @@ export function deleteStatements(scope: DeleteScope & { blobs: readonly string[]
   statements.push(
     { table: 'ai.notes', where: bySessionOrThread, params: threads },
     { table: 'ai.tag_links', where: bySessionOrThread, params: threads },
+    {
+      table: 'ai.calls',
+      where:
+        "(subject_kind = 'session' AND subject_id IN {ids:Array(String)}) OR (subject_kind = 'thread' AND subject_id IN {threads:Array(String)})",
+      params: threads,
+    },
   )
   if (scope.threads.length)
     for (const table of ['ai.threads', 'ai.messages', 'ai.stream_runs'])

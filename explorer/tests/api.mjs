@@ -40,6 +40,7 @@ describe('ClickHouse requests and answers', () => {
       'SELECT * FROM ai.messages FINAL',
       'SELECT count() FROM `ai`.`threads`',
       "SELECT * FROM merge('ai', '^stream')",
+      'SELECT account, subject_id FROM ai.calls',
     ]) {
       const res = await call(app.base, '/api/sql', { method: 'POST', body: { sql } })
       assert.equal(res.status, 400, sql)

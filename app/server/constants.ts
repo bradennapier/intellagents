@@ -21,6 +21,11 @@ export const AiTable = {
   HookSettings: 'ai.hook_settings',
   /** One row for each "Write summary" call (`stack/sql/101-ai-jobs.sql`, `app/server/ai-jobs.ts`). */
   ProjectSummaries: 'ai.project_summaries',
+  /**
+   * One row for each AI call: facts only, no prompt and no reply text (`stack/sql/102-ai-calls.sql`, `app/server/ai-calls.ts`).
+   * - Private like the Ask thread tables: SQL from Ask and from the SQL page cannot read it (`sql-guard.ts`, `explorer/lib/app.mjs`).
+   */
+  Calls: 'ai.calls',
 } as const
 export type AiTable = (typeof AiTable)[keyof typeof AiTable]
 

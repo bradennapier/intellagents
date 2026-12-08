@@ -1,0 +1,141 @@
+/*
+ * The AI calls page (AiCallsPage.tsx): the live lists, the stop controls and the history table on the shared `.result-table` look (`shell/table/table.css`).
+ */
+
+.ai-calls {
+  container: ai-calls / inline-size;
+}
+
+.ai-calls h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-md);
+}
+
+.ai-calls-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin-block-end: var(--space-3);
+}
+
+.ai-calls-count {
+  margin: 0;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-calls-toolbar > .text-button {
+  margin-inline-start: auto;
+}
+
+.ai-calls-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  flex-basis: 100%;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--error);
+  border-radius: var(--radius-md);
+}
+
+.ai-calls-confirm p {
+  margin: 0;
+}
+
+.text-button.ai-calls-danger {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.ai-calls-lists {
+  display: grid;
+  gap: var(--space-4);
+  margin-block-end: var(--space-6);
+}
+
+@container ai-calls (width >= 56rem) {
+  .ai-calls-lists {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.ai-calls-list ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-call-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.ai-call-text {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  min-inline-size: 0;
+}
+
+.ai-call-place,
+.ai-call-model {
+  color: var(--fg-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-call-subject,
+.ai-call-model {
+  grid-column: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-call-model {
+  font-size: var(--text-xs);
+}
+
+.ai-call-stop {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+}
+
+.ai-calls-empty {
+  margin: 0;
+  color: var(--fg-subtle);
+}
+
+.ai-call-status[data-status='failed'],
+.ai-call-status[data-status='timeout'] {
+  color: var(--error);
+}
+
+.ai-call-status[data-status='stopped'] {
+  color: var(--warn);
+}
+
+.ai-calls-table .cell-clip {
+  max-inline-size: 18rem;
+}
+
+.ai-calls-more {
+  margin-block-start: var(--space-3);
+}
+
+@media (pointer: coarse) {
+  .ai-calls .text-button {
+    min-block-size: 44px;
+    padding-inline: var(--space-3);
+  }
+}

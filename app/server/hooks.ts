@@ -6,7 +6,7 @@
  * @packageDocumentation
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { chat, type AnyTextAdapter } from '@tanstack/ai'
+import { chat, type AnyTextAdapter, type ChatMiddleware } from '@tanstack/ai'
 import {
   analyzeRequestSchema,
   type AnalyzeResponse,
@@ -25,9 +25,12 @@ import {
   runRuleOf,
   ScriptStatus,
 } from '../shared/hook-analysis'
+import { AiCallSubject, AiCallTrigger, AiWorkKind } from '../shared/ai-calls'
 import { effectiveAi, JobSwitch, type ProjectAi, resolvedDefaults } from '../shared/ai-jobs'
 import { ProjectKey } from '../shared/contract'
+import { AiFeature } from '../shared/providers'
 import { accountId, isInstallOwner } from './account'
+import { type AiCall, type AiCallQueue, aiCalls } from './ai-calls'
 import { QuerySettings, type ClickHouseClient, type QueryRow } from './clickhouse'
 import { AiTable, HttpMethod, HttpStatus } from './constants'
 import { jsonResponse, RequestError } from './errors'
@@ -35,10 +38,8 @@ import { readProjectAi } from './projects'
 import { arrayParam } from './session-delete'
 import { nextTimestamp } from './store'
 
-/** A model call that runs longer is aborted, so it frees its slot. */
+/** The time limit of one analysis work item. It aborts the model call, so the item frees its slot of the call queue. */
 export const HOOK_MODEL_TIMEOUT_MS = 120_000
-/** Model calls that run at the same time in this server process, for every request together. */
-export const HOOK_CALLS_AT_ONCE = 2
 /** A failed analysis runs again on a view after this time, with no `force`. */
 export const FAILED_RETRY_MS = 60 * 60 * 1000
 
@@ -86,6 +87,8 @@ export function hookSourceRule(rows: ReadonlyMap<string, ProjectAi>): HookSource
 export interface HookModel {
   id: string
   adapter: AnyTextAdapter
+  /** The provider ID of the model, for the `ai.calls` row. */
+  provider?: string | undefined
 }
 
 /** What the analysis needs from the server. Tests replace each part. */
@@ -107,9 +110,12 @@ export interface HookAnalysisDeps {
     facts: HookFacts,
     versionId: string,
     signal: AbortController,
+    middleware?: ChatMiddleware[],
   ) => Promise<HookAnalysisOutput>
   log: Pick<Console, 'warn'>
   now?: () => number
+  /** The call queue. Default: {@link aiCalls}. */
+  calls?: AiCallQueue | undefined
 }
 
 /**
@@ -123,6 +129,7 @@ export async function runHookModel(
   facts: HookFacts,
   versionId: string,
   abortController: AbortController,
+  middleware: ChatMiddleware[] = [],
 ): Promise<HookAnalysisOutput> {
   const request = hookAnalysisRequest(facts)
   return chat({
@@ -134,23 +141,8 @@ export async function runHookModel(
     promptCache: 'none',
     debug: false,
     abortController,
+    middleware,
   })
-}
-
-let active = 0
-const queue: (() => void)[] = []
-/** Versions with an analysis in progress. A second request for the same version waits for the first. */
-const running = new Map<string, Promise<AnalyzeResponse['results'][number]>>()
-
-async function inSlot<T>(work: () => Promise<T>): Promise<T> {
-  while (active >= HOOK_CALLS_AT_ONCE) await new Promise<void>((resolve) => queue.push(resolve))
-  active += 1
-  try {
-    return await work()
-  } finally {
-    active -= 1
-    queue.shift()?.()
-  }
 }
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
@@ -292,6 +284,8 @@ export async function readFacts(
  * - Skips a `done` version unless `force`. Runs a `failed` version again with `force`, or when it is older than {@link FAILED_RETRY_MS}.
  * - A model error writes a `failed` row with a fixed text ({@link HookAnalysisError}) and logs only the version id and `error.code`.
  * - Reads the script text setting only when `input.startedByOwner` is true. Missing or false: no script text, whatever the setting says.
+ * - Each version is one work item of the call queue: the reads, the model call and the write. A request for a version that waits or runs gets the result of that item.
+ * - A stopped item writes no row, so the old analysis stays. The answer then rejects with `AiCallStopped` after every item ended.
  */
 export async function analyzeHookVersions(
   input: {
@@ -304,6 +298,10 @@ export async function analyzeHookVersions(
     startedByOwner?: boolean | undefined
     /** The sources that may go to the model ({@link readFacts}). */
     sources?: HookSourceRule | undefined
+    /** What started the analysis. Default: `user`. */
+    trigger?: AiCallTrigger | undefined
+    /** The account of the request, for the `ai.calls` row. */
+    account?: string | undefined
   },
   deps: HookAnalysisDeps,
 ): Promise<AnalyzeResponse> {
@@ -312,27 +310,27 @@ export async function analyzeHookVersions(
   const stored = await readStored(deps.reader, input.versionIds)
   const sendScriptText = input.startedByOwner === true && (await readSendScriptText(deps.reader))
   const runModel = deps.runModel ?? runHookModel
+  const calls = deps.calls ?? aiCalls
 
-  async function analyze(versionId: string): Promise<AnalyzeResponse['results'][number]> {
+  async function analyze(versionId: string, call: AiCall): Promise<AnalyzeResponse['results'][number]> {
     const facts = await readFacts(deps.telemetry, versionId, sendScriptText, input.sources)
     if (!facts) return { versionId, status: HookAnalysisStatus.Missing }
-    const outcome = await inSlot(async () => {
-      const abort = new AbortController()
-      let timedOut = false
-      const timer = setTimeout(() => {
-        timedOut = true
-        abort.abort()
-      }, HOOK_MODEL_TIMEOUT_MS)
-      try {
-        return { output: finishAnalysis(facts, await runModel(model.adapter, facts, versionId, abort)) }
-      } catch (error) {
-        const code = error && typeof error === 'object' && 'code' in error ? String(error.code).slice(0, 80) : ''
-        deps.log.warn('Hook analysis failed.', versionId, code)
-        return { error: timedOut ? HookAnalysisError.Timeout : HookAnalysisError.Failed }
-      } finally {
-        clearTimeout(timer)
+    let outcome: { output: HookAnalysisOutput } | { error: (typeof HookAnalysisError)[keyof typeof HookAnalysisError] }
+    try {
+      outcome = {
+        output: finishAnalysis(
+          facts,
+          await runModel(model.adapter, facts, versionId, call.abortController, [call.middleware]),
+        ),
       }
-    })
+    } catch (error) {
+      call.throwIfStopped()
+      call.fail(error)
+      const code = error && typeof error === 'object' && 'code' in error ? String(error.code).slice(0, 80) : ''
+      deps.log.warn('Hook analysis failed.', versionId, code)
+      outcome = { error: call.timedOut ? HookAnalysisError.Timeout : HookAnalysisError.Failed }
+    }
+    call.throwIfStopped()
     const updated = nextTimestamp([stored.get(versionId)?.updated_at ?? ''].filter(Boolean))
     const empty = {
       executes: '',
@@ -365,7 +363,7 @@ export async function analyzeHookVersions(
     return { versionId, status: analysis.status, analysis }
   }
 
-  const results = await Promise.all(
+  const settled = await Promise.allSettled(
     input.versionIds.map(async (versionId) => {
       const existing = stored.get(versionId)
       if (existing && !input.force) {
@@ -374,13 +372,28 @@ export async function analyzeHookVersions(
         if (now() - Date.parse(existing.updated_at) < FAILED_RETRY_MS)
           return { versionId, status: existing.status, analysis: existing }
       }
-      const pending = running.get(versionId)
-      if (pending) return pending
-      const work = analyze(versionId).finally(() => running.delete(versionId))
-      running.set(versionId, work)
-      return work
+      return calls.run(
+        {
+          feature: AiFeature.HookAnalysis,
+          trigger: input.trigger ?? AiCallTrigger.User,
+          kind: AiWorkKind.HookAnalysis,
+          subject: { kind: AiCallSubject.Hook, id: versionId },
+          account: input.account,
+          provider: model.provider,
+          model: model.id,
+          timeoutMs: HOOK_MODEL_TIMEOUT_MS,
+          agent: deps.agent,
+          log: deps.log,
+        },
+        (call) => analyze(versionId, call),
+      )
     }),
   )
+  const results: AnalyzeResponse['results'] = []
+  for (const result of settled) {
+    if (result.status === 'rejected') throw result.reason
+    results.push(result.value)
+  }
   return { results }
 }
 
@@ -431,7 +444,13 @@ export async function handleHooks(
     const allowed = await versionsInRule(deps.telemetry, request.versionIds, sources)
     if (request.versionIds.some((id) => !allowed.has(id)))
       throw new RequestError(HOOK_ANALYSIS_OFF, HttpStatus.Forbidden)
-    const input = { ...request, startedByOwner: isInstallOwner(req), sources }
+    const input = {
+      ...request,
+      startedByOwner: isInstallOwner(req),
+      sources,
+      trigger: AiCallTrigger.User,
+      account: accountId(req),
+    }
     jsonResponse(res, await analyzeHookVersions(input, { ...deps, log: ctx.log }))
     return true
   }

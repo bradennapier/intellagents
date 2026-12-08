@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createThreadSchema, settingsInputSchemaFor } from '../shared/contract'
 import { updateScopedThreadSchema } from '../shared/threads'
 import { accountId, isInstallOwner, viewerAccount } from './account'
+import { handleAiCalls } from './ai-calls'
 import { recoverSavedThread } from './chat-streams'
 import { ApiPath, HttpMethod, HttpStatus } from './constants'
 import { handleDashboards } from './dashboards-rest'
@@ -20,6 +21,7 @@ export async function handleRest(
 ): Promise<void> {
   const { pathname, method, body } = context
   if (await handleDashboards(req, res, context, store)) return
+  if (await handleAiCalls(req, res, context, store)) return
   if (pathname === ApiPath.Schema && method === HttpMethod.Get)
     return jsonResponse(res, await describeSchema(store.telemetryReader))
   if (pathname === ApiPath.Models && method === HttpMethod.Get) return jsonResponse(res, await listModels())

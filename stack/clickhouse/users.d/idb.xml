@@ -95,6 +95,7 @@
           <notes><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></notes>
           <tag_links><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></tag_links>
           <project_summaries><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0))</filter></project_summaries>
+          <calls><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND (subject_kind != 'session' OR subject_id NOT IN (SELECT session_id FROM idb.hidden_sessions)))</filter></calls>
         </ai>
         <otel>
           <otel_logs><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (LogAttributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND LogAttributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_logs>
@@ -143,6 +144,7 @@
           <notes><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></notes>
           <tag_links><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></tag_links>
           <project_summaries><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0))</filter></project_summaries>
+          <calls><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND (subject_kind != 'session' OR subject_id NOT IN (SELECT session_id FROM idb.hidden_sessions)))</filter></calls>
         </ai>
         <otel>
           <otel_logs><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (LogAttributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND LogAttributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_logs>

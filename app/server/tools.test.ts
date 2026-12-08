@@ -147,7 +147,7 @@ describe('the Ask tools', () => {
       message: 'The SQL statement completed. Creating a database is allowed.',
     })
   })
-  it.each(['ai.stream_runs', 'ai.stream_chunks', 'ai.threads', 'ai.messages'])(
+  it.each(['ai.stream_runs', 'ai.stream_chunks', 'ai.threads', 'ai.messages', 'ai.calls'])(
     'refuses every statement on the thread table %s, which can hold private threads',
     async (table) => {
       const { db, tools } = setup()

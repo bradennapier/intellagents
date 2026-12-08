@@ -97,6 +97,7 @@ export function appRedirectPath(pathname) {
 /**
  * SQL that names an Ask thread table, or can reach the ai database through a table function. A thread can be private to one account (app/shared/threads.ts),
  * and `reader` can read every table, so the SQL page refuses it.
+ * - `ai.calls` (the AI call log) names accounts and Ask threads, so it has the same rule.
  * - `runAdHoc` tests the text and the ClickHouse form of the text (`formatQuerySingleLine`): that form has no comments and one spelling for each name,
  *   so a comment between `ai` and `.messages`, or an escaped name, cannot hide a thread table.
  * - merge, loop, mergeTreeIndex and mergeTreeProjection need a quoted database name other than ai: a bare name can be a WITH alias, and an expression can build "ai".
@@ -104,9 +105,9 @@ export function appRedirectPath(pathname) {
  * <agent>A text check is a stopgap. A ClickHouse user for the SQL page with no SELECT on these ai tables closes it: that is a production grant change and needs the owner's approval.</agent>
  */
 const ASK_THREAD_SQL =
-  /\bai[`"]?\s*\.\s*[`"]?(?:threads|messages|stream_runs|stream_chunks)\b|\b(?:merge|loop|mergeTreeIndex|mergeTreeProjection)\s*\(\s*(?!'(?!ai')[^'\\]*'\s*,)/i
+  /\bai[`"]?\s*\.\s*[`"]?(?:threads|messages|stream_runs|stream_chunks|calls)\b|\b(?:merge|loop|mergeTreeIndex|mergeTreeProjection)\s*\(\s*(?!'(?!ai')[^'\\]*'\s*,)/i
 const ASK_THREAD_REFUSAL =
-  "Ask threads can be private to one account. The SQL page cannot use ai.threads, ai.messages, ai.stream_runs or ai.stream_chunks. Give merge, loop, mergeTreeIndex and mergeTreeProjection a quoted database name other than ai, for example merge('idb', '^parts$')."
+  "Ask threads can be private to one account. The SQL page cannot use ai.threads, ai.messages, ai.stream_runs, ai.stream_chunks or ai.calls. Give merge, loop, mergeTreeIndex and mergeTreeProjection a quoted database name other than ai, for example merge('idb', '^parts$')."
 
 class HttpError extends Error {
   constructor(status, message) {

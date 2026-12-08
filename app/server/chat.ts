@@ -14,8 +14,10 @@ import {
   type UIMessage,
 } from '@tanstack/ai'
 import { z } from 'zod'
+import { AiCallSubject, AiCallTrigger } from '../shared/ai-calls'
 import { chatRequestSchema } from '../shared/contract'
 import { pendingThreadInterrupts } from '../shared/history'
+import { AiFeature } from '../shared/providers'
 import {
   askStreamHeaders,
   closeUnfinished,
@@ -26,6 +28,7 @@ import {
   sendStream,
 } from './chat-streams'
 import { accountId, viewerAccount } from './account'
+import { type AiCall, aiCalls } from './ai-calls'
 import { DASHBOARD_WRITE_TOOLS } from '../shared/dashboard'
 import { accountName } from './dashboards-rest'
 import { digest } from './connector-store'
@@ -126,12 +129,25 @@ export async function handleChat(
   const { abort, release } = await reserveRun(threadId, params.runId)
   let remote: Awaited<ReturnType<typeof openConnectorTools>> | undefined
   let started = false
-  try {
-    await recoverThread(store, threadId)
-    const stored = (await store.listMessages(threadId)).map((row) => row.message)
-    const resume = params.resume?.length ? approvalBatch(params, stored) : undefined
-    const messages = resume ? stored : selectedBranch(params.messages, stored)
-    const { adapter, info } = await getModel(request.model, request.provider)
+  let sendResponse!: (response: Response) => void
+  let refuse!: (error: unknown) => void
+  const ready = new Promise<Response>((resolve, reject) => {
+    sendResponse = resolve
+    refuse = reject
+  })
+
+  /**
+   * The work of the tracked AI call of this reply ({@link aiCalls}): from the tools until the reply journal closes.
+   * - A model that does not resolve fails before the call starts, so a refused request writes no `ai.calls` row.
+   * - It gives the response to {@link handleChat} through `ready`. Then it waits for the producer, which can outlive the HTTP connection.
+   */
+  async function reply(
+    call: AiCall,
+    stored: UIMessage[],
+    resume: RunAgentResumeItem[] | undefined,
+    messages: UIMessage[],
+    { adapter, info }: Awaited<ReturnType<typeof getModel>>,
+  ): Promise<void> {
     const { tools, middleware, systemPrompts } = createTools(store, {
       ...request,
       owner,
@@ -163,7 +179,15 @@ export async function handleChat(
     }
     // Save before side effects. A process failure after execution must not make an approval available a second time.
     abort.signal.throwIfAborted()
-    const journal = await openStream(store, threadId, params.runId, info.id, messages, release)
+    let closeReply!: () => void
+    const replyClosed = new Promise<void>((resolve) => (closeReply = resolve))
+    const journal = await openStream(store, threadId, params.runId, info.id, messages, async () => {
+      try {
+        await release()
+      } finally {
+        closeReply()
+      }
+    })
     await store.persistMessages(threadId, info.id, closeUnfinished(messages))
     const processor = new StreamProcessor({ initialMessages: messages })
     processor.prepareAssistantMessage()
@@ -173,6 +197,7 @@ export async function handleChat(
         providerMessages: addContextBlock(config.providerMessages ?? config.messages, request.filters, request.context),
       }),
     })
+    middleware.push(call.middleware)
     const result = chat({
       adapter,
       threadId,
@@ -200,6 +225,7 @@ export async function handleChat(
           if (terminal) yield terminal
           terminal = undefined
           if (chunk.type === EventType.RUN_ERROR) {
+            call.fail(chunk)
             log.error('Ask model request failed.', chunk.code ?? 'unknown')
             terminal = { type: EventType.RUN_ERROR, message: streamFailure }
             break
@@ -208,7 +234,8 @@ export async function handleChat(
           if (chunk.type === EventType.RUN_FINISHED) terminal = chunk
           else yield chunk
         }
-      } catch {
+      } catch (error) {
+        call.fail(error)
         log.error('Ask stream failed.')
         terminal = { type: EventType.RUN_ERROR, message: streamFailure }
       } finally {
@@ -257,13 +284,40 @@ export async function handleChat(
       if (terminal) yield terminal
     }
 
-    const response = toServerSentEventsResponse(saveReply(), {
-      durability: { adapter: journal, batch: 128, batchWaitMs: 180 },
-      abortController: abort,
-      headers: askStreamHeaders,
-    })
     started = true
-    await sendStream(res, response)
+    sendResponse(
+      toServerSentEventsResponse(saveReply(), {
+        durability: { adapter: journal, batch: 128, batchWaitMs: 180 },
+        abortController: abort,
+        headers: askStreamHeaders,
+      }),
+    )
+    await replyClosed
+  }
+
+  try {
+    await recoverThread(store, threadId)
+    const stored = (await store.listMessages(threadId)).map((row) => row.message)
+    const resume = params.resume?.length ? approvalBatch(params, stored) : undefined
+    const messages = resume ? stored : selectedBranch(params.messages, stored)
+    const model = await getModel(request.model, request.provider)
+    aiCalls
+      .track(
+        {
+          feature: AiFeature.Ask,
+          trigger: AiCallTrigger.Ask,
+          subject: { kind: AiCallSubject.Thread, id: threadId },
+          account: owner,
+          provider: model.info.providerId,
+          model: model.info.id,
+          abortController: abort,
+          agent: store.clients.agent,
+          log,
+        },
+        (call) => reply(call, stored, resume, messages, model),
+      )
+      .catch(refuse)
+    await sendStream(res, await ready)
   } finally {
     // The durable producer owns its lock after the response starts. It can outlive the HTTP connection.
     if (!started) {
