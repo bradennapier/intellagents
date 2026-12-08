@@ -27,7 +27,7 @@ class DeletedSessions(unittest.TestCase):
 
         stubs = {'HOME': self.home, 'CONFIG': self.home / '.config/intellagents', 'STATE': self.home / '.local/state/intellagents',
                  'post_rows': lambda payload, password: self.posted.extend(json.loads(raw) for raw in payload.decode().splitlines()),
-                 'fetch_deleted': fetch, 'send_check': lambda url: (True, ''), 'idle_priority': lambda: None,
+                 'fetch_deleted': fetch, 'fetch_rules': lambda host, password: None, 'post_discovery': lambda *args: None, 'send_check': lambda url: (True, ''), 'idle_priority': lambda: None,
                  'ship_hooks': lambda *args: (0, 0), 'antigravity_metadata': lambda: [], 't3_metadata': lambda path: [], 't3_links': lambda path: []}
         for name, value in stubs.items():
             patcher = patch.object(idb, name, value)

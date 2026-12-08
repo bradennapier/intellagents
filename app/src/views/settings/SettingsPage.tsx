@@ -16,6 +16,7 @@ import { signInMethodName } from '../../../shared/sign-in-method'
 import { useEndSession } from '../../shell/BrowserSession'
 import { useExplorerAccount } from '../../data/account'
 import { Card } from '../../shell/Card'
+import { OpenSetupButton } from '../../shell/SetupGate'
 import { ViewHeader } from '../../shell/View'
 import { UnfinishedDeletes } from '../session/DeleteSession'
 import { AccountPasskeys } from './AccountPasskeys'
@@ -75,8 +76,8 @@ export function SettingsPage() {
         filters={false}
         intro={
           showUpdates
-            ? 'Your account, your passkeys, your agent tokens, the services that Ask can use, the hidden projects, the hook analysis and the updates of this install.'
-            : 'Your account, your passkeys, your agent tokens, the services that Ask can use, the hidden projects and the hook analysis of this install.'
+            ? 'Your account, your passkeys, your agent tokens, the services that Ask can use, the projects, the hook analysis and the updates of this install.'
+            : 'Your account, your passkeys, your agent tokens, the services that Ask can use, the projects and the hook analysis of this install.'
         }
       />
       <UnfinishedDeletes />
@@ -116,7 +117,11 @@ export function SettingsPage() {
           <Card className="settings-services" title={<SectionTitle icon={CableIcon}>Connected services</SectionTitle>}>
             <AccountConnections key={account.data.id} account={account.data} />
           </Card>
-          <Card className="settings-projects" title={<SectionTitle icon={FolderGit2Icon}>Projects</SectionTitle>}>
+          <Card
+            className="settings-projects"
+            title={<SectionTitle icon={FolderGit2Icon}>Projects</SectionTitle>}
+            actions={<OpenSetupButton accountId={account.data.id} />}
+          >
             <ProjectVisibility />
           </Card>
           <AiSettingsCards accountId={account.data.id} />

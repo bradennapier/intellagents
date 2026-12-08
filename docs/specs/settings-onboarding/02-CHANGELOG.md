@@ -86,3 +86,19 @@ One line for each decision, newest last.
   - P2: the notes list of Saved and of the command palette leaves out the job notes (IDs that start with `job-`). The session page, the Sessions list and `idb.session_meta_preferred` still show them.
   - P2: `POST /api/ai/hooks/analyze` answers 403 when a version has no source in a project with hook analysis on. It reads the sources as `reader`, so a hidden project gives none.
   - P3: the hook job leaves out a version with no `idb.hooks` row, so such versions do not take the places of other versions in each run.
+- M4 build decisions:
+  - `migrate` applies each `stack/sql/[0-9][0-9][0-9]-*.sql` file. Reason: the earlier pattern `0[1-9][0-9]` skipped `100-discovery.sql`. M5 needs the same pattern for `101-ai-jobs.sql`.
+  - `100-discovery.sql` writes the one-time default in SQL. The marker comes from the `*` row that the same run wrote, so the marker and the row always agree.
+  - `idb.discovery_scans` has one more column, `updated_at`, as the version of its `ReplacingMergeTree`.
+  - A Workflow journal file has no `cwd` in its lines. It follows the folder of its main session file.
+  - The failure rule of the rules read sends no transcript, metadata, hook or media in that sweep, as the M6 rule does.
+  - A project switch that matches "Ingest all" stores `inherit`. Reason: a later change of "Ingest all" then applies to that project too.
+  - `idb reconcile` reports the files of a folder that is off as ok. Reason: the sweep never sends them, so they are no gap.
+  - The "Skip setup" confirmation uses the spec text when no project is on. Else it names the projects that the collectors send.
+  - Step 3 shows the M2 feature models only. The defaults of the M5 jobs come with M5.
+- M4 review (a fresh reviewer read `2679cd8`). All findings below are fixed, each with a test:
+  - P1: after a host rename, the folder rows that did not change were not sent for the new host, so their files never shipped. Fix: the digest of a folder row includes the host. After each rules read, the collector forgets the digest of each folder that the rules do not name, so the next sweep sends that row again.
+  - P2: with "Ingest all" on, a hook source in a folder below a session folder stopped shipping, because only the first `cwd` of each file has a rule. Fix: a hook folder with no rule takes the rule of its nearest discovered parent folder. With no such folder, it takes the `*` row, which `idb.ingest_rules` now gives as one more row with `cwd` `*`.
+  - P2: an Antigravity file read before agy wrote its summaries row stayed in "No project". Fix: discover reads an Antigravity file with no `cwd` again while it is younger than `AGY_READY_WAIT` plus one sweep, and when `conversation_summaries.db` changed after the last read.
+  - P2: `idb doctor` and `idb capture status` did not show `rules_error`, `discovery_error` and `deleted_error`. Fix: both read the same list of error keys.
+  - `needsSetup` is false when the `*` row is on, so the demo owner does not see the setup dialog. `up` says that a new install only finds the projects. A sweep with rules removes the folders that are off from `ingest_on` also when it has file errors.

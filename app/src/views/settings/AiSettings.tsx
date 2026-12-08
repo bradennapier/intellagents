@@ -91,7 +91,11 @@ function useRefresh() {
   }
 }
 
-export function AiSettingsCards({ accountId }: { accountId: string }) {
+/**
+ * The provider list and the model list of the owner cards. `answer` is `null` for an account that is not an owner.
+ * - The setup dialog (`views/setup/SetupDialog.tsx`) uses the same queries, so a provider added there shows here at once.
+ */
+export function useAiSettings() {
   const providers = useQuery({
     queryKey: providersKey,
     queryFn: ({ signal }) => requestJson(ProviderPath.List, providersAnswerSchema, { signal }),
@@ -103,6 +107,11 @@ export function AiSettingsCards({ accountId }: { accountId: string }) {
     retry: false,
     queryFn: ({ signal }) => requestJson('/api/ai/models', z.array(modelInfoSchema), { signal }),
   })
+  return { providers, answer, models }
+}
+
+export function AiSettingsCards({ accountId }: { accountId: string }) {
+  const { providers, answer, models } = useAiSettings()
   if (providers.isError)
     return (
       <Card className="settings-ai" title={<CardTitle icon={BotIcon}>AI providers</CardTitle>}>
@@ -132,7 +141,7 @@ export function AiSettingsCards({ accountId }: { accountId: string }) {
   )
 }
 
-function AiProviders({ accountId, answer }: { accountId: string; answer: ProvidersAnswer }) {
+export function AiProviders({ accountId, answer }: { accountId: string; answer: ProvidersAnswer }) {
   const refresh = useRefresh()
   const [editing, setEditing] = useState<ProviderView | 'new' | null>(null)
   const [busy, setBusy] = useState(false)
@@ -508,7 +517,7 @@ function ProviderDialog({
   )
 }
 
-function AiFeatures({
+export function AiFeatures({
   accountId,
   answer,
   models,

@@ -391,7 +391,8 @@ def up(args):
                 options.append('--no-telemetry')
             if collector(*options, password=values['IDB_INGEST_PASSWORD']).returncode:
                 raise SystemExit('The collector did not start. Run: python3 bin/idb doctor')
-            say('Importing your history in the background. New sessions arrive within a minute.')
+            say('The collector reads your history in the background. A new install first finds your projects: choose the projects '
+                'to store in the setup dialog at the first sign-in. New sessions of those projects arrive within a minute.')
             collector('kick')
             outcome['to'] = updater.installed_version()
     updater_step(values, args)
@@ -460,8 +461,9 @@ def demo(args):
     with os.fdopen(fd, 'w') as handle:
         handle.write(f"IDB_INGEST_PASSWORD={values['IDB_INGEST_PASSWORD']}\n")
     # The demo tickets use the prefixes SHOP, WX and BILL. A newer '*' row replaces the default prefixes.
-    stack.sql("INSERT INTO ai.projects (project, repo_url, ticket_prefixes, ticket_url, updated_at) "
-              "VALUES ('*', '', ['SHOP', 'WX', 'BILL'], '', now64(3))")
+    # ingest on: the demo stores its invented history at once. migrate makes the demo a new install, which only discovers (100-discovery.sql).
+    stack.sql("INSERT INTO ai.projects (project, repo_url, ticket_prefixes, ticket_url, ingest, updated_at) "
+              "VALUES ('*', '', ['SHOP', 'WX', 'BILL'], '', 'on', now64(3))")
     say('Importing the invented sessions.')
     if collector('backfill', home=home).returncode:
         raise SystemExit('The demo import failed. See the messages above.')

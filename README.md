@@ -103,7 +103,7 @@ The filter bar at the top applies to every screen: time range, project, machine,
 4. Installs the collector, a small Python script that runs every 60 seconds and reads new lines from your agents' history files.
 5. Installs the updater, a small service that checks for new versions every 6 hours.
 6. Rebuilds the views whose definition changed.
-7. Imports all your existing history in the background.
+7. Finds the projects in your history. A new install stores no session until you choose projects in the setup dialog of the first sign-in.
 8. Prints a one-time setup link and opens your browser.
 
 Run it again any time. It keeps your settings and data. Details: [setup and management](docs/setup.md).

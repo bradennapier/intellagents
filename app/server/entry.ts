@@ -7,10 +7,12 @@ import { ClickHouseError, createClickHouseClient, createClients } from './clickh
 import { ApiPath, DatabaseUser, HttpMethod, HttpStatus, type ServerConfig } from './constants'
 import { jsonResponse, RequestError } from './errors'
 import { SETTINGS_PATH, savedSettingsSchema } from '../shared/chat-settings'
+import { DiscoveryPath } from '../shared/discovery'
 import { AiFeature } from '../shared/providers'
-import { accountId, viewerAccount } from './account'
+import { accountId, isInstallOwner, viewerAccount } from './account'
 import { handleProjectJobs } from './ai-jobs'
 import { connectorOwner, connectorStore, handleConnectors } from './connectors'
+import { handleSetup, listDiscovery } from './discovery'
 import { handleHooks } from './hooks'
 import { handleLinearIssue } from './linear'
 import { handleMcp } from './mcp'
@@ -48,6 +50,17 @@ export async function handleAi(
       return jsonResponse(res, db.saveSettings(owner, revision, preferences))
     }
     if (req.headers['x-expected-account'] !== undefined) accountId(req)
+    if (ctx.pathname === DiscoveryPath.Setup)
+      return await handleSetup(req, res, ctx.method, ctx.body, {
+        telemetry: store.telemetryReader,
+        settings: store.clients.reader,
+      })
+    if (ctx.pathname === DiscoveryPath.List) {
+      accountId(req)
+      if (ctx.method !== HttpMethod.Get)
+        throw new RequestError('Use GET for the discovery list.', HttpStatus.MethodNotAllowed)
+      return jsonResponse(res, await listDiscovery(store.clients.reader, store.telemetryReader, isInstallOwner(req)))
+    }
     if (ctx.pathname === ApiPath.Chat) {
       if (req.headers['last-event-id'] || (ctx.method === HttpMethod.Get && req.url?.includes('?')))
         return await readChatStream(req, res, store)
