@@ -30,11 +30,18 @@ import {
   type ProjectAi,
   projectAiInputSchema,
   ProjectJobPath,
+  PROJECT_SUMMARIES_OWNER_ONLY,
+  PROJECT_SUMMARIES_PATH,
+  PROJECT_SUMMARIES_STATUS_PATH,
   type ProjectSummary,
+  type ProjectSummaryBatch,
+  projectSummaryBatchRequestSchema,
+  type ProjectSummaryStatus,
   resolvedDefaults,
   SESSION_SUMMARY_MODEL_NOT_SET,
   SESSION_SUMMARY_OWNER_ONLY,
   SUMMARY_MODEL_NOT_SET,
+  SummaryNeed,
   TitleMode,
 } from '../shared/ai-jobs'
 import {
@@ -47,7 +54,7 @@ import {
   sessionSummaryOutputSchema,
   SummaryChars,
 } from '../shared/ai-summaries'
-import { type Note, NoteKind, ProjectKey } from '../shared/contract'
+import { type Note, NoteKind, type ProjectList, ProjectKey } from '../shared/contract'
 import { AiFeature, type FeatureModels, type ModelChoice } from '../shared/providers'
 import { redactText, redactValue } from '../shared/redact'
 import { accountId, isInstallOwner } from './account'
@@ -555,7 +562,8 @@ async function summaryFacts(store: AiStore, project: string) {
 }
 
 /**
- * "Write summary": one `user` work item of the call queue: the facts, the model call and one `ai.project_summaries` row.
+ * One project summary: one work item of the call queue: the facts, the model call and one `ai.project_summaries` row.
+ * - "Write summary" is a `user` item. The Settings batch ({@link startProjectSummaryBatch}) sets `trigger` and `batchId`.
  * - A second request for the same project while its item waits or runs gets the result of that item.
  * - A stop rejects with `AiCallStopped` (409) and writes no summary.
  */
@@ -564,16 +572,22 @@ export async function writeProjectSummary(
   project: string,
   model: () => Promise<JobModel | null>,
   log: Pick<Console, 'warn'>,
-  options: { account?: string | undefined; calls?: AiCallQueue | undefined } = {},
+  options: {
+    account?: string | undefined
+    calls?: AiCallQueue | undefined
+    trigger?: AiCallTrigger | undefined
+    batchId?: string | undefined
+  } = {},
 ): Promise<ProjectSummary> {
   if (project === ProjectKey.Defaults) throw new RequestError('The defaults have no summary.', HttpStatus.NotFound)
   return (options.calls ?? aiCalls).run(
     {
       feature: AiFeature.ProjectSummaries,
-      trigger: AiCallTrigger.User,
+      trigger: options.trigger ?? AiCallTrigger.User,
       kind: AiWorkKind.ProjectSummary,
       subject: { kind: AiCallSubject.Project, id: project },
       account: options.account,
+      batchId: options.batchId,
       timeoutMs: JOB_MODEL_TIMEOUT_MS,
       agent: store.clients.agent,
       log,
@@ -610,6 +624,52 @@ export async function writeProjectSummary(
       return summary
     },
   )
+}
+
+/**
+ * The projects that need a summary (spec ai-feature-followups M5), from the list that `reader` sees.
+ * - Missing: the project has sessions and no summary. Stale: its newest session line is newer than the newest summary.
+ * - Not in the list: a hidden project, the defaults and the "no project" row.
+ */
+export function projectsNeedingSummary(list: ProjectList): ProjectSummaryStatus['projects'] {
+  return list.projects.flatMap((item): ProjectSummaryStatus['projects'] => {
+    if (item.hidden || item.sessions === 0 || item.project === ProjectKey.Defaults || item.project === ProjectKey.None)
+      return []
+    const base = { project: item.project, alias: item.alias ?? '', sessions: item.sessions }
+    if (!item.summary) return [{ ...base, need: SummaryNeed.Missing }]
+    return Date.parse(item.last_ts) > Date.parse(item.summary.created_at) ? [{ ...base, need: SummaryNeed.Stale }] : []
+  })
+}
+
+/**
+ * Starts one `batch` work item for each project and answers at once. The items run in the call queue, 2 at a time.
+ * - A project that needs no summary is skipped, so a request cannot summarize a hidden project or write a summary that is not due.
+ * - A failed or stopped item writes no summary: the old summary stays. A failure goes to the log and to the `ai.calls` row.
+ * - With no model: 409 {@link SUMMARY_MODEL_NOT_SET}, and no item.
+ */
+export async function startProjectSummaryBatch(
+  store: AiStore,
+  projects: readonly string[],
+  summaryModel: () => Promise<JobModel | null>,
+  log: Pick<Console, 'warn'>,
+  options: { account?: string | undefined; calls?: AiCallQueue | undefined } = {},
+): Promise<ProjectSummaryBatch> {
+  const due = new Set(
+    projectsNeedingSummary(await new ProjectStore(store.clients, store.telemetryReader).list()).map(
+      (item) => item.project,
+    ),
+  )
+  const chosen = [...new Set(projects)].filter((project) => due.has(project))
+  const batchId = randomUUID()
+  if (!chosen.length) return { batchId, count: 0 }
+  if (!(await summaryModel())) throw new RequestError(SUMMARY_MODEL_NOT_SET, HttpStatus.Conflict)
+  for (const project of chosen)
+    void writeProjectSummary(store, project, summaryModel, log, {
+      ...options,
+      trigger: AiCallTrigger.Batch,
+      batchId,
+    }).catch(() => undefined)
+  return { batchId, count: chosen.length }
 }
 
 /** What "Write summary" of a session needs beside the store. Tests replace each part. */
@@ -762,7 +822,7 @@ export async function handleSessionSummaries(
 const jobPath = new RegExp(`^/api/ai/projects/([^/]+)/(${ProjectJobPath.Ai}|${ProjectJobPath.Summary})$`)
 
 /**
- * Routes `PUT /api/ai/projects/<project>/ai` and `POST /api/ai/projects/<project>/summary`. Returns false for another path.
+ * Routes `PUT /api/ai/projects/<project>/ai`, `POST /api/ai/projects/<project>/summary`, `GET` {@link PROJECT_SUMMARIES_STATUS_PATH} and `POST` {@link PROJECT_SUMMARIES_PATH}. Returns false for another path.
  * - Both need an owner account: the settings control model calls, and a summary costs a model call.
  */
 export async function handleProjectJobs(
@@ -771,7 +831,24 @@ export async function handleProjectJobs(
   ctx: { pathname: string; method: string; body: unknown; log: Pick<Console, 'warn'> },
   store: AiStore,
   summaryModel: () => Promise<JobModel | null>,
+  calls?: AiCallQueue,
 ): Promise<boolean> {
+  if (ctx.pathname === PROJECT_SUMMARIES_STATUS_PATH || ctx.pathname === PROJECT_SUMMARIES_PATH) {
+    const account = accountId(req)
+    if (!isInstallOwner(req)) throw new RequestError(PROJECT_SUMMARIES_OWNER_ONLY, HttpStatus.Forbidden)
+    if (ctx.pathname === PROJECT_SUMMARIES_STATUS_PATH) {
+      if (ctx.method !== HttpMethod.Get)
+        throw new RequestError('Use GET for the projects that need a summary.', HttpStatus.MethodNotAllowed)
+      const projects = projectsNeedingSummary(await new ProjectStore(store.clients, store.telemetryReader).list())
+      jsonResponse(res, { projects } satisfies ProjectSummaryStatus)
+      return true
+    }
+    if (ctx.method !== HttpMethod.Post)
+      throw new RequestError('Use POST to summarize projects.', HttpStatus.MethodNotAllowed)
+    const { projects } = projectSummaryBatchRequestSchema.parse(ctx.body)
+    jsonResponse(res, await startProjectSummaryBatch(store, projects, summaryModel, ctx.log, { account, calls }))
+    return true
+  }
   const match = jobPath.exec(ctx.pathname)
   if (!match?.[1]) return false
   const project = projectFromPath(match[1])

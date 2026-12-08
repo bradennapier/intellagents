@@ -24,6 +24,7 @@
       'keys tokens'
       'services services'
       'projects projects'
+      'summaries summaries'
       'hooks hooks';
   }
 
@@ -42,6 +43,9 @@
   .settings-projects {
     grid-area: projects;
   }
+  .settings-summaries {
+    grid-area: summaries;
+  }
   .settings-hooks {
     grid-area: hooks;
   }
@@ -54,6 +58,7 @@
       'keys tokens'
       'services services'
       'projects projects'
+      'summaries summaries'
       'hooks hooks'
       'updates updates';
   }
@@ -300,4 +305,56 @@
 
 .project-visibility-hidden[open] > summary {
   margin-block-end: var(--space-2);
+}
+
+/* The project summary batch card (ProjectSummariesSettings.tsx): a checkbox list of the projects, one privacy line and one action. */
+.summary-batch {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.summary-batch p {
+  margin: 0;
+  max-inline-size: var(--measure);
+}
+
+.summary-batch-privacy {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.summary-batch-list {
+  display: grid;
+  gap: var(--space-1);
+  max-block-size: 16rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.summary-batch-list label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+  min-block-size: 24px;
+}
+
+.summary-batch-list label > span:first-of-type {
+  overflow-wrap: anywhere;
+  font-weight: var(--weight-medium);
+}
+
+.summary-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+@media (pointer: coarse) {
+  .summary-batch-list label {
+    min-block-size: 44px;
+  }
 }
