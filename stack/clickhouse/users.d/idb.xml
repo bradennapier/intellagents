@@ -14,6 +14,10 @@
       <constraints>
         <max_execution_time><min>1</min><max>60</max></max_execution_time>
         <max_result_bytes><min>1</min><max>50000000</max></max_result_bytes>
+        <!-- Hidden projects: a "break" or "any" overflow mode cuts the IN set of a row filter, and the cut set lets hidden rows
+             through. These modes keep their default (throw), so a set over its limit stops the query. result_overflow_mode stays
+             free: app/server/read-query.ts and app/server/dashboards.ts set it, and it does not cut a filter set. -->
+        <set_overflow_mode><readonly/></set_overflow_mode><distinct_overflow_mode><readonly/></distinct_overflow_mode><read_overflow_mode><readonly/></read_overflow_mode><read_overflow_mode_leaf><readonly/></read_overflow_mode_leaf><timeout_overflow_mode><readonly/></timeout_overflow_mode><group_by_overflow_mode><readonly/></group_by_overflow_mode><join_overflow_mode><readonly/></join_overflow_mode><sort_overflow_mode><readonly/></sort_overflow_mode><transfer_overflow_mode><readonly/></transfer_overflow_mode>
       </constraints>
     </reader_profile>
     <!-- Ask agent writes (the ask-agent spec, not published). Each limit has min 1, so a query cannot set it to 0 (no limit). -->
@@ -25,6 +29,8 @@
         <max_execution_time><min>1</min><max>120</max></max_execution_time>
         <max_memory_usage><min>1</min><max>2147483648</max></max_memory_usage>
         <max_result_bytes><min>1</min><max>50000000</max></max_result_bytes>
+        <!-- The overflow modes of reader_profile, for the same reason. -->
+        <set_overflow_mode><readonly/></set_overflow_mode><distinct_overflow_mode><readonly/></distinct_overflow_mode><read_overflow_mode><readonly/></read_overflow_mode><read_overflow_mode_leaf><readonly/></read_overflow_mode_leaf><timeout_overflow_mode><readonly/></timeout_overflow_mode><group_by_overflow_mode><readonly/></group_by_overflow_mode><join_overflow_mode><readonly/></join_overflow_mode><sort_overflow_mode><readonly/></sort_overflow_mode><transfer_overflow_mode><readonly/></transfer_overflow_mode>
       </constraints>
     </agent_profile>
   </profiles>
@@ -65,32 +71,35 @@
            filtered user. The agent user has the same filters: change both blocks together. tests/test_hidden_projects.py checks each
            table. No filter: ai.projects (the source of the filters), idb.hooks (hook definitions) and idb.blobs (file contents by
            hash). The default user (migrate and the materialized views) and the ingest user have no filter.
-           A line with no folder has the project '' in idb.parts and idb.raw_lines, so those filters also check the session. -->
+           A line with no folder has the project '' in idb.parts and idb.raw_lines, so those filters also check the session. A
+           Workflow journal line and a T3 Code link line name the hidden session in parent_session_id (bin/idb).
+           Each filter starts with "no project is hidden": then ClickHouse skips the rest, and a read costs about the same as with no
+           filter (a count of 4 million idb.raw_lines rows: 0.006 s, against 0.10 s for the full filter). -->
       <databases>
         <idb>
-          <parts><filter>project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></parts>
-          <usage><filter>project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></usage>
-          <agents><filter>project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0)</filter></agents>
-          <raw_lines><filter>idb_project_of(repo, cwd) NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></raw_lines>
-          <hook_sources><filter>idb_project_of('', folder) NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0)</filter></hook_sources>
-          <session_meta><filter>session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></session_meta>
-          <hook_runs><filter>session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></hook_runs>
-          <media><filter>session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></media>
-          <attachments><filter>session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></attachments>
-          <links><filter>root_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></links>
-          <workflow_events><filter>root_session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></workflow_events>
+          <parts><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></parts>
+          <usage><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></usage>
+          <agents><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0))</filter></agents>
+          <raw_lines><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (idb_project_of(repo, cwd) NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND session_id NOT IN (SELECT session_id FROM idb.hidden_sessions) AND parent_session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></raw_lines>
+          <hook_sources><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (idb_project_of('', folder) NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0))</filter></hook_sources>
+          <session_meta><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></session_meta>
+          <hook_runs><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></hook_runs>
+          <media><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></media>
+          <attachments><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></attachments>
+          <links><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (root_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></links>
+          <workflow_events><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (root_session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></workflow_events>
         </idb>
         <ai>
-          <notes><filter>session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></notes>
-          <tag_links><filter>session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></tag_links>
+          <notes><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></notes>
+          <tag_links><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></tag_links>
         </ai>
         <otel>
-          <otel_logs><filter>LogAttributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND LogAttributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></otel_logs>
-          <otel_metrics_sum><filter>Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></otel_metrics_sum>
-          <otel_metrics_gauge><filter>Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></otel_metrics_gauge>
-          <otel_metrics_histogram><filter>Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></otel_metrics_histogram>
-          <otel_metrics_exponential_histogram><filter>Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></otel_metrics_exponential_histogram>
-          <otel_metrics_summary><filter>Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></otel_metrics_summary>
+          <otel_logs><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (LogAttributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND LogAttributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_logs>
+          <otel_metrics_sum><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_metrics_sum>
+          <otel_metrics_gauge><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_metrics_gauge>
+          <otel_metrics_histogram><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_metrics_histogram>
+          <otel_metrics_exponential_histogram><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_metrics_exponential_histogram>
+          <otel_metrics_summary><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_metrics_summary>
         </otel>
       </databases>
     </reader>
@@ -114,29 +123,29 @@
       <!-- The filters of the reader user. Ask must not change ai.projects: app/server/sql-guard.ts refuses each such statement. -->
       <databases>
         <idb>
-          <parts><filter>project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></parts>
-          <usage><filter>project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></usage>
-          <agents><filter>project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0)</filter></agents>
-          <raw_lines><filter>idb_project_of(repo, cwd) NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></raw_lines>
-          <hook_sources><filter>idb_project_of('', folder) NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0)</filter></hook_sources>
-          <session_meta><filter>session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></session_meta>
-          <hook_runs><filter>session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></hook_runs>
-          <media><filter>session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></media>
-          <attachments><filter>session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></attachments>
-          <links><filter>root_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></links>
-          <workflow_events><filter>root_session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></workflow_events>
+          <parts><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></parts>
+          <usage><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></usage>
+          <agents><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0))</filter></agents>
+          <raw_lines><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (idb_project_of(repo, cwd) NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND session_id NOT IN (SELECT session_id FROM idb.hidden_sessions) AND parent_session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></raw_lines>
+          <hook_sources><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (idb_project_of('', folder) NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0))</filter></hook_sources>
+          <session_meta><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></session_meta>
+          <hook_runs><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></hook_runs>
+          <media><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></media>
+          <attachments><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></attachments>
+          <links><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (root_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></links>
+          <workflow_events><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (root_session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></workflow_events>
         </idb>
         <ai>
-          <notes><filter>session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></notes>
-          <tag_links><filter>session_id NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></tag_links>
+          <notes><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></notes>
+          <tag_links><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></tag_links>
         </ai>
         <otel>
-          <otel_logs><filter>LogAttributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND LogAttributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></otel_logs>
-          <otel_metrics_sum><filter>Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></otel_metrics_sum>
-          <otel_metrics_gauge><filter>Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></otel_metrics_gauge>
-          <otel_metrics_histogram><filter>Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></otel_metrics_histogram>
-          <otel_metrics_exponential_histogram><filter>Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></otel_metrics_exponential_histogram>
-          <otel_metrics_summary><filter>Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions)</filter></otel_metrics_summary>
+          <otel_logs><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (LogAttributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND LogAttributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_logs>
+          <otel_metrics_sum><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_metrics_sum>
+          <otel_metrics_gauge><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_metrics_gauge>
+          <otel_metrics_histogram><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_metrics_histogram>
+          <otel_metrics_exponential_histogram><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_metrics_exponential_histogram>
+          <otel_metrics_summary><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (Attributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND Attributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_metrics_summary>
         </otel>
       </databases>
     </agent>
