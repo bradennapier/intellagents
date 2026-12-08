@@ -103,6 +103,7 @@ export class FakeDatabase {
       [AiTable.Projects]: ['project'],
       [AiTable.HookAnalyses]: ['version_id'],
       [AiTable.HookSettings]: ['setting'],
+      [AiTable.ProjectSummaries]: ['project', 'created_at'],
     } as const
     const current = [...(this.tables.get(table) ?? [])]
     for (const row of rows) {

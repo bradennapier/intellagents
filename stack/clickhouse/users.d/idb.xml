@@ -44,7 +44,8 @@
       <quota>default</quota>
       <!-- file_progress is SQL SECURITY DEFINER: offsets and line counts only, never transcript text (idb reconcile). -->
       <!-- blobs and attachments: the files that T3 Code prompts name and the images of a cut line (stack/sql/099-media.sql). Insert only. -->
-      <grants><query>GRANT INSERT ON idb.raw_lines</query><query>GRANT SELECT ON idb.file_progress</query><query>GRANT INSERT ON idb.blobs</query><query>GRANT INSERT ON idb.attachments</query><query>GRANT SELECT ON idb.deleted_keys</query></grants>
+      <!-- discovered, discovery_scans and ingest_rules: the discovery rows and the ingest rules of each sweep (stack/sql/100-discovery.sql). -->
+      <grants><query>GRANT INSERT ON idb.raw_lines</query><query>GRANT SELECT ON idb.file_progress</query><query>GRANT INSERT ON idb.blobs</query><query>GRANT INSERT ON idb.attachments</query><query>GRANT SELECT ON idb.deleted_keys</query><query>GRANT INSERT ON idb.discovered</query><query>GRANT INSERT ON idb.discovery_scans</query><query>GRANT SELECT ON idb.ingest_rules</query></grants>
     </ingest>
     <otel>
       <password from_env="IDB_OTEL_PASSWORD"/>
@@ -60,10 +61,10 @@
       <profile>reader_profile</profile>
       <quota>default</quota>
       <!-- Every database, so the explorer and /play can read ai.* and the agent's own databases. Still readonly=2.
-           Hidden projects: idb.file_progress shows their file paths, and a read of an idb.*_mv object runs as its definer, with no
-           row filter. No app or server code reads them, so this user and the agent user cannot read them. -->
+           Hidden projects: idb.file_progress shows their file paths, idb.ingest_rules their folders, and a read of an idb.*_mv object
+           runs as its definer, with no row filter. No app or server code reads them, so this user and the agent user cannot read them. -->
       <grants>
-        <query>GRANT SELECT ON *.*</query><query>REVOKE SELECT ON idb.file_progress</query>
+        <query>GRANT SELECT ON *.*</query><query>REVOKE SELECT ON idb.file_progress</query><query>REVOKE SELECT ON idb.ingest_rules</query>
         <query>REVOKE SELECT ON idb.parts_mv</query><query>REVOKE SELECT ON idb.usage_mv</query><query>REVOKE SELECT ON idb.agents_mv</query><query>REVOKE SELECT ON idb.links_mv</query><query>REVOKE SELECT ON idb.workflow_events_mv</query><query>REVOKE SELECT ON idb.media_mv</query><query>REVOKE SELECT ON idb.hooks_mv</query><query>REVOKE SELECT ON idb.hook_sources_mv</query><query>REVOKE SELECT ON idb.hook_runs_mv</query><query>REVOKE SELECT ON idb.session_meta_mv</query>
       </grants>
       <!-- Hidden projects (spec settings-onboarding M3). Each filter reads ai.projects at query time, so a change applies to the
@@ -82,6 +83,7 @@
           <agents><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0))</filter></agents>
           <raw_lines><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (idb_project_of(repo, cwd) NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND session_id NOT IN (SELECT session_id FROM idb.hidden_sessions) AND parent_session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></raw_lines>
           <hook_sources><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (idb_project_of('', folder) NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0))</filter></hook_sources>
+          <discovered><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (idb_project_of(repo, cwd) NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0))</filter></discovered>
           <session_meta><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></session_meta>
           <hook_runs><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></hook_runs>
           <media><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></media>
@@ -92,6 +94,7 @@
         <ai>
           <notes><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></notes>
           <tag_links><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></tag_links>
+          <project_summaries><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0))</filter></project_summaries>
         </ai>
         <otel>
           <otel_logs><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (LogAttributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND LogAttributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_logs>
@@ -117,7 +120,7 @@
         <query>REVOKE INSERT, ALTER, CREATE TABLE, CREATE VIEW, DROP DATABASE, DROP TABLE, DROP VIEW, TRUNCATE, OPTIMIZE ON system.*</query>
         <query>REVOKE INSERT, ALTER, CREATE TABLE, CREATE VIEW, DROP DATABASE, DROP TABLE, DROP VIEW, TRUNCATE, OPTIMIZE ON information_schema.*</query>
         <query>REVOKE INSERT, ALTER, CREATE TABLE, CREATE VIEW, DROP DATABASE, DROP TABLE, DROP VIEW, TRUNCATE, OPTIMIZE ON INFORMATION_SCHEMA.*</query>
-        <query>REVOKE SELECT ON idb.file_progress</query>
+        <query>REVOKE SELECT ON idb.file_progress</query><query>REVOKE SELECT ON idb.ingest_rules</query>
         <query>REVOKE SELECT ON idb.parts_mv</query><query>REVOKE SELECT ON idb.usage_mv</query><query>REVOKE SELECT ON idb.agents_mv</query><query>REVOKE SELECT ON idb.links_mv</query><query>REVOKE SELECT ON idb.workflow_events_mv</query><query>REVOKE SELECT ON idb.media_mv</query><query>REVOKE SELECT ON idb.hooks_mv</query><query>REVOKE SELECT ON idb.hook_sources_mv</query><query>REVOKE SELECT ON idb.hook_runs_mv</query><query>REVOKE SELECT ON idb.session_meta_mv</query>
       </grants>
       <!-- The filters of the reader user. Ask must not change ai.projects: app/server/sql-guard.ts refuses each such statement. -->
@@ -128,6 +131,7 @@
           <agents><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0))</filter></agents>
           <raw_lines><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (idb_project_of(repo, cwd) NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) AND session_id NOT IN (SELECT session_id FROM idb.hidden_sessions) AND parent_session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></raw_lines>
           <hook_sources><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (idb_project_of('', folder) NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0))</filter></hook_sources>
+          <discovered><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (idb_project_of(repo, cwd) NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0))</filter></discovered>
           <session_meta><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></session_meta>
           <hook_runs><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></hook_runs>
           <media><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></media>
@@ -138,6 +142,7 @@
         <ai>
           <notes><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></notes>
           <tag_links><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (session_id NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></tag_links>
+          <project_summaries><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (project NOT IN (SELECT project FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0))</filter></project_summaries>
         </ai>
         <otel>
           <otel_logs><filter>(SELECT count() FROM ai.projects FINAL WHERE hidden = 1 AND deleted = 0) = 0 OR (LogAttributes['session.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions) AND LogAttributes['conversation.id'] NOT IN (SELECT session_id FROM idb.hidden_sessions))</filter></otel_logs>

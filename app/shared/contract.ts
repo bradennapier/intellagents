@@ -6,6 +6,7 @@
  * <agent>Change a shape here first, then both sides. The server validates chart specs with {@link chartSpecSchema}; the UI renders only validated specs.</agent>
  */
 import { z } from 'zod'
+import { projectAiSchema, projectSummarySchema } from './ai-jobs'
 import { chatSettingsSchema, DEFAULT_CHAT_SETTINGS } from './chat-settings'
 
 /** Kinds that `classify()` (app/server/sql-guard.ts) returns for one SQL statement. */
@@ -417,6 +418,20 @@ export const ProjectKey = {
 } as const
 export type ProjectKey = (typeof ProjectKey)[keyof typeof ProjectKey]
 
+/**
+ * The ingest choice of a project: the `ingest` column of `ai.projects` (`stack/sql/100-discovery.sql`).
+ * - The collector reads it through `idb.ingest_rules` before each sweep (`bin/idb` IngestRules). Off stops new lines only: stored lines stay.
+ */
+export const IngestMode = {
+  /** Follow the {@link ProjectKey.Defaults} row: "Ingest all discovered projects and sessions". The defaults row never has this value. */
+  Inherit: 'inherit',
+  /** The collector sends the sessions of the project, also when the defaults row is off. */
+  On: 'on',
+  /** The collector sends no new line of the project, also when the defaults row is on. */
+  Off: 'off',
+} as const
+export type IngestMode = (typeof IngestMode)[keyof typeof IngestMode]
+
 function isHttpUrl(text: string): boolean {
   try {
     const { protocol } = new URL(text)
@@ -482,6 +497,8 @@ export const projectSettingsInputSchema = z
      * The data stays stored, and the collector still sends it.
      */
     hidden: z.boolean(),
+    /** The ingest choice. `*` takes only {@link IngestMode.On} or {@link IngestMode.Off}. */
+    ingest: z.enum(IngestMode),
   })
   .partial()
 
@@ -495,6 +512,10 @@ export const defaultsSettingsInputSchema = projectSettingsInputSchema
     message: DEFAULTS_NEED_PREFIX,
   })
   .refine((input) => !input.alias && !input.hidden, 'The defaults cannot have an alias and cannot be hidden.')
+  .refine((input) => input.ingest !== IngestMode.Inherit, {
+    path: ['ingest'],
+    message: 'The defaults are on or off. Only a project can follow the defaults.',
+  })
 
 /** The schema of a PUT body for one project name: {@link defaultsSettingsInputSchema} for `*`, else {@link projectSettingsInputSchema}. */
 export function settingsInputSchemaFor(
@@ -563,7 +584,7 @@ export const projectItemSchema = z.object({
   repo_url: z.string(),
   ticket_prefixes: z.array(z.string()),
   ticket_url: z.string(),
-  /** True when the project has its own settings row. A row that holds only an alias or the hidden state does not count. */
+  /** True when the project has its own settings row. A row that holds only an alias, the hidden state or AI job settings does not count. */
   configured: z.boolean(),
   /** The values that apply: the stored value when set, else the detected URL or the defaults. */
   effective: ticketSettingsSchema.extend({ repo_url: z.string() }),
@@ -585,6 +606,12 @@ export const projectItemSchema = z.object({
    * - Settings shows only its name. No other page lists it.
    */
   hidden: z.boolean().optional(),
+  /** The stored AI job settings (spec settings-onboarding M5). A project with no row inherits each value. */
+  ai: projectAiSchema.optional(),
+  /** The newest project summary, or `null`. Always `null` for a hidden project: the row filter removes its summaries. */
+  summary: projectSummarySchema.nullable().optional(),
+  /** The own ingest choice of the project. The collector applies the defaults row when it is {@link IngestMode.Inherit}. */
+  ingest: z.enum(IngestMode).optional(),
 })
 export type ProjectItem = z.infer<typeof projectItemSchema>
 
@@ -596,5 +623,7 @@ export const projectListSchema = z.object({
   defaults: ticketSettingsSchema,
   projects: z.array(projectItemSchema),
   canChange: z.boolean().optional(),
+  /** The AI job settings of the `*` row, with the app defaults in place of `inherit` (`resolvedDefaults` in `ai-jobs.ts`). */
+  ai_defaults: projectAiSchema.optional(),
 })
 export type ProjectList = z.infer<typeof projectListSchema>

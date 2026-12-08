@@ -319,8 +319,9 @@ describe('Projects API', () => {
     expect(db.tables.get(AiTable.Projects)?.find((row) => row.project === 'e2e-repo')?.deleted).toBe(1)
     const after = (await request(db, ApiPath.Projects)).data.projects as Array<{ project: string; configured: boolean }>
     expect(after.find((item) => item.project === 'e2e-repo')?.configured).toBe(false)
+    /** `ai.project_summaries` is a plain MergeTree: one row for each summary, with no version and no `deleted` column. */
     for (const [sql] of db.query.mock.calls) {
-      if (!sql.includes('FROM ai.')) continue
+      if (!sql.includes('FROM ai.') || sql.includes(AiTable.ProjectSummaries)) continue
       expect(sql).toContain(' FINAL ')
       if (!sql.includes('project = {project:String}')) expect(sql).toContain('deleted = 0')
     }

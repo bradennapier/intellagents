@@ -71,3 +71,34 @@ One line for each decision, newest last.
   - Each delete of the route starts with a fixed condition that `system.mutations` keeps. A pass starts no delete on a table where such a delete is not done, and shows the table as pending. The second pass stops after 10 runs and keeps the tables that are not done in `not_done`. Reason: ClickHouse refuses inserts into a table at 1000 unfinished mutations.
   - The tombstone rows keep the chosen Ask threads, so the second pass deletes their rows again.
 - M6 security review: the second pass no longer marks a delete done while a table is left. After 10 runs once a minute, it runs once an hour until the delete is done. The rule that starts no delete beside an unfinished delete of the route stays, so mutations do not pile up. A table where the delete did not start is "skipped", not "pending". Settings shows one line while a delete is not done. Reason: the deleted text could stay in a table, and only the app log said so.
+
+## 2026-12-08
+
+- M5 build: a job attempt is an `ai.notes` row with the fixed ID `job-title-<session>` or `job-summary-<session>`. A failed call writes the same row with `deleted = 1`, so no reader shows it and the job does not try the session again. Reason: no new table, and the M3 filter of `ai.notes` already covers the rows. A model whose provider does not answer costs no attempt: the run skips its sessions.
+- M5 build: the AI settings of a project save through `PUT /api/ai/projects/<project>/ai`, with their own button in the edit dialog. Reason: the ticket form and its draft type stay as they are, and M4 changes the same PUT body.
+- M5 build: a `*` row with `inherit` means the app defaults (`missing`, `off`, `off`), so `migrate` rewrites no row. The `*` row refuses `inherit` and a model. Project summaries use only the model of the feature "Project summaries".
+- M5 build: the jobs read as `reader`, so a hidden project gets no new title, summary or hook analysis. A hook version is new when `ai.hook_analyses` has no row for it. The job takes at most 30 versions in each run, and does not try a failed analysis again. "Analyze again" on the Hooks tab still does.
+- M5 build: `migrate` also applies the files numbered 100 and up (`[0-9][0-9][0-9]-*.sql`), for `101-ai-jobs.sql`. M4 needs the same glob for `100-discovery.sql`. The first job run comes 10 minutes after the app starts.
+- M5 review fixes (a fresh reviewer read the branch):
+  - P1: each model choice resolves before the candidate query. A project whose model does not resolve is `off` in that run, so its sessions do not take the 30 places of each run. The log gets 1 warning for each such model.
+  - P1: the hook facts hold only the sources of projects with hook analysis on. Two projects with the same hook share one version, so the facts of one project held the folder of the other.
+  - P2: a 429, a 5xx, a timeout, no answer, or a key or model that the provider refuses writes no attempt, and the run calls that provider no more. A 400 or an answer that does not parse or fit the schema still writes a failed attempt.
+  - P2: the notes list of Saved and of the command palette leaves out the job notes (IDs that start with `job-`). The session page, the Sessions list and `idb.session_meta_preferred` still show them.
+  - P2: `POST /api/ai/hooks/analyze` answers 403 when a version has no source in a project with hook analysis on. It reads the sources as `reader`, so a hidden project gives none.
+  - P3: the hook job leaves out a version with no `idb.hooks` row, so such versions do not take the places of other versions in each run.
+- M4 build decisions:
+  - `migrate` applies each `stack/sql/[0-9][0-9][0-9]-*.sql` file. Reason: the earlier pattern `0[1-9][0-9]` skipped `100-discovery.sql`. M5 needs the same pattern for `101-ai-jobs.sql`.
+  - `100-discovery.sql` writes the one-time default in SQL. The marker comes from the `*` row that the same run wrote, so the marker and the row always agree.
+  - `idb.discovery_scans` has one more column, `updated_at`, as the version of its `ReplacingMergeTree`.
+  - A Workflow journal file has no `cwd` in its lines. It follows the folder of its main session file.
+  - The failure rule of the rules read sends no transcript, metadata, hook or media in that sweep, as the M6 rule does.
+  - A project switch that matches "Ingest all" stores `inherit`. Reason: a later change of "Ingest all" then applies to that project too.
+  - `idb reconcile` reports the files of a folder that is off as ok. Reason: the sweep never sends them, so they are no gap.
+  - The "Skip setup" confirmation uses the spec text when no project is on. Else it names the projects that the collectors send.
+  - Step 3 shows the M2 feature models only. The defaults of the M5 jobs come with M5.
+- M4 review (a fresh reviewer read `2679cd8`). All findings below are fixed, each with a test:
+  - P1: after a host rename, the folder rows that did not change were not sent for the new host, so their files never shipped. Fix: the digest of a folder row includes the host. After each rules read, the collector forgets the digest of each folder that the rules do not name, so the next sweep sends that row again.
+  - P2: with "Ingest all" on, a hook source in a folder below a session folder stopped shipping, because only the first `cwd` of each file has a rule. Fix: a hook folder with no rule takes the rule of its nearest discovered parent folder. With no such folder, it takes the `*` row, which `idb.ingest_rules` now gives as one more row with `cwd` `*`.
+  - P2: an Antigravity file read before agy wrote its summaries row stayed in "No project". Fix: discover reads an Antigravity file with no `cwd` again while it is younger than `AGY_READY_WAIT` plus one sweep, and when `conversation_summaries.db` changed after the last read.
+  - P2: `idb doctor` and `idb capture status` did not show `rules_error`, `discovery_error` and `deleted_error`. Fix: both read the same list of error keys.
+  - `needsSetup` is false when the `*` row is on, so the demo owner does not see the setup dialog. `up` says that a new install only finds the projects. A sweep with rules removes the folders that are off from `ingest_on` also when it has file errors.

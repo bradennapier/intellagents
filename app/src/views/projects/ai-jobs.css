@@ -1,0 +1,133 @@
+/* The AI job settings and the project summary (spec settings-onboarding M5): ProjectAiSettings.tsx and ProjectSummary.tsx. */
+
+.pj-ai,
+.pj-summary[data-place='dialog'] {
+  display: grid;
+  gap: var(--space-2);
+  margin-block-start: var(--space-5);
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--border);
+}
+
+.projects-defaults .pj-ai {
+  max-inline-size: 44rem;
+}
+
+:is(.pj-ai, .pj-summary) h3 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.pj-ai form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.pj-ai-fields {
+  display: grid;
+  gap: var(--space-4);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.pj-ai-choice {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.pj-ai-choice legend {
+  padding: 0;
+  margin-block-end: var(--space-1);
+  font-weight: var(--weight-medium);
+}
+
+.pj-ai-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+}
+
+/* A label around its radio button: the whole label is the tap target (modern-web-guidance "forms"). */
+.pj-ai-options label {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-block-size: 24px;
+  cursor: pointer;
+}
+
+.pj-ai-options input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+@media (pointer: coarse) {
+  .pj-ai-options label {
+    min-block-size: 44px;
+  }
+}
+
+.pj-ai-fields:disabled label {
+  cursor: not-allowed;
+}
+
+.pj-summary-text {
+  margin: 0;
+  line-height: var(--leading-normal);
+  overflow-wrap: anywhere;
+}
+
+/* The summary in a row of the Projects list: 2 lines. The edit dialog shows the full text. */
+.pj-summary-line {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  max-inline-size: 60rem;
+  margin: var(--space-2) 0 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: normal;
+  line-height: var(--leading-normal);
+  text-align: start;
+  white-space: normal;
+}
+
+.pj-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.pj-summary-error {
+  color: var(--error);
+  font-size: var(--text-sm);
+}
+
+/* A row of the Settings project list: the summary takes a line of its own under the name and the switch. */
+li:has(> .pj-summary[data-place='settings']) {
+  flex-wrap: wrap;
+  align-content: flex-start;
+}
+
+.pj-summary[data-place='settings'] {
+  display: grid;
+  flex: 1 0 100%;
+  grid-column: 1 / -1;
+  gap: var(--space-1);
+  padding-block-end: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.pj-summary[data-place='settings'] summary {
+  min-block-size: 24px;
+  color: var(--fg-muted);
+  cursor: pointer;
+}

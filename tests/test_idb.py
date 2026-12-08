@@ -576,7 +576,8 @@ class Sandbox(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp())
         self.saved = {k: getattr(idb, k) for k in ('HOME', 'CONFIG', 'STATE', 'SHARE', 'CLAUDE_SETTINGS', 'CODEX_CONFIG',
                                                    'timer_install', 'timer_remove', 'timer_active', 'stable_python', 'tailscale_status',
-                                                   'local_stack_env', 'post_rows', 'fetch_progress', 'fetch_deleted', 'idle_priority')}
+                                                   'local_stack_env', 'post_rows', 'fetch_progress', 'fetch_deleted', 'idle_priority',
+                                                   'fetch_rules', 'post_discovery')}
         self.saved_config_dir = os.environ.pop('CLAUDE_CONFIG_DIR', None)
         idb.idle_priority = lambda: None
         idb.HOME, idb.CONFIG = self.home, self.home / '.config/intellagents'
@@ -590,6 +591,8 @@ class Sandbox(unittest.TestCase):
         self.posted = []
         idb.post_rows = lambda payload, password: self.posted.append(payload)
         idb.fetch_deleted = lambda host, password: (set(), set())
+        idb.fetch_rules = lambda host, password: None  # a server before M4: ingest all
+        idb.post_discovery = lambda table, columns, rows, password: None
         (self.home / '.claude').mkdir()
         (self.home / '.codex').mkdir()
 
@@ -2245,6 +2248,7 @@ class HookInventory(unittest.TestCase):
         self.write('.claude/settings.json', self.hooks('Stop', 'echo sweep'))
         with patch.object(idb, 'post_rows', lambda payload, password: None), patch.object(idb, 'send_check', lambda url: (True, '')), \
                 patch.object(idb, 'idle_priority', lambda: None), patch.object(idb, 'fetch_deleted', lambda host, password: None), \
+                patch.object(idb, 'fetch_rules', lambda host, password: None), patch.object(idb, 'post_discovery', lambda *args: None), \
                 contextlib.redirect_stdout(io.StringIO()):
             idb.sweep(max_age_days=0)
             result = json.loads((idb.STATE / 'last_sweep.json').read_text())

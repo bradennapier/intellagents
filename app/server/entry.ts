@@ -7,9 +7,12 @@ import { ClickHouseError, createClickHouseClient, createClients } from './clickh
 import { ApiPath, DatabaseUser, HttpMethod, HttpStatus, type ServerConfig } from './constants'
 import { jsonResponse, RequestError } from './errors'
 import { SETTINGS_PATH, savedSettingsSchema } from '../shared/chat-settings'
+import { DiscoveryPath } from '../shared/discovery'
 import { AiFeature } from '../shared/providers'
-import { accountId, viewerAccount } from './account'
+import { accountId, isInstallOwner, viewerAccount } from './account'
+import { handleProjectJobs } from './ai-jobs'
 import { connectorOwner, connectorStore, handleConnectors } from './connectors'
+import { handleSetup, listDiscovery } from './discovery'
 import { handleHooks } from './hooks'
 import { handleLinearIssue } from './linear'
 import { handleMcp } from './mcp'
@@ -21,6 +24,7 @@ import { AiStore } from './store'
 
 export { handleAgentMcp } from './mcp'
 export { runDueDeletes } from './session-delete'
+export { runAiJobs } from './ai-jobs'
 
 /** The `Retry-After` of a temporary database failure, in seconds. TanStack AI waits for it before it reconnects a reply. */
 const RETRY_AFTER_SECONDS = 5
@@ -46,6 +50,17 @@ export async function handleAi(
       return jsonResponse(res, db.saveSettings(owner, revision, preferences))
     }
     if (req.headers['x-expected-account'] !== undefined) accountId(req)
+    if (ctx.pathname === DiscoveryPath.Setup)
+      return await handleSetup(req, res, ctx.method, ctx.body, {
+        telemetry: store.telemetryReader,
+        settings: store.clients.reader,
+      })
+    if (ctx.pathname === DiscoveryPath.List) {
+      accountId(req)
+      if (ctx.method !== HttpMethod.Get)
+        throw new RequestError('Use GET for the discovery list.', HttpStatus.MethodNotAllowed)
+      return jsonResponse(res, await listDiscovery(store.clients.reader, store.telemetryReader, isInstallOwner(req)))
+    }
     if (ctx.pathname === ApiPath.Chat) {
       if (req.headers['last-event-id'] || (ctx.method === HttpMethod.Get && req.url?.includes('?')))
         return await readChatStream(req, res, store)
@@ -83,6 +98,15 @@ export async function handleAi(
       })
       if (!handled) throw new RequestError('This Ask API route does not exist.', HttpStatus.NotFound)
     } else if (await handleSessionDelete(req, res, ctx, () => curatorClient(ctx.config))) {
+      return
+    } else if (
+      await handleProjectJobs(req, res, ctx, store, async () => {
+        const choice = await featureModel(ctx.config, AiFeature.ProjectSummaries)
+        if (!choice) return null
+        const { info, adapter } = await resolveModel(choice, await connections())
+        return { id: info.id, adapter }
+      })
+    ) {
       return
     } else if (!(await handleProviders(req, res, ctx))) {
       await handleRest(req, res, ctx, store, async () =>

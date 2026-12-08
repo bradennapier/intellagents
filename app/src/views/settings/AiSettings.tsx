@@ -51,19 +51,19 @@ const FEATURES: readonly { feature: AiFeature; label: string; empty: string; hel
     feature: AiFeature.HookAnalysis,
     label: 'Hook analysis',
     empty: 'None (off)',
-    help: 'The Hooks tab of a session uses this model to explain each hook. With no model, it does not analyze.',
+    help: 'The hook analysis job uses this model for the projects with hook analysis on. With no model, it does not run.',
   },
   {
     feature: AiFeature.SessionNotes,
     label: 'Session titles and summaries',
     empty: 'None (off)',
-    help: 'The title and summary job will use this model. That job comes in a later update.',
+    help: 'The title and summary job uses this model, unless a project has its own model. Each project sets the job on the Projects page.',
   },
   {
     feature: AiFeature.ProjectSummaries,
     label: 'Project summaries',
     empty: 'None (off)',
-    help: 'Project summaries will use this model. They come in a later update.',
+    help: '"Write summary" on the Projects page and in Settings uses this model.',
   },
 ]
 
@@ -91,7 +91,11 @@ function useRefresh() {
   }
 }
 
-export function AiSettingsCards({ accountId }: { accountId: string }) {
+/**
+ * The provider list and the model list of the owner cards. `answer` is `null` for an account that is not an owner.
+ * - The setup dialog (`views/setup/SetupDialog.tsx`) uses the same queries, so a provider added there shows here at once.
+ */
+export function useAiSettings() {
   const providers = useQuery({
     queryKey: providersKey,
     queryFn: ({ signal }) => requestJson(ProviderPath.List, providersAnswerSchema, { signal }),
@@ -103,6 +107,11 @@ export function AiSettingsCards({ accountId }: { accountId: string }) {
     retry: false,
     queryFn: ({ signal }) => requestJson('/api/ai/models', z.array(modelInfoSchema), { signal }),
   })
+  return { providers, answer, models }
+}
+
+export function AiSettingsCards({ accountId }: { accountId: string }) {
+  const { providers, answer, models } = useAiSettings()
   if (providers.isError)
     return (
       <Card className="settings-ai" title={<CardTitle icon={BotIcon}>AI providers</CardTitle>}>
@@ -132,7 +141,7 @@ export function AiSettingsCards({ accountId }: { accountId: string }) {
   )
 }
 
-function AiProviders({ accountId, answer }: { accountId: string; answer: ProvidersAnswer }) {
+export function AiProviders({ accountId, answer }: { accountId: string; answer: ProvidersAnswer }) {
   const refresh = useRefresh()
   const [editing, setEditing] = useState<ProviderView | 'new' | null>(null)
   const [busy, setBusy] = useState(false)
@@ -508,7 +517,7 @@ function ProviderDialog({
   )
 }
 
-function AiFeatures({
+export function AiFeatures({
   accountId,
   answer,
   models,

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { UIMessage } from '@tanstack/ai'
+import { JOB_NOTE_PREFIX } from '../shared/ai-jobs'
 import { noteSchema, panelSchema, tagCountSchema, type ModelInfo } from '../shared/contract'
 import { readStoredMessage } from '../shared/history'
 import {
@@ -267,10 +268,14 @@ export class AiStore {
     return result.rows.map((row) => tagCountSchema.parse(row))
   }
 
+  /**
+   * The notes, newest first. With no `sessionId`, the list of Saved and of the command palette: it leaves out the notes of the title and summary job ({@link JOB_NOTE_PREFIX}).
+   * - With a `sessionId`, the notes of one session, the job summary too: the session page shows the newest summary.
+   */
   async listNotes(sessionId?: string) {
     const result = await this.clients.reader.query(
-      `SELECT * FROM ${AiTable.Notes} FINAL WHERE deleted = 0${sessionId === undefined ? '' : ' AND session_id = {sessionId:String}'} ORDER BY created_at DESC, note_id`,
-      { params: sessionId === undefined ? {} : { sessionId } },
+      `SELECT * FROM ${AiTable.Notes} FINAL WHERE deleted = 0${sessionId === undefined ? ' AND NOT startsWith(note_id, {jobPrefix:String})' : ' AND session_id = {sessionId:String}'} ORDER BY created_at DESC, note_id`,
+      { params: sessionId === undefined ? { jobPrefix: JOB_NOTE_PREFIX } : { sessionId } },
     )
     return result.rows.map((row) =>
       noteSchema.parse({

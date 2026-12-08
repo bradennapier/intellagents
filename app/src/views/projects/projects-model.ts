@@ -102,9 +102,9 @@ export function draftFrom(
   }
 }
 
-/** The PUT body of the form: every field of {@link ProjectSettingsInput} except the hidden state, which Settings changes. */
+/** The PUT body of the form: every field of {@link ProjectSettingsInput} except the hidden state and the ingest choice, which Settings changes. */
 export type DraftInput = {
-  [Key in Exclude<keyof ProjectSettingsInput, 'hidden'>]-?: NonNullable<ProjectSettingsInput[Key]>
+  [Key in Exclude<keyof ProjectSettingsInput, 'hidden' | 'ingest'>]-?: NonNullable<ProjectSettingsInput[Key]>
 }
 
 /** The PUT body of a draft before validation: the pending chip text joins the prefixes. */

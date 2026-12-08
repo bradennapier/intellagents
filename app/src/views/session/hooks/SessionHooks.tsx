@@ -1,10 +1,10 @@
 import './hooks.css'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowUpRightIcon } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
+import { AI_JOB_DEFAULTS, effectiveAi, JobSwitch } from '../../../../shared/ai-jobs'
 import {
-  ANALYZE_BATCH_MAX,
   analyzeResponseSchema,
   HOOK_ANALYZE_PATH,
   type HookAnalysis,
@@ -14,6 +14,8 @@ import {
 } from '../../../../shared/hook-analysis'
 import { dataKeys, fetchJson, HttpError, runSavedQuery } from '../../../data/client'
 import { formatDate, formatMs, formatNumber, formatTime } from '../../../data/format'
+import { saveProjectAi, updateProjectCache } from '../../../data/project-jobs'
+import { useProjectSettings } from '../../../data/project-links'
 import { Spinner } from '../../../shell/View'
 import type { TreeNode } from '../tree-model'
 import {
@@ -30,7 +32,6 @@ import {
 
 /** The state of the analysis of one hook version in this page view. */
 type AnalysisState =
-  | { kind: 'waiting' }
   | { kind: 'running' }
   | { kind: 'result'; analysis: HookAnalysis }
   | { kind: 'error'; message: string }
@@ -63,14 +64,13 @@ function errorText(error: unknown): string {
 }
 
 /**
- * The analyses of this page view: it posts the versions with no done analysis once, 4 at a time, one request after the other.
- * - `retry` posts one version with `force` ("Try again", "Analyze again").
- * - `blocked`: the message of a request that failed for every version, for example Ask not connected (503).
+ * The analyses that this page view starts: only "Try again" and "Analyze again" (`retry`, one version with `force`).
+ * - The tab does not start an analysis by itself. The hook analysis job does it for the projects with hook analysis on (spec settings-onboarding M5, `app/server/ai-jobs.ts`).
+ * - `blocked`: the message of a failed request, for example a model that is not set (409).
  */
-function useHookAnalyses(pending: readonly string[], ready: boolean) {
+function useHookAnalyses() {
   const [states, setStates] = useState<ReadonlyMap<string, AnalysisState>>(new Map())
   const [blocked, setBlocked] = useState('')
-  const started = useRef(false)
   const set = useCallback((ids: readonly string[], state: AnalysisState | null) => {
     setStates((previous) => {
       const next = new Map(previous)
@@ -82,13 +82,12 @@ function useHookAnalyses(pending: readonly string[], ready: boolean) {
     })
   }, [])
   const post = useCallback(
-    async (ids: string[], force: boolean, signal?: AbortSignal): Promise<boolean> => {
+    async (ids: string[]): Promise<void> => {
       set(ids, { kind: 'running' })
       try {
         const response = await fetchJson(HOOK_ANALYZE_PATH, analyzeResponseSchema, {
           method: 'POST',
-          body: JSON.stringify({ versionIds: ids, ...(force && { force }) }),
-          ...(signal && { signal }),
+          body: JSON.stringify({ versionIds: ids, force: true }),
         })
         setStates((previous) => {
           const next = new Map(previous)
@@ -102,35 +101,14 @@ function useHookAnalyses(pending: readonly string[], ready: boolean) {
           return next
         })
         setBlocked('')
-        return true
       } catch (error) {
-        if (signal?.aborted) return false
         set(ids, null)
         setBlocked(errorText(error))
-        return false
       }
     },
     [set],
   )
-  useEffect(() => {
-    if (!ready || started.current || pending.length === 0) return
-    started.current = true
-    const abort = new AbortController()
-    set(pending, { kind: 'waiting' })
-    void (async () => {
-      for (let start = 0; start < pending.length; start += ANALYZE_BATCH_MAX) {
-        if (!(await post(pending.slice(start, start + ANALYZE_BATCH_MAX), false, abort.signal))) {
-          set(pending.slice(start + ANALYZE_BATCH_MAX), null)
-          break
-        }
-      }
-    })()
-    return () => {
-      abort.abort()
-      started.current = false
-    }
-  }, [pending, post, ready, set])
-  return { states, blocked, retry: (versionId: string) => void post([versionId], true) }
+  return { states, blocked, retry: (versionId: string) => void post([versionId]) }
 }
 
 function ScriptView({ source }: { source: InventoryRow }) {
@@ -167,18 +145,23 @@ function ScriptView({ source }: { source: InventoryRow }) {
   )
 }
 
+/**
+ * The analysis of one hook version.
+ * - `analysisOn`: hook analysis is on for this version: the project of the session, or the default for a global hook. Off: no "Try again" or "Analyze again", and a stored analysis still shows.
+ */
 function AnalysisView({
   stored,
   state,
   blocked,
+  analysisOn,
   onRetry,
 }: {
   stored: HookAnalysis | null
   state: AnalysisState | undefined
   blocked: string
+  analysisOn: boolean
   onRetry: () => void
 }) {
-  if (state?.kind === 'waiting') return <p className="hook-analysis-state">Analysis waiting.</p>
   if (state?.kind === 'running')
     return (
       <p className="hook-analysis-state">
@@ -187,14 +170,21 @@ function AnalysisView({
     )
   if (state?.kind === 'error') return <p className="hook-analysis-state">{state.message}</p>
   const analysis = state?.kind === 'result' ? state.analysis : stored
-  if (!analysis) return <p className="hook-analysis-state">{blocked || 'Not analyzed yet.'}</p>
+  if (!analysis)
+    return (
+      <p className="hook-analysis-state">
+        {blocked || (analysisOn ? 'Not analyzed yet. The hook analysis job runs every 10 minutes.' : 'Not analyzed.')}
+      </p>
+    )
   if (analysis.status === HookAnalysisStatus.Failed)
     return (
       <p className="hook-analysis-state">
         {analysis.error || 'The analysis failed.'}{' '}
-        <button type="button" className="text-button" onClick={onRetry}>
-          Try again
-        </button>
+        {analysisOn ? (
+          <button type="button" className="text-button" onClick={onRetry}>
+            Try again
+          </button>
+        ) : null}
       </p>
     )
   return (
@@ -225,9 +215,11 @@ function AnalysisView({
       <p className="hook-muted">
         Analyzed by {analysis.model} on {formatDate(analysis.updated_at)}. Script text sent:{' '}
         {analysis.sent_script ? 'yes' : 'no'}.{' '}
-        <button type="button" className="text-button" onClick={onRetry}>
-          Analyze again
-        </button>
+        {analysisOn ? (
+          <button type="button" className="text-button" onClick={onRetry}>
+            Analyze again
+          </button>
+        ) : null}
       </p>
     </div>
   )
@@ -245,11 +237,14 @@ function HookCardView({
   routeId,
   defaultNode,
   analyses,
+  analysisOn,
 }: {
   card: HookCard
   routeId: string
   defaultNode: string
   analyses: ReturnType<typeof useHookAnalyses>
+  /** Hook analysis in effect: `project` for a source with a folder, `global` for a source with no folder (the `*` row). */
+  analysisOn: { project: boolean; global: boolean }
 }) {
   const matchers = [...new Set(card.sources.map((source) => source.matcher))]
   const versions = card.versionIds.map((id) => card.sources.find((source) => source.versionId === id)!)
@@ -370,12 +365,50 @@ function HookCardView({
             stored={source.analysis}
             state={analyses.states.get(source.versionId)}
             blocked={analyses.blocked}
+            analysisOn={source.folder === '' ? analysisOn.global : analysisOn.project}
             onRetry={() => analyses.retry(source.versionId)}
           />
           <ScriptView source={source} />
         </section>
       ))}
     </article>
+  )
+}
+
+/**
+ * The note of a project with hook analysis off, and for an owner account the button that turns it on for the project.
+ * - The job analyzes the new hook versions within 10 minutes. Global hooks (no project folder) follow the default on the Projects page.
+ */
+function HookAnalysisOff({ project, canChange }: { project: string; canChange: boolean }) {
+  const client = useQueryClient()
+  const [pending, setPending] = useState(false)
+  const [failure, setFailure] = useState('')
+  async function turnOn() {
+    setPending(true)
+    setFailure('')
+    try {
+      const item = await saveProjectAi(project, { hook_analysis: JobSwitch.On })
+      updateProjectCache(client, project, { ai: item.ai })
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : 'Hook analysis was not turned on.')
+      setPending(false)
+    }
+  }
+  return (
+    <div className="hook-analysis-off">
+      <p>
+        Hook analysis is off for this project.{' '}
+        {canChange
+          ? 'When you turn it on, a job analyzes the new hook versions within 10 minutes.'
+          : 'An owner account can turn it on.'}
+      </p>
+      {canChange ? (
+        <button type="button" className="view-button" disabled={pending} onClick={() => void turnOn()}>
+          {pending ? 'Turning on hook analysis' : 'Turn on hook analysis'}
+        </button>
+      ) : null}
+      {failure ? <p role="alert">{failure}</p> : null}
+    </div>
   )
 }
 
@@ -413,16 +446,16 @@ export function SessionHooks({
     () => buildHookCards(parseRunGroups(runs.data?.rows ?? []), parseInventory(inventory.data?.rows ?? []), scope),
     [inventory.data, runs.data, scope],
   )
-  const pending = useMemo(() => {
-    const shown = [...cards.ran, ...cards.active].flatMap((card) => card.sources)
-    return [
-      ...new Set(
-        shown.filter((source) => source.analysis?.status !== HookAnalysisStatus.Done).map((source) => source.versionId),
-      ),
-    ]
-  }, [cards])
   const ready = runs.isSuccess && inventory.isSuccess
-  const analyses = useHookAnalyses(pending, ready)
+  const analyses = useHookAnalyses()
+  const projects = useProjectSettings().data
+  const project = root?.project ?? ''
+  const defaults = projects?.ai_defaults ?? AI_JOB_DEFAULTS
+  const own = projects?.projects.find((item) => item.project === project)?.ai
+  const analysisOn = {
+    project: projects !== undefined && effectiveAi(own, defaults).hook_analysis === JobSwitch.On,
+    global: projects !== undefined && defaults.hook_analysis === JobSwitch.On,
+  }
 
   const missing = [...(runs.data?.missingTables ?? []), ...(inventory.data?.missingTables ?? [])]
   const error = runs.error ?? inventory.error
@@ -485,6 +518,9 @@ export function SessionHooks({
         <li>{runRuleNote(scope.harness)}</li>
         <li>The list shows the current hook config, not the config at the time of the session.</li>
       </ul>
+      {projects && !analysisOn.project ? (
+        <HookAnalysisOff project={project} canChange={projects.canChange === true} />
+      ) : null}
       <p className="hook-muted" role="status">
         {analyses.blocked}
       </p>
@@ -495,7 +531,14 @@ export function SessionHooks({
         <section className="hook-section" aria-labelledby="hooks-ran">
           <h2 id="hooks-ran">Hooks that ran</h2>
           {cards.ran.map((card) => (
-            <HookCardView key={card.key} card={card} routeId={routeId} defaultNode={defaultNode} analyses={analyses} />
+            <HookCardView
+              key={card.key}
+              card={card}
+              routeId={routeId}
+              defaultNode={defaultNode}
+              analyses={analyses}
+              analysisOn={analysisOn}
+            />
           ))}
         </section>
       ) : null}
@@ -503,7 +546,14 @@ export function SessionHooks({
         <section className="hook-section" aria-labelledby="hooks-active">
           <h2 id="hooks-active">Active hooks with no recorded run in this session</h2>
           {cards.active.map((card) => (
-            <HookCardView key={card.key} card={card} routeId={routeId} defaultNode={defaultNode} analyses={analyses} />
+            <HookCardView
+              key={card.key}
+              card={card}
+              routeId={routeId}
+              defaultNode={defaultNode}
+              analyses={analyses}
+              analysisOn={analysisOn}
+            />
           ))}
         </section>
       ) : null}

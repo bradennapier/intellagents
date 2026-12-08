@@ -440,7 +440,7 @@ def migrate(_args):
     fill_hook_runs()
     # The sessions view (090) needs the metadata table and preference view.
     sql((ROOT / 'stack/sql/094-session-meta.sql').read_text())
-    for path in sorted((ROOT / 'stack/sql').glob('0[1-9][0-9]-*.sql')):
+    for path in sorted((ROOT / 'stack/sql').glob('[0-9][0-9][0-9]-*.sql')):
         if path.name not in ('001-schema.sql', '095-worktree-name.sql', '099-media.sql', '099-hooks.sql'):
             sql(path.read_text())
     checks = ' UNION ALL '.join(

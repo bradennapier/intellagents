@@ -19,7 +19,9 @@ import { usePhone } from '../../shell/phone'
 import { Sheet, SheetSize } from '../../shell/sheet/Sheet'
 import { ViewHeader } from '../../shell/View'
 import { draftFrom, withoutOwnSettings, withSavedItem } from './projects-model'
+import { ProjectAiSettings } from './ProjectAiSettings'
 import { ProjectsList } from './ProjectsList'
+import { ProjectSummary, SummaryPlace } from './ProjectSummary'
 import { SettingsForm } from './SettingsForm'
 
 /** Placeholder rows while the list loads. A fixed count, so the page does not jump when the rows arrive. */
@@ -45,7 +47,7 @@ function useProjectWrites() {
 }
 
 /** The settings that apply to every project with no settings of its own. */
-function DefaultsCard({ defaults }: { defaults: TicketSettings }) {
+function DefaultsCard({ defaults, list }: { defaults: TicketSettings; list: ProjectList }) {
   const writes = useProjectWrites()
   return (
     <Card title="Defaults" className="projects-defaults">
@@ -60,6 +62,7 @@ function DefaultsCard({ defaults }: { defaults: TicketSettings }) {
         project={ProjectKey.Defaults}
         onSave={(input) => writes.save(ProjectKey.Defaults, { ...input, repo_url: '' })}
       />
+      <ProjectAiSettings project={ProjectKey.Defaults} ai={list.ai_defaults} />
     </Card>
   )
 }
@@ -131,12 +134,31 @@ function EditForm({ item, defaults, onClose }: { item: ProjectItem; defaults: Ti
   )
 }
 
+/** The edit form with the AI job settings and the summary of the project (spec settings-onboarding M5). */
+function EditPanel(props: { item: ProjectItem; defaults: TicketSettings; onClose: () => void }) {
+  return (
+    <>
+      <EditForm {...props} />
+      <ProjectAiSettings project={props.item.project} ai={props.item.ai} />
+      <ProjectSummary item={props.item} place={SummaryPlace.Dialog} />
+    </>
+  )
+}
+
 /**
  * The edit dialog: a modal `<dialog>` on a desktop, the shared {@link Sheet} on a phone.
  * - The desktop dialog closes with Escape, Cancel and the close button. A click outside does not close it, so typed values are not lost (modern-web-guidance "dialog", `closedby` none for a form).
  * - The first field gets the focus after `showModal()`: React handles `autoFocus` in script, so the dialog focus steps do not see it. The browser returns the focus to the "Edit" button on close.
  */
-function EditDialog({ item, defaults, onClose }: { item: ProjectItem; defaults: TicketSettings; onClose: () => void }) {
+export function EditDialog({
+  item,
+  defaults,
+  onClose,
+}: {
+  item: ProjectItem
+  defaults: TicketSettings
+  onClose: () => void
+}) {
   const phone = usePhone()
   const dialogRef = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -155,7 +177,7 @@ function EditDialog({ item, defaults, onClose }: { item: ProjectItem; defaults: 
     return (
       <Sheet open onClose={onClose} title={title} size={SheetSize.Content} className="projects-sheet">
         <div className="sheet-pad">
-          <EditForm item={item} defaults={defaults} onClose={onClose} />
+          <EditPanel item={item} defaults={defaults} onClose={onClose} />
         </div>
       </Sheet>
     )
@@ -175,7 +197,7 @@ function EditDialog({ item, defaults, onClose }: { item: ProjectItem; defaults: 
         </button>
       </header>
       <div className="projects-dialog-body">
-        <EditForm item={item} defaults={defaults} onClose={() => dialogRef.current?.close()} />
+        <EditPanel item={item} defaults={defaults} onClose={() => dialogRef.current?.close()} />
       </div>
     </dialog>
   )
@@ -251,7 +273,7 @@ export function ProjectsPage() {
         </div>
       ) : query.data ? (
         <>
-          <DefaultsCard defaults={query.data.defaults} />
+          <DefaultsCard defaults={query.data.defaults} list={query.data} />
           <section className="projects-list" aria-labelledby="projects-list-title">
             <h2 id="projects-list-title">Projects</h2>
             <ProjectsSection list={query.data} />

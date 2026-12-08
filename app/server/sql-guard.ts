@@ -79,7 +79,7 @@ const databaseFunctions = new Set(['merge', 'loop', 'mergetreeindex', 'mergetree
  * - `ai.projects` is the source of the row filters of hidden projects (`stack/clickhouse/users.d/idb.xml`), so Ask must not change it.
  * - A REVOKE on the `agent` user does not work: the server writes `ai.projects` as `agent` (`projects.ts`).
  * <agent>
- * - `ai.project_summaries` does not exist yet. Milestone M5 adds it. Milestone M4 adds `idb.discovered`.
+ * - `ai.project_summaries` is in `stack/sql/101-ai-jobs.sql` (M5). Milestone M4 adds `idb.discovered`.
  * - Each new table that holds project data needs a row filter for `reader` and `agent` in `idb.xml`, and a case in `tests/test_hidden_projects.py`.
  * </agent>
  */

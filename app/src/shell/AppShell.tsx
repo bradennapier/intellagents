@@ -18,6 +18,7 @@ import { SheetHost } from './sheet/Sheet'
 import { TabBar } from './TabBar'
 import { TopBar } from './TopBar'
 import { HiddenProjectsNote } from './HiddenProjectsNote'
+import { SetupGate } from './SetupGate'
 
 /** ⌘K on macOS, Ctrl+K elsewhere. Both work everywhere, as in most apps. */
 function usePaletteShortcut() {
@@ -104,6 +105,7 @@ export function AppShell() {
           <TopBar dockAvailable filters={!ignoresFilters(path)} offNote={filtersOffNote(path)} />
           <main id="main" ref={mainRef} tabIndex={-1} className="shell-main">
             <HiddenProjectsNote />
+            <SetupGate />
             <Outlet />
           </main>
         </div>

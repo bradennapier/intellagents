@@ -28,6 +28,9 @@ const cases: [string, SqlKind][] = [
   ['DROP TABLE ai.projects', SqlKind.Refused],
   ['RENAME TABLE ai.projects TO scratch.p', SqlKind.Refused],
   ['CREATE TABLE ai.project_summaries (project String) ENGINE = Memory', SqlKind.Refused],
+  ["INSERT INTO ai.project_summaries (project, summary) VALUES ('storefront', 'x')", SqlKind.Refused],
+  ["ALTER TABLE ai.project_summaries DELETE WHERE project = 'storefront'", SqlKind.Refused],
+  ['SELECT project, summary FROM ai.project_summaries ORDER BY created_at DESC', SqlKind.Read],
   ['CREATE TABLE scratch.p AS SELECT * FROM ai.projects', SqlKind.Refused],
   ['INSERT INTO scratch.x SELECT project FROM ai.projects', SqlKind.Refused],
   /** A copy of data parts skips the row filters of hidden projects. A copy of rows (INSERT … SELECT) reads through them. */

@@ -502,7 +502,8 @@ export function createApp({
     }
     if (pathname === UPDATE_PATH) return updates.handleUpdate(req, res)
     if (OLD_APP_PATH.test(pathname)) return send(res, 308, '', { Location: `${appRedirectPath(pathname)}${search}` })
-    if (pathname === '/api/chat' || pathname.startsWith('/api/ai/')) return routeAi(req, res, pathname)
+    if (pathname === '/api/chat' || pathname === '/api/setup' || pathname.startsWith('/api/ai/'))
+      return routeAi(req, res, pathname)
     if (MEDIA_PATH.test(pathname)) return handleMedia(req, res, new URL(req.url, 'http://localhost'), send, signal)
     if (isApi) {
       if (savedRead) return send(res, 200, await savedRead(req, signal))
@@ -523,6 +524,21 @@ export function createApp({
       .catch((error) => log.error('Session delete: the second pass did not start.', error?.message ?? error))
   const deleteTimer = curatorPassword ? setInterval(runDueDeletes, 60_000).unref() : undefined
   if (curatorPassword) setImmediate(runDueDeletes)
+
+  /**
+   * The AI jobs (spec settings-onboarding M5) check for work every 10 minutes. The first check comes 10 minutes after the start.
+   * - `runAiJobs` (app/server/ai-jobs.ts) needs the `agent` user to write titles, summaries and hook analyses. It logs its own failures.
+   */
+  const runAiJobs = () =>
+    loadAi()
+      .then((module) =>
+        module.runAiJobs?.(
+          { clickhouseUrl, readerPassword, agentPassword, curatorPassword, proxyBaseUrl, proxyKeyFile, telemetry },
+          log,
+        ),
+      )
+      .catch((error) => log.error('AI jobs: the run did not start.', error?.message ?? error))
+  const jobTimer = agentPassword ? setInterval(runAiJobs, 10 * 60_000).unref() : undefined
 
   const server = http.createServer((req, res) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
@@ -565,6 +581,9 @@ export function createApp({
           )
       })
   })
-  server.once('close', () => clearInterval(deleteTimer))
+  server.once('close', () => {
+    clearInterval(deleteTimer)
+    clearInterval(jobTimer)
+  })
   return server
 }

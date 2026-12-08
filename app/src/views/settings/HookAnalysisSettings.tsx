@@ -64,9 +64,9 @@ export function HookAnalysisSettings({ accountId }: { accountId: string }) {
       <div id={`${id}-help`} className="hook-settings-help">
         {ownerOnly ? <p>Only an owner account can change this setting.</p> : null}
         <p>
-          This setting applies to the whole install. Only an analysis that an owner account starts gets the script text.
-          Off: the hook analysis gets the command line, the handler settings, the sources and their paths, the event,
-          the matcher, the script path and the recorded runs.
+          This setting applies to the whole install. Only an analysis that an owner account or the hook analysis job
+          starts gets the script text. Off: the hook analysis gets the command line, the handler settings, the sources
+          and their paths, the event, the matcher, the script path and the recorded runs.
         </p>
         <p>
           This switch does not control Ask chat or agent tokens. Browser agents and agent tokens can read stored script

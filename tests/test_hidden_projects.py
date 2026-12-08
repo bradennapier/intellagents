@@ -57,6 +57,8 @@ INSERT INTO idb.usage (session_id, root_session_id, project, request_uid) VALUES
 INSERT INTO idb.agents (host, session_id, root_session_id, project, cwd) VALUES
   ('laptop', '{H}', '{H}', '{HIDDEN}', '/home/alex/projects/{HIDDEN}'), ('laptop', '{H2}', '{H2}', '{HIDDEN}', '/home/alex/projects/{HIDDEN}'),
   ('laptop', '{V}', '{V}', '{VISIBLE}', '/home/alex/projects/{VISIBLE}');
+INSERT INTO idb.discovered (host, harness, cwd, repo, files) VALUES
+  ('laptop', 'claude-code', '/home/alex/projects/{HIDDEN}', 'acme/{HIDDEN}', 1), ('laptop', 'claude-code', '/home/alex/projects/{VISIBLE}', 'acme/{VISIBLE}', 1);
 INSERT INTO idb.hook_sources (host, folder, hook_id) VALUES ('laptop', '/home/alex/projects/{HIDDEN}', 'hh'), ('laptop', '/home/alex/projects/{VISIBLE}', 'hv');
 INSERT INTO idb.session_meta (session_id, source, title) VALUES
   ('{H}', 't3-code', 'secret title'), ('{H2}', 't3-code', 'secret title 2'), ('{V}', 't3-code', 'visible title');
@@ -100,15 +102,15 @@ SOURCES = [
     ("merge('otel', '^otel_logs$')", "LogAttributes['session.id']"),
 ]
 """(source, the session column) for each filtered table, each view over them, and `merge`."""
-FOLDER_SOURCES = [('idb.hook_sources', 'folder')]
-"""(source, the folder column) of the hook sources: they have no session."""
+FOLDER_SOURCES = [('idb.hook_sources', 'folder'), ('idb.discovered', 'cwd')]
+"""(source, the folder column) of the hook sources and the discovered folders: they have no session."""
 
 
 class Server:
     """One throwaway ClickHouse container with the users of this checkout. Every password is new."""
 
-    def __init__(self):
-        self.name = 'idb-hidden-test-' + uuid4().hex[:12]
+    def __init__(self, prefix='idb-hidden-test-'):
+        self.name = prefix + uuid4().hex[:12]
         self.passwords = {user: secrets.token_hex(16) for user in ('ingest', 'otel', 'reader', 'agent')}
         env = [arg for user, value in self.passwords.items() for arg in ('-e', f'IDB_{user.upper()}_PASSWORD={value}')]
         mounts = [arg for path in ('config.d', 'users.d')
@@ -241,14 +243,30 @@ class HiddenProjectsTest(unittest.TestCase):
             self.assertIn('SETTING_CONSTRAINT_VIOLATION', result.stdout + result.stderr)
 
     def test_filtered_users_cannot_read_the_definer_objects(self):
-        """A read of a materialized view runs as its definer (default), with no row filter. idb.file_progress shows file paths."""
-        names = [f'idb.{name}_mv' for name in (*stack.MVS, 'session_meta')] + ["idb.file_progress(host = 'laptop')"]
+        """A read of a materialized view runs as its definer (default), with no row filter. idb.file_progress shows file paths, and
+        idb.ingest_rules the folders of hidden projects."""
+        names = [f'idb.{name}_mv' for name in (*stack.MVS, 'session_meta')] + ["idb.file_progress(host = 'laptop')", "idb.ingest_rules(host = 'laptop')"]
         for user in FILTERED:
             for name in names:
                 with self.subTest(user=user, source=name), self.assertRaisesRegex(AssertionError, 'ACCESS_DENIED'):
                     self.server.run(f'SELECT count() FROM {name}', user)
         self.assertEqual(1, self.server.count('idb.parts_mv', f"session_id = '{H}' AND part_index = 0", 'default'))
         self.assertIn('h.jsonl', self.server.run("SELECT file_key FROM idb.file_progress(host = 'laptop')", 'ingest'))
+
+    def test_project_summaries(self):
+        """ai.project_summaries (spec settings-onboarding M5): the row filter on project hides the summary of a hidden project."""
+        self.server.run(f"""INSERT INTO ai.project_summaries (project, summary, model) VALUES
+          ('{HIDDEN}', 'a secret summary', 'm'), ('{HIDDEN}', 'a newer secret summary', 'm'), ('{VISIBLE}', 'a visible summary', 'm')""", fmt=None)
+        self.set_hidden(1)
+        for user in FILTERED:
+            with self.subTest(user=user):
+                self.assertEqual(0, self.server.count('ai.project_summaries', f"project = '{HIDDEN}'", user))
+                self.assertEqual(1, self.server.count('ai.project_summaries', f"project = '{VISIBLE}'", user))
+        self.assertEqual(2, self.server.count('ai.project_summaries', f"project = '{HIDDEN}'", 'default'))
+        self.set_hidden(0)
+        for user in FILTERED:
+            with self.subTest(user=user, state='shown'):
+                self.assertEqual(2, self.server.count('ai.project_summaries', f"project = '{HIDDEN}'", user))
 
 
 if __name__ == '__main__':

@@ -226,7 +226,7 @@ class FunctionGuardTest(RealFormatterCase):
         self.post('CREATE TABLE IF NOT EXISTS otel.otel_logs (ServiceName String, LogAttributes Map(String, String)) ENGINE = Memory')
         sql_dir = ROOT / 'stack/sql'
         first = ['001-schema.sql', '095-worktree-name.sql', '099-media.sql', '099-hooks.sql', '094-session-meta.sql']
-        order = first + [path.name for path in sorted(sql_dir.glob('0[1-9][0-9]-*.sql')) if path.name not in first]
+        order = first + [path.name for path in sorted(sql_dir.glob('[0-9][0-9][0-9]-*.sql')) if path.name not in first]
         self.assertEqual(sorted(order), sorted(path.name for path in sql_dir.glob('*.sql')))
         for name in order:
             for statement in stack.format_sql((sql_dir / name).read_text()):

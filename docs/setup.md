@@ -34,7 +34,7 @@ cd intellagents
 5. Runs `bin/idb capture on`. That installs the collector in `~/.local/share/intellagents/`, a timer, two Claude Code hooks and (unless `--no-telemetry`) the telemetry settings of each tool that does not send telemetry to another address. See [the collector](collector.md).
 6. Installs the updater service (see [Update, stop and remove](#update-stop-and-remove)). If it cannot start, `up` prints a note and goes on.
 7. Rebuilds the views whose definition changed. If a rebuild fails, `up` prints the address and exits with code 1.
-8. Starts the first import in the background.
+8. Starts the first sweep in the background. On a new install it only finds your projects. You choose the projects to store in the setup dialog of the first sign-in.
 9. Prints the address and a one-time setup link, and opens your browser.
 
 Options: `--no-capture` (app only), `--no-telemetry`, `--no-open`.
@@ -63,6 +63,7 @@ The first visit uses the setup link that `up` prints. You choose a password for 
 - Sign in with the password. Your browser or password manager can save it.
 - Add a passkey in **Settings** to sign in with Touch ID, a security key or your phone. Passkeys work at `http://localhost:PORT`, not at `127.0.0.1`. See [passkeys](passkeys.md).
 - A session lasts 30 days and renews each day you use it.
+- The first sign-in of a new install opens the setup dialog: connect a model, choose the projects to store and the AI features. **Settings → Projects** holds the same choices, and **Open setup** runs the dialog again.
 - Forgot the password? Run `./intellagents reset-password`. It prints a new one-time link. Your data, threads and passkeys stay.
 
 Other sign-in methods (Google, Tailscale, any OpenID Connect provider) exist for an install on an HTTPS address. See [sign-in providers](sign-in.md).
@@ -79,9 +80,15 @@ The command asks for the base address and the API key (hidden), checks that `/v1
 
 An owner account can also add providers in **Settings → AI providers**: CLIProxyAPI (the app looks for it on port 8317), OpenRouter, Anthropic, OpenAI, a local model server or another address. The app tests each provider before it saves it. The keys stay encrypted in the app-state volume. The browser gets only the last 4 characters of a key. The connection of `./intellagents ask` shows there as **Installer**, and only the command changes it.
 
-**Settings → AI features** sets the model of each feature: the default model of Ask, and the model of hook analysis. Ask uses the first available model when no model is set.
+**Settings → AI features** sets the model of each feature: the default model of Ask, session titles and summaries, hook analysis and project summaries. Ask uses the first available model when no model is set. The other features stay off until they have a model.
 
-Ask also analyzes hooks. When you open the **Hooks** tab of a session, the app sends each hook version with no analysis to the hook analysis model, once. With no hook analysis model, it does not analyze. **Settings → Hook analysis** controls whether the script text goes too (off by default). Only an owner account can change it. In a local install, that is its one account.
+The app checks for AI work every 10 minutes. The edit dialog of each project on the **Projects** page sets its jobs, and the **Defaults** card sets them for the other projects:
+
+- **Session titles:** by default, the job titles the sessions with no title from any source. A T3 Code title stays. "All sessions" also titles those sessions. A project can have its own model for titles and summaries.
+- **Session summaries:** 1 or 2 sentences for each session. Off by default.
+- **Hook analysis:** the job sends each new hook version of the project to the hook analysis model, once. Off by default. Global hooks, with no project folder, follow the default. The **Hooks** tab of a session no longer starts an analysis. **Settings → Hook analysis** controls whether the script text goes too (off by default). Only an owner account can change it. In a local install, that is its one account.
+
+The jobs take the sessions of the last 7 days with no new line for 30 minutes, at most 30 sessions in each run. **Write summary** in the edit dialog and in **Settings → Projects** writes a short summary of the project with the project summary model.
 
 | Provider                                                                     | Base address                | Note                                                                                                    |
 | ---------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------- |

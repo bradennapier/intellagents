@@ -143,8 +143,8 @@
   overflow-wrap: anywhere;
 }
 
-/* A field in a settings card: the field look of the analytics pages (`.view-field`, `views/trends/fields.css`). */
-.settings-grid input:not([type='checkbox'], [type='radio']) {
+/* A field in a settings card or the setup dialog: the field look of the analytics pages (`.view-field`, `views/trends/fields.css`). */
+:is(.settings-grid, .setup-dialog) input:not([type='checkbox'], [type='radio']) {
   box-sizing: border-box;
   min-block-size: var(--control-h);
   min-inline-size: 0;
@@ -157,7 +157,7 @@
   font-size: var(--text-md);
 }
 
-.settings-grid input:focus-visible {
+:is(.settings-grid, .setup-dialog) input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
