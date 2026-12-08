@@ -15,6 +15,9 @@ import type { ProjectItem } from '../../../shared/contract'
 import { formatAgo, formatTime } from '../../data/format'
 import { updateProjectCache, writeProjectSummary } from '../../data/project-jobs'
 import { useProjectSettings } from '../../data/project-links'
+import { MarkdownHtml } from '../../shell/markdown/safe-markdown'
+import { Markdown } from '../session/reader/widgets'
+import { summaryLine } from './projects-model'
 
 export const SummaryPlace = { Row: 'row', Dialog: 'dialog', Settings: 'settings' } as const
 export type SummaryPlace = (typeof SummaryPlace)[keyof typeof SummaryPlace]
@@ -69,13 +72,13 @@ export function ProjectSummary({ item, place }: { item: ProjectItem; place: Summ
   const summary = item.summary
   if (place === SummaryPlace.Row)
     return summary ? (
-      <p className="pj-summary-line" title={summary.summary}>
-        {summary.summary}
+      <p className="pj-summary-line" title={summaryLine(summary.summary)}>
+        {summaryLine(summary.summary)}
       </p>
     ) : null
   const text = summary ? (
     <>
-      <p className="pj-summary-text">{summary.summary}</p>
+      <Markdown className="pj-summary-text" text={summary.summary} html={MarkdownHtml.Disclosure} />
       <p className="view-field-hint">
         Written by {summary.model},{' '}
         <time dateTime={summary.created_at} title={formatTime(summary.created_at)}>

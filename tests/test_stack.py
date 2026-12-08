@@ -168,13 +168,20 @@ class ProjectsSqlTest(unittest.TestCase):
     def test_text_cases_cover_fences_summaries_and_harness_text(self):
         """F6 and item 1: migrate checks code fences, the session sentence of a summary and the harness forms of a prompt."""
         functions = [name for name, _ in stack.TEXT_FUNCTION_CASES]
-        self.assertEqual(functions, ['idb_markdown_text', 'idb_summary_text', 'idb_useful_prompt', 'idb_pr_ref_valid', 'idb_snippet_md'])
+        self.assertEqual(functions, ['idb_markdown_text', 'idb_summary_text', 'idb_useful_prompt', 'idb_pr_ref_valid', 'idb_snippet_md', 'idb_summary_md'])
         refused_refs = [ref for ref, want in stack.PR_REF_VALID_CASES if want == '0']
         for ref in ('../..#1', 'evil.example/x#1', '-/-#0'):
             self.assertIn(ref, refused_refs)
         self.assertIn('idb_pr_ref_valid(r)', (ROOT / 'queries/session_cards.sql').read_text())
         self.assertTrue(any('`' * 3 in text and '`' not in want for text, want in stack.MARKDOWN_TEXT_CASES))
         self.assertTrue(any(text.startswith('Session ') and not want.startswith('Session ') for text, want in stack.SUMMARY_TEXT_CASES))
+        # Spec ai-feature-followups M4: both summary snippets lose each <details> block, also one with no end tag.
+        for cases in (stack.SUMMARY_TEXT_CASES, stack.SUMMARY_MD_CASES):
+            details = [(text, want) for text, want in cases if '<details' in text.lower()]
+            self.assertTrue(any('</details>' not in text for text, _ in details))
+            for text, want in details:
+                self.assertNotIn('<', want)
+                self.assertNotIn('detail', want.lower())
         refused = [text.strip() for text, want in stack.USEFUL_PROMPT_CASES if want == '0']
         for start in ('Base directory for this skill:', '[Workflow harness', '<', '[Request interrupted', 'This session is being continued'):
             self.assertTrue(any(text.startswith(start) for text in refused), start)

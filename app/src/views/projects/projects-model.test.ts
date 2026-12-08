@@ -18,6 +18,7 @@ import {
   validateDraft,
   withoutOwnSettings,
   withSavedItem,
+  summaryLine,
 } from './projects-model'
 import { DEFAULTS_NEED_PREFIX, ProjectKey } from '../../../shared/contract'
 
@@ -257,5 +258,12 @@ describe('splitFolder and noFolderText', () => {
     expect(noFolderText(host, 'app')).toBe('Only in worktrees: 4 sessions')
     expect(noFolderText({ ...host, folder: '/x/app' }, 'app')).toBeUndefined()
     expect(noFolderText({ ...host, worktree_sessions: 0 }, 'app')).toBe('No folder stored')
+  })
+
+  it('shows a Markdown summary as one plain line, without its <details> block', () => {
+    const text =
+      'The shop **checkout** works again.\n\n- Fixed the [retry](https://example.test) rule.\n- Added `3` tests.\n\n<details>\n<summary>🔍 More</summary>\n\n- Hidden detail.\n\n</details>'
+    expect(summaryLine(text)).toBe('The shop checkout works again. Fixed the retry rule. Added 3 tests.')
+    expect(summaryLine('Start.\n<details><summary>Cut</summary>\n- no end tag')).toBe('Start.')
   })
 })

@@ -10,14 +10,14 @@ import { SETTINGS_PATH, savedSettingsSchema } from '../shared/chat-settings'
 import { DiscoveryPath } from '../shared/discovery'
 import { AiFeature } from '../shared/providers'
 import { accountId, isInstallOwner, viewerAccount } from './account'
-import { handleProjectJobs } from './ai-jobs'
+import { handleProjectJobs, handleSessionSummaries } from './ai-jobs'
 import { connectorOwner, connectorStore, handleConnectors } from './connectors'
 import { handleSetup, listDiscovery } from './discovery'
 import { handleHooks } from './hooks'
 import { handleLinearIssue } from './linear'
 import { handleMcp } from './mcp'
 import { listModels, resolveModel } from './models'
-import { featureModel, handleProviders, providerConnections } from './providers'
+import { featureModel, featureModels, handleProviders, providerConnections } from './providers'
 import { handleRest } from './rest'
 import { curatorClient, handleSessionDelete } from './session-delete'
 import { AiStore } from './store'
@@ -98,6 +98,17 @@ export async function handleAi(
       })
       if (!handled) throw new RequestError('This Ask API route does not exist.', HttpStatus.NotFound)
     } else if (await handleSessionDelete(req, res, ctx, () => curatorClient(ctx.config))) {
+      return
+    } else if (
+      await handleSessionSummaries(req, res, ctx, store, {
+        features: () => featureModels(ctx.config),
+        model: async (choice) => {
+          const { info, adapter } = await resolveModel(choice, await connections())
+          return { id: info.id, adapter, provider: info.providerId }
+        },
+        log: ctx.log,
+      })
+    ) {
       return
     } else if (
       await handleProjectJobs(req, res, ctx, store, async () => {

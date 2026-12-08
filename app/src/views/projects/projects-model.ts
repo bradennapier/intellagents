@@ -268,3 +268,16 @@ export function noFolderText(
   if (host.worktree_sessions === 0) return 'No folder stored'
   return `Only in worktrees: ${formatNumber(host.worktree_sessions)} ${host.worktree_sessions === 1 ? 'session' : 'sessions'}`
 }
+
+/**
+ * The summary as one plain line for a Projects list row: no `<details>` block, and no link, list, code or emphasis marks.
+ */
+export function summaryLine(text: string): string {
+  return text
+    .replace(/<details[\s\S]*?(?:<\/details>|$)/gi, ' ')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/[`*]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}

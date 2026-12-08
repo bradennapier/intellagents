@@ -53,9 +53,11 @@ CREATE OR REPLACE FUNCTION idb_useful_prompt AS (text) ->
 
 -- The snippet text of an AI summary: idb_markdown_text without a first sentence that names the session, because the row shows those
 -- facts. The stored form is "Session 7fe8d8c8 (Claude Code via T3 Code, model, project, branch ...). Ran ..."; "Session <id> (...), ..."
--- and "Session <id>." lose the same part. scripts/stack.py SUMMARY_TEXT_CASES holds the cases that migrate checks.
+-- and "Session <id>." lose the same part. Each <details> block goes too, also one with no end tag: it holds the detail that a reader
+-- can skip (spec ai-feature-followups M4). scripts/stack.py SUMMARY_TEXT_CASES holds the cases that migrate checks.
 CREATE OR REPLACE FUNCTION idb_summary_text AS (s) ->
-  replaceRegexpOne(idb_markdown_text(s), '^Session [0-9a-f][0-9a-f-]{7,35}(?: \\([^)]*\\))?[.,:] *', '');
+  replaceRegexpOne(idb_markdown_text(replaceRegexpAll(s, '(?is)<details\\b.*?(?:</details>|$)', ' ')),
+                   '^Session [0-9a-f][0-9a-f-]{7,35}(?: \\([^)]*\\))?[.,:] *', '');
 
 -- True for an owner/repo#123 ref that GitHub can have: the owner is a letter or digit, then letters, digits or single hyphens (39
 -- characters at most); the repository is letters, digits, '.', '_' or '-' and not '.' or '..'; the number is 1 or more.
@@ -80,7 +82,8 @@ CREATE OR REPLACE FUNCTION idb_snippet_md AS (s) ->
                          replaceRegexpOne(leftUTF8(idb_md_tidy(s), 700), '[\\s\\p{Z}]+[^\\s\\p{Z}]*$', '')),
                       '[\\s\\p{Z}]+$', ''));
 
--- The Markdown source of a summary snippet: idb_snippet_md without the first sentence that names the session (the rule of
--- idb_summary_text, on the source text).
+-- The Markdown source of a summary snippet: idb_snippet_md without the <details> blocks and the first sentence that names the session
+-- (the rules of idb_summary_text, on the source text). scripts/stack.py SUMMARY_MD_CASES holds the cases that migrate checks.
 CREATE OR REPLACE FUNCTION idb_summary_md AS (s) ->
-  idb_snippet_md(replaceRegexpOne(trimLeft(s), '^Session [0-9a-f][0-9a-f-]{7,35}(?: \\([^)]*\\))?[.,:] *', ''));
+  idb_snippet_md(replaceRegexpOne(trimLeft(replaceRegexpAll(s, '(?is)<details\\b.*?(?:</details>|$)', '')),
+                                  '^Session [0-9a-f][0-9a-f-]{7,35}(?: \\([^)]*\\))?[.,:] *', ''));

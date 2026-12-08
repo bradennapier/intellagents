@@ -137,15 +137,6 @@ export function ProjectAiSettings({ project, ai }: { project: string; ai: Projec
             help="A session with a title from Ask, T3 Code or another app keeps it, unless you choose all sessions."
             onChange={(ai_titles) => patch({ ai_titles })}
           />
-          <Choice
-            legend="Session summaries"
-            value={draft.ai_summaries}
-            options={[JobSwitch.Off, JobSwitch.On]}
-            text={SWITCH_TEXT}
-            inherit={inherit(JobSwitch.Inherit, defaults.ai_summaries)}
-            help="The Sessions list shows the summary of a session in place of its prompt."
-            onChange={(ai_summaries) => patch({ ai_summaries })}
-          />
           {isDefaults ? null : (
             <div className="ai-field">
               <label htmlFor={modelId}>Model for titles and summaries</label>
