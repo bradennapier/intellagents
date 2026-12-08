@@ -228,16 +228,21 @@ function ProjectCalls({ project }: { project: string }) {
   )
 }
 
-/** The settings of the project on the page: the ticket form and the AI settings, not in a dialog. */
+/**
+ * The settings of the project on the page, not in a dialog: the ticket form and the AI settings.
+ * - The ticket form shows only to an owner: the server refuses its save from another account. The AI settings show their values to each account.
+ */
 function Settings({ item, list }: { item: ProjectItem; list: ProjectList }) {
   return (
     <section className="pp-section pp-settings" aria-labelledby="pp-settings">
       <h2 id="pp-settings">Settings</h2>
-      <EditForm
-        key={JSON.stringify([item.alias, item.repo_url, item.ticket_prefixes, item.ticket_url])}
-        item={item}
-        defaults={list.defaults}
-      />
+      {list.canChange === true ? (
+        <EditForm
+          key={JSON.stringify([item.alias, item.repo_url, item.ticket_prefixes, item.ticket_url])}
+          item={item}
+          defaults={list.defaults}
+        />
+      ) : null}
       <ProjectAiSettings project={item.project} ai={item.ai} />
     </section>
   )
