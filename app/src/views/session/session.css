@@ -324,7 +324,34 @@ html:has(.reader-bar-wrap) {
 }
 
 .summary-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
   margin: 0 0 var(--space-4);
+}
+
+/* "Summarize again" and "Refresh summary" (SessionSummary.tsx): a small text button, as "Write summary". */
+.session-summary .summary-write {
+  min-block-size: var(--control-h);
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.session-summary-stale {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+}
+
+.session-summary-error {
+  margin: 0;
+}
+
+.summary-error {
+  color: var(--error);
+  font-size: var(--text-sm);
 }
 
 /* Smaller and quieter than "Ask about this session": the user did not ask for it. */
@@ -465,19 +492,32 @@ html:has(.reader-bar-wrap) {
   cursor: pointer;
 }
 
-/* The disclosures of the page head use the chevron of the transcript rows, not the browser's triangle. */
-:is(.session-details, .anatomy-card) > summary {
+/* A <details> block of an AI summary (MarkdownHtml.Disclosure in safe-markdown.ts). A transcript shows the same tags as text. */
+.t-markdown details {
+  margin-block: 0.75em;
+}
+
+.t-markdown details > summary {
+  inline-size: fit-content;
+  min-block-size: 24px;
+  color: var(--fg-muted);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+
+/* The disclosures of the page head and of AI summaries use the chevron of the transcript rows, not the browser's triangle. */
+:is(.session-details, .anatomy-card, .t-markdown details) > summary {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   list-style: none;
 }
 
-:is(.session-details, .anatomy-card) > summary::-webkit-details-marker {
+:is(.session-details, .anatomy-card, .t-markdown details) > summary::-webkit-details-marker {
   display: none;
 }
 
-:is(.session-details, .anatomy-card) > summary::before {
+:is(.session-details, .anatomy-card, .t-markdown details) > summary::before {
   content: '';
   flex: none;
   inline-size: 6px;
@@ -489,7 +529,7 @@ html:has(.reader-bar-wrap) {
   transition: rotate var(--duration-fast) var(--ease-out);
 }
 
-:is(.session-details, .anatomy-card)[open] > summary::before {
+:is(.session-details, .anatomy-card, .t-markdown details)[open] > summary::before {
   rotate: 135deg;
 }
 

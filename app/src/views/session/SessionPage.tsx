@@ -369,7 +369,13 @@ export function SessionPage() {
             />
           ) : (
             <>
-              <SessionSummary nodeId={nodeId} title={oneLine(node.tree_parent ? nodeName(node) : title, 120)} />
+              <SessionSummary
+                key={nodeId}
+                nodeId={nodeId}
+                title={oneLine(node.tree_parent ? nodeName(node) : title, 120)}
+                project={node.project}
+                lastActivity={node.last_ts}
+              />
               <Reader
                 key={nodeId}
                 routeId={id}

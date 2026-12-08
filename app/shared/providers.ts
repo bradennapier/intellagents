@@ -34,7 +34,7 @@ export type ModelChoice = z.infer<typeof modelChoiceSchema>
 export const AiFeature = {
   /** The Ask model of each account that has no own `defaultModel`. With no choice: the first available model. */
   Ask: 'ask',
-  /** The session title and summary job (milestone M5). With no choice, the job does not run. */
+  /** The session title job (milestone M5) and "Write summary" of a session (spec ai-feature-followups M4). A project's own model comes first. With no model, neither runs. */
   SessionNotes: 'sessionNotes',
   /** Hook analysis (`app/server/hooks.ts`): the job of milestone M5 and "Analyze again". With no choice, neither runs. */
   HookAnalysis: 'hookAnalysis',

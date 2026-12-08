@@ -57,7 +57,7 @@ const FEATURES: readonly { feature: AiFeature; label: string; empty: string; hel
     feature: AiFeature.SessionNotes,
     label: 'Session titles and summaries',
     empty: 'None (off)',
-    help: 'The title and summary job uses this model, unless a project has its own model. Each project sets the job on the Projects page.',
+    help: 'The title job and "Write summary" on a session page use this model, unless a project has its own model. Each project sets its titles on the Projects page.',
   },
   {
     feature: AiFeature.ProjectSummaries,

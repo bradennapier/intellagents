@@ -16,10 +16,13 @@ import { flushSync } from 'react-dom'
 import { Streamdown, type StreamdownProps } from 'streamdown'
 import { formatNumber } from '../../../data/format'
 import {
+  MarkdownHtml,
   READER_COMPONENTS,
   READER_REHYPE_PLUGINS,
   READER_REMARK_PLUGINS,
   STREAMDOWN_PLUGINS,
+  SUMMARY_REHYPE_PLUGINS,
+  SUMMARY_REMARK_PLUGINS,
 } from '../../../shell/markdown/streamdown-setup'
 import { scopedTransition } from '../../../shell/motion'
 import { fetchSessionQuery, SessionQuery } from '../data'
@@ -524,6 +527,22 @@ function softBreaks() {
 const REMARK_PLUGINS = READER_REMARK_PLUGINS
 const REMARK_PLUGINS_BREAKS: NonNullable<StreamdownProps['remarkPlugins']> = [...REMARK_PLUGINS, softBreaks]
 const REHYPE_PLUGINS = READER_REHYPE_PLUGINS
+/** The remark and rehype lists of each {@link MarkdownHtml} value, without and with {@link softBreaks}. */
+const HTML_PLUGINS = {
+  [MarkdownHtml.Text]: { remark: REMARK_PLUGINS, breaks: REMARK_PLUGINS_BREAKS, rehype: REHYPE_PLUGINS },
+  [MarkdownHtml.Disclosure]: {
+    remark: SUMMARY_REMARK_PLUGINS,
+    breaks: [...SUMMARY_REMARK_PLUGINS, softBreaks],
+    rehype: SUMMARY_REHYPE_PLUGINS,
+  },
+} satisfies Record<
+  MarkdownHtml,
+  {
+    remark: StreamdownProps['remarkPlugins']
+    breaks: StreamdownProps['remarkPlugins']
+    rehype: StreamdownProps['rehypePlugins']
+  }
+>
 const COMPONENTS = READER_COMPONENTS
 const READ_ONLY_COMPONENTS: NonNullable<StreamdownProps['components']> = {
   a: ({ children }) => <span>{children}</span>,
@@ -562,17 +581,20 @@ function plainParagraphs(text: string): string[] | null {
  * Markdown of a reply, a prompt, a thinking block or a subagent report, through Streamdown in static mode.
  * - `breaks`: each newline in a paragraph is a line break ({@link softBreaks}). Prompts use it.
  * - `readOnly`: preserves readable text and formatting in a preview, with no links or controls in the tab order.
+ * - `html`: how raw HTML shows ({@link MarkdownHtml}). Only AI summaries use `Disclosure`.
  */
 export const Markdown = memo(function Markdown({
   text,
   breaks = false,
   className,
   readOnly = false,
+  html = MarkdownHtml.Text,
 }: {
   text: string
   breaks?: boolean
   className?: string | undefined
   readOnly?: boolean
+  html?: MarkdownHtml
 }) {
   const prose = plainParagraphs(text)
   const classes = className ? `t-markdown ${className}` : 't-markdown'
@@ -607,8 +629,8 @@ export const Markdown = memo(function Markdown({
       mode="static"
       className={classes}
       plugins={STREAMDOWN_PLUGINS}
-      remarkPlugins={breaks ? REMARK_PLUGINS_BREAKS : REMARK_PLUGINS}
-      rehypePlugins={REHYPE_PLUGINS}
+      remarkPlugins={breaks ? HTML_PLUGINS[html].breaks : HTML_PLUGINS[html].remark}
+      rehypePlugins={HTML_PLUGINS[html].rehype}
       components={readOnly ? READ_ONLY_COMPONENTS : COMPONENTS}
       shikiTheme={['github-light', 'github-dark']}
       controls={readOnly ? false : READER_CONTROLS}
@@ -719,12 +741,15 @@ export function ClampedMarkdown({
   breaks = false,
   subject,
   loadRest,
+  html,
 }: {
   text: string
   lines: number
   breaks?: boolean
   subject?: string
   loadRest?: (() => Promise<unknown>) | undefined
+  /** {@link Markdown} `html`. */
+  html?: MarkdownHtml
 }) {
   const { labelRef, updateLabel } = useDisclosureLabel()
   const boxRef = useRef<HTMLDivElement>(null)
@@ -764,11 +789,17 @@ export function ClampedMarkdown({
       flushSync(reveal)
       scrollBy({ top: shift, behavior: 'instant' })
     }
+    /** A `<details>` of an AI summary that opens in the closed box opens the box too, so its text shows. `toggle` does not bubble: the listener uses the capture phase. */
+    const onToggle = (event: Event) => {
+      if (event.target instanceof HTMLDetailsElement && event.target.open) reveal()
+    }
     box.addEventListener('scroll', onScroll)
     box.addEventListener(BEFORE_MATCH, reveal)
+    box.addEventListener('toggle', onToggle, true)
     return () => {
       box.removeEventListener('scroll', onScroll)
       box.removeEventListener(BEFORE_MATCH, reveal)
+      box.removeEventListener('toggle', onToggle, true)
     }
   }, [open, ensureWhole])
 
@@ -822,7 +853,7 @@ export function ClampedMarkdown({
     >
       <div ref={boxRef} id={boxId} className="clamp-box" {...{ [CLAMP_ATTR]: state }}>
         <div ref={bodyRef}>
-          <Markdown text={text} breaks={breaks} />
+          <Markdown text={text} breaks={breaks} {...(html ? { html } : {})} />
         </div>
       </div>
       {fit === ClampFit.Over || loadRest ? (

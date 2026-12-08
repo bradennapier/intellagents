@@ -15,7 +15,8 @@
     "build:server": "vite build --ssr --config vite.server.config.ts",
     "test": "vitest run --config vitest.config.ts",
     "eval": "node --experimental-strip-types server/evals/launch.mjs",
-    "eval:hooks": "node --experimental-strip-types server/evals/launch.mjs --hooks"
+    "eval:hooks": "node --experimental-strip-types server/evals/launch.mjs --hooks",
+    "eval:summaries": "node --experimental-strip-types server/evals/launch.mjs --summaries"
   },
   "dependencies": {
     "@assistant-ui/react": "0.15.38",

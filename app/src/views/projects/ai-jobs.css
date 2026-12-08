@@ -76,6 +76,7 @@
   cursor: not-allowed;
 }
 
+/* A project summary is Markdown since spec ai-feature-followups M4. Until it renders as Markdown (M5), its line breaks show. */
 .pj-summary-text {
   margin: 0;
   line-height: var(--leading-normal);
