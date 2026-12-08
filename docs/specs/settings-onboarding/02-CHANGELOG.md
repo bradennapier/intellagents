@@ -65,3 +65,8 @@ One line for each decision, newest last.
 - The collector also skips a line whose parent session or parent agent is deleted. Reason: a deleted session that keeps running writes subagent files with new IDs.
 - A tombstone row keeps a file key only when every stored line of that file belongs to the set. Reason: a resumed file can also hold a session that stays.
 - Each mutation has a time limit of 240 s. Reason: the `fetch` of Node.js stops at 300 s when no response header arrives.
+- M6 review fixes (a fresh reviewer tested the branch on 26.11.5.8):
+  - The Ask switch deletes only the `ai.notes` and `ai.tag_links` rows of a thread that belong to no session. Reason: Ask writes `thread_id` on the notes and tags that it puts on other sessions.
+  - The Codex match also looks back: the `session_meta` lines of the Codex files of the set name their sources, and each source outside the set is a copy with its switch on. The parents of the set stay, because a subagent file also holds the `session_meta` line of its parent. The dialog names the session that a Pi fork or a T3 Code continuation continues.
+  - Each delete of the route starts with a fixed condition that `system.mutations` keeps. A pass starts no delete on a table where such a delete is not done, and shows the table as pending. The second pass stops after 10 runs and keeps the tables that are not done in `not_done`. Reason: ClickHouse refuses inserts into a table at 1000 unfinished mutations.
+  - The tombstone rows keep the chosen Ask threads, so the second pass deletes their rows again.

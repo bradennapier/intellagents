@@ -1,12 +1,15 @@
 -- Deleted sessions (spec settings-onboarding M6). Idempotent. No row holds transcript text.
 -- - The delete route of the app (app/server/session-delete.ts) writes one row for each (session, host, file key) as the user
 --   curator, before it deletes any data. host and file_key are '' for a session with no stored line.
+-- - thread_ids: the Ask threads that the owner chose. The second pass deletes their rows again.
 -- - second_pass_at: when the route runs the same deletes again, for lines that a sweep or a rebuild wrote during the first pass.
---   The app runs each due pass at start and once a minute, then writes the row again with second_pass_done = 1.
+--   The app runs each due pass at start and once a minute, and writes the rows again with the next second_pass_tries. The rows
+--   are done (second_pass_done = 1) when no table is pending or failed, or after 10 runs. not_done keeps the tables of the last run.
 -- - The collector reads idb.deleted_keys, never this table, and skips each listed session and file (bin/idb DeletedList).
 CREATE TABLE IF NOT EXISTS idb.deleted_sessions (
-  session_id String, host LowCardinality(String), file_key String,
-  deleted_at DateTime64(3, 'UTC'), second_pass_at DateTime64(3, 'UTC'), second_pass_done UInt8 DEFAULT 0,
+  session_id String, host LowCardinality(String), file_key String, thread_ids Array(String),
+  deleted_at DateTime64(3, 'UTC'), second_pass_at DateTime64(3, 'UTC'), second_pass_tries UInt8 DEFAULT 0,
+  second_pass_done UInt8 DEFAULT 0, not_done Array(String),
   updated_at DateTime64(3, 'UTC') DEFAULT now64(3)
 ) ENGINE = ReplacingMergeTree(updated_at) ORDER BY (session_id, host, file_key);
 

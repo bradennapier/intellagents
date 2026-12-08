@@ -12,6 +12,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import {
   CopyKind,
   DELETE_WORD,
+  SECOND_PASS_TRIES,
   SESSION_DELETE_PATH,
   deleteRequestSchema,
   type DeletePlan,
@@ -30,6 +31,14 @@ import { jsonResponse, RequestError } from './errors'
 export const MUTATION_TIMEOUT_MS = 240_000
 /** The delay of the second pass, which removes lines that a sweep or a `rebuild` wrote during the first pass. */
 export const SECOND_PASS_DELAY_MS = 120_000
+/**
+ * The first condition of each delete of this module. `system.mutations` keeps it in `command`, so {@link busyTables} finds the deletes of this route.
+ * - Before a delete, a table with an unfinished delete of this route is skipped. So a stuck or failing mutation never gets a new one beside it each minute.
+ * - ClickHouse refuses inserts into a table at 1000 unfinished mutations (`number_of_mutations_to_throw`), so ingest would stop.
+ */
+const ROUTE_MARK = "'idb-session-delete' != ''"
+/** The text of {@link ROUTE_MARK} that {@link busyTables} looks for in `system.mutations`. */
+const ROUTE_TAG = 'idb-session-delete'
 /** The most steps of the descendant walk. A link cycle stops there. */
 const WALK_STEPS = 32
 /** The shortest ID that the Ask thread search looks for. A shorter text matches too many messages. */
@@ -40,7 +49,7 @@ const MISSING_CODES: ReadonlySet<number> = new Set([60, 81])
 /** The result of one delete statement. */
 export const StatementOutcome = {
   Done: 'done',
-  /** The time limit passed. ClickHouse goes on with the mutation. */
+  /** The time limit passed, and ClickHouse goes on with the mutation. Or an earlier delete of this route is still unfinished on the table, so this delete did not start. */
   Pending: 'pending',
   /** The table does not exist. */
   Missing: 'missing',
@@ -55,7 +64,7 @@ export interface DeleteStatement {
   params: Record<string, string>
 }
 
-/** What one delete pass removes. `threads` is empty for the second pass: Ask threads get no new rows. */
+/** What one delete pass removes. The second pass reads both lists from the tombstone rows. */
 export interface DeleteScope {
   ids: readonly string[]
   threads: readonly string[]
@@ -152,7 +161,24 @@ async function findCopies(db: ClickHouseClient, ids: readonly string[], files: r
         },
       )
     : { rows: [] }
+  /**
+   * The other direction: the sources that the Codex files of the set copied. A `session_meta` line names its session in `payload.id`, and a fork names its source in `forked_from_id`.
+   * - A subagent file also holds the `session_meta` line of its parent. Parents stay (spec M6), so the parents of the set are not copies.
+   */
+  const sources = codex.length
+    ? await db.query(
+        `SELECT groupUniqArrayArrayIf([JSONExtractString(line, 'payload', 'id'), JSONExtractString(line, 'payload', 'forked_from_id')],
+                  position(line, '"session_meta"') > 0 AND JSONExtractString(line, 'type') = 'session_meta') AS sources,
+                groupUniqArrayArray([parent_session_id, parent_agent_id]) AS parents
+         FROM idb.raw_lines WHERE harness = 'codex' AND session_id IN {ids:Array(String)}`,
+        { params: { ids: params.ids } },
+      )
+    : { rows: [] }
+  const inSet = new Set(ids)
+  const parents = new Set((sources.rows[0]?.parents as string[] | undefined) ?? [])
   const kinds = new Map<string, CopyKind>()
+  for (const id of (sources.rows[0]?.sources as string[] | undefined) ?? [])
+    if (!inSet.has(id) && !parents.has(id)) kinds.set(id, CopyKind.CodexSource)
   for (const row of forks.rows) kinds.set(text(row, 'session_id'), CopyKind.CodexFork)
   for (const row of resumed.rows)
     if (!kinds.has(text(row, 'session_id'))) kinds.set(text(row, 'session_id'), CopyKind.Resumed)
@@ -182,7 +208,7 @@ export async function planDelete(db: ClickHouseClient, sessionId: string, accoun
   const ids = await descendants(db, [sessionId])
   const files = await sessionFiles(db, ids)
   const inSet = new Set(ids)
-  const copies = []
+  const copies: DeletePlan['copies'] = []
   for (const [copyId, kind] of await findCopies(db, ids, files)) {
     const copyFiles = await sessionFiles(db, [copyId])
     copies.push({
@@ -200,7 +226,7 @@ export async function planDelete(db: ClickHouseClient, sessionId: string, accoun
     all: arrayParam(all),
     copies: arrayParam(copies.map((copy) => copy.sessionId)),
   }
-  const [counts, titles, links] = await Promise.all([
+  const [counts, titles, links, continued] = await Promise.all([
     db.query(
       `SELECT (SELECT count() FROM ai.notes FINAL WHERE session_id IN {ids:Array(String)}) AS notes,
          (SELECT count() FROM ai.tag_links FINAL WHERE session_id IN {ids:Array(String)}) AS tags,
@@ -221,6 +247,11 @@ export async function planDelete(db: ClickHouseClient, sessionId: string, accoun
        GROUP BY child_id`,
       { params: { ...params, start: sessionId } },
     ),
+    db.query(
+      `SELECT DISTINCT parent_id FROM idb.links
+       WHERE kind = 'continuation' AND child_id IN {ids:Array(String)} AND parent_id NOT IN {ids:Array(String)}`,
+      { params },
+    ),
   ])
   const title = new Map(titles.rows.map((row) => [text(row, 'session_id'), text(row, 'meta_title')]))
   const count = counts.rows[0] ?? {}
@@ -234,6 +265,9 @@ export async function planDelete(db: ClickHouseClient, sessionId: string, accoun
     files: storedFiles(files),
     copies: copies.map((copy) => ({ ...copy, title: title.get(copy.sessionId) ?? '' })),
     threads: await findThreads(db, all, account),
+    continuedFrom: continued.rows
+      .map((row) => text(row, 'parent_id'))
+      .filter((id) => id && !copies.some((copy) => copy.sessionId === id)),
     parents: Object.fromEntries(
       links.rows.map((row) => [text(row, 'child_id'), (row.parents as string[] | undefined) ?? []]),
     ),
@@ -249,7 +283,8 @@ function storedFiles(files: readonly SessionFile[]): StoredFile[] {
  * The tombstone rows: one for each (session, host, file key).
  * - A file key is kept only when every stored line of the file belongs to the set. A resumed file that also holds a session that stays keeps `''`, so the collector still sends that session.
  */
-async function tombstones(db: ClickHouseClient, ids: readonly string[], files: readonly SessionFile[], now: number) {
+async function tombstones(db: ClickHouseClient, scope: DeleteScope, files: readonly SessionFile[], now: number) {
+  const { ids } = scope
   const keys = unique(files.map((file) => file.fileKey))
   const owned = new Set<string>()
   if (keys.length) {
@@ -269,7 +304,7 @@ async function tombstones(db: ClickHouseClient, ids: readonly string[], files: r
   }))
   const withFiles = new Set(files.map((file) => file.sessionId))
   for (const id of ids) if (!withFiles.has(id)) rows.push({ session_id: id, host: '', file_key: '' })
-  return rows.map((row) => ({ ...row, deleted_at: deletedAt, second_pass_at: secondPassAt }))
+  return rows.map((row) => ({ ...row, thread_ids: scope.threads, deleted_at: deletedAt, second_pass_at: secondPassAt }))
 }
 
 /** The tables of one pass, in order: `idb.raw_lines` first, then the derived `idb` tables, then `ai`, then `otel`. */
@@ -305,7 +340,9 @@ export function deleteStatements(scope: DeleteScope & { blobs: readonly string[]
       params: { blobs: arrayParam(scope.blobs) },
     })
   const threads = { ...ids, threads: arrayParam(scope.threads) }
-  const bySessionOrThread = 'session_id IN {ids:Array(String)} OR thread_id IN {threads:Array(String)}'
+  /** Ask also writes `thread_id` on the notes and tags that it puts on other sessions (`tools.ts`). Those rows stay: only the rows of the thread itself go. */
+  const bySessionOrThread =
+    "session_id IN {ids:Array(String)} OR (thread_id IN {threads:Array(String)} AND session_id = '')"
   statements.push(
     { table: 'ai.notes', where: bySessionOrThread, params: threads },
     { table: 'ai.tag_links', where: bySessionOrThread, params: threads },
@@ -328,16 +365,26 @@ export function deleteStatements(scope: DeleteScope & { blobs: readonly string[]
   return statements
 }
 
+/** The tables with an unfinished delete of this route ({@link ROUTE_MARK}). A pass starts no new delete on them. */
+async function busyTables(db: ClickHouseClient, tables: readonly string[]): Promise<Set<string>> {
+  const { rows } = await db.query(
+    `SELECT DISTINCT concat(database, '.', table) AS name FROM system.mutations
+     WHERE is_done = 0 AND concat(database, '.', table) IN {tables:Array(String)} AND position(command, {mark:String}) > 0`,
+    { params: { tables: arrayParam(tables), mark: ROUTE_TAG } },
+  )
+  return new Set(rows.map((row) => text(row, 'name')))
+}
+
 /**
  * One delete pass over every table of the scope. A timeout or a failure on one table does not stop the next table.
  * - The blob hashes and the stream run IDs are read first: the pass deletes the rows that name them.
+ * - A table with an unfinished delete of this route is skipped and comes back as pending. When that read fails, the pass starts no delete.
  */
 export async function runDeletes(
   db: ClickHouseClient,
   scope: DeleteScope,
   log: Pick<Console, 'error'>,
 ): Promise<{ pending: string[]; failed: string[] }> {
-  const started = Math.floor(Date.now() / 1000) - 1
   const params = { ids: arrayParam(scope.ids), threads: arrayParam(scope.threads) }
   const [blobs, runs] = await Promise.all([
     db.query(
@@ -354,33 +401,41 @@ export async function runDeletes(
     blobs: blobs.rows.map((row) => text(row, 'sha256')),
     runs: runs.rows.map((row) => text(row, 'run_id')),
   })
-  const timedOut: string[] = []
+  const tables = statements.map((statement) => statement.table)
+  let busy: Set<string>
+  try {
+    busy = await busyTables(db, tables)
+  } catch (error) {
+    log.error(
+      'Session delete: cannot read system.mutations. No delete started.',
+      error instanceof Error ? error.message : error,
+    )
+    return { pending: [], failed: tables }
+  }
+  const pending: string[] = []
   const failed: string[] = []
   for (const statement of statements) {
-    const outcome = await runStatement(db, statement, log)
-    if (outcome === StatementOutcome.Pending) timedOut.push(statement.table)
+    const outcome = busy.has(statement.table) ? StatementOutcome.Pending : await runStatement(db, statement, log)
+    if (outcome === StatementOutcome.Pending) pending.push(statement.table)
     if (outcome === StatementOutcome.Failed) failed.push(statement.table)
   }
-  if (timedOut.length === 0) return { pending: [], failed }
+  if (pending.length === 0) return { pending, failed }
   try {
-    const { rows } = await db.query(
-      `SELECT DISTINCT concat(database, '.', table) AS name FROM system.mutations
-       WHERE is_done = 0 AND concat(database, '.', table) IN {tables:Array(String)} AND create_time >= toDateTime({since:UInt32})`,
-      { params: { tables: arrayParam(timedOut), since: String(started) } },
-    )
-    return { pending: rows.map((row) => text(row, 'name')).sort(), failed }
-  } catch (error) {
-    log.error('Session delete: cannot read system.mutations.', error instanceof Error ? error.message : error)
-    return { pending: timedOut, failed }
+    return { pending: [...(await busyTables(db, pending))].sort(), failed }
+  } catch {
+    return { pending, failed }
   }
 }
 
 async function runStatement(db: ClickHouseClient, statement: DeleteStatement, log: Pick<Console, 'error'>) {
   try {
-    await db.command(`ALTER TABLE ${statement.table} DELETE WHERE ${statement.where} SETTINGS mutations_sync = 2`, {
-      params: statement.params,
-      timeoutMs: MUTATION_TIMEOUT_MS,
-    })
+    await db.command(
+      `ALTER TABLE ${statement.table} DELETE WHERE ${ROUTE_MARK} AND (${statement.where}) SETTINGS mutations_sync = 2`,
+      {
+        params: statement.params,
+        timeoutMs: MUTATION_TIMEOUT_MS,
+      },
+    )
     return StatementOutcome.Done
   } catch (error) {
     if (error instanceof ClickHouseError && error.code !== undefined && MISSING_CODES.has(error.code))
@@ -412,35 +467,56 @@ export async function deleteSession(
       'The copies of this session changed. Close the dialog and open it again.',
       HttpStatus.Conflict,
     )
-  const ids = unique([...plan.ids, ...input.copies.flatMap((id) => copies.get(id)?.ids ?? [])])
-  const files = await sessionFiles(db, ids)
-  const rows = await tombstones(db, ids, files, now)
+  const scope = {
+    ids: unique([...plan.ids, ...input.copies.flatMap((id) => copies.get(id)?.ids ?? [])]),
+    threads: unique(input.threads),
+  }
+  const files = await sessionFiles(db, scope.ids)
+  const rows = await tombstones(db, scope, files, now)
   await db.command(
-    `INSERT INTO idb.deleted_sessions (session_id, host, file_key, deleted_at, second_pass_at) FORMAT JSONEachRow\n${rows
+    `INSERT INTO idb.deleted_sessions (session_id, host, file_key, thread_ids, deleted_at, second_pass_at) FORMAT JSONEachRow\n${rows
       .map((row) => JSON.stringify(row))
       .join('\n')}\n`,
   )
-  const outcome = await runDeletes(db, { ids, threads: unique(input.threads) }, log)
-  return { sessions: ids.length, threads: unique(input.threads).length, files: storedFiles(files), ...outcome }
+  const outcome = await runDeletes(db, scope, log)
+  return { sessions: scope.ids.length, threads: scope.threads.length, files: storedFiles(files), ...outcome }
 }
 
 /**
  * The second pass of each delete whose `second_pass_at` has passed. The app runs it at start and once a minute (`explorer/lib/app.mjs`).
- * - It marks the rows done only when no table failed, so a failed pass runs again a minute later.
+ * - A pass with a pending or failed table runs again a minute later. After `maxTries` runs, the rows are done, and `not_done` keeps those tables.
+ * - Each run writes the rows again with the next `second_pass_tries` (`ReplacingMergeTree(updated_at)`).
  * Returns the number of sessions of the pass.
  */
-export async function runSecondPasses(db: ClickHouseClient, log: Pick<Console, 'error'>): Promise<number> {
+export async function runSecondPasses(
+  db: ClickHouseClient,
+  log: Pick<Console, 'error'>,
+  maxTries = SECOND_PASS_TRIES,
+): Promise<number> {
   const { rows } = await db.query(
-    `SELECT session_id, host, file_key, deleted_at, second_pass_at
+    `SELECT session_id, host, file_key, thread_ids, deleted_at, second_pass_at, second_pass_tries
      FROM idb.deleted_sessions FINAL WHERE second_pass_done = 0 AND second_pass_at <= now64(3)`,
   )
   const ids = unique(rows.map((row) => text(row, 'session_id')))
   if (ids.length === 0) return 0
-  const { failed } = await runDeletes(db, { ids, threads: [] }, log)
-  if (failed.length) return ids.length
-  const done = rows.map((row) => ({ ...row, second_pass_done: 1, updated_at: new Date().toISOString() }))
+  const threads = unique(rows.flatMap((row) => (row.thread_ids as string[] | undefined) ?? []))
+  const { pending, failed } = await runDeletes(db, { ids, threads }, log)
+  const notDone = unique([...pending, ...failed]).sort()
+  const updatedAt = new Date().toISOString()
+  const next = rows.map((row) => {
+    const tries = Number(row.second_pass_tries ?? 0) + 1
+    return {
+      ...row,
+      second_pass_tries: tries,
+      second_pass_done: notDone.length === 0 || tries >= maxTries ? 1 : 0,
+      not_done: notDone,
+      updated_at: updatedAt,
+    }
+  })
+  if (notDone.length && next.some((row) => row.second_pass_done === 1))
+    log.error(`Session delete: the second pass stopped after ${maxTries} runs. Not done: ${notDone.join(', ')}.`)
   await db.command(
-    `INSERT INTO idb.deleted_sessions (session_id, host, file_key, deleted_at, second_pass_at, second_pass_done, updated_at) FORMAT JSONEachRow\n${done
+    `INSERT INTO idb.deleted_sessions (session_id, host, file_key, thread_ids, deleted_at, second_pass_at, second_pass_tries, second_pass_done, not_done, updated_at) FORMAT JSONEachRow\n${next
       .map((row) => JSON.stringify(row))
       .join('\n')}\n`,
   )
