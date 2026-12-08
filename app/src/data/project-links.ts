@@ -157,6 +157,16 @@ export function projectPath(project: string): string {
   return `${PROJECTS_ROUTE}/${encodeURIComponent(project === ProjectKey.None ? ProjectKey.NonePath : project)}`
 }
 
+/** The `name` search value of the project page. The "no project" row uses {@link ProjectKey.NonePath}, because an empty value drops the key. */
+export const projectParam = (project: string): string => (project === ProjectKey.None ? ProjectKey.NonePath : project)
+
+/** The item of the project page for a `name` value, or undefined. A hidden project gives undefined too: it must read as a project that does not exist. */
+export function projectForParam(list: ProjectList, name: string): ProjectItem | undefined {
+  const project = name === ProjectKey.NonePath ? ProjectKey.None : name
+  const item = list.projects.find((entry) => entry.project === project)
+  return item?.hidden ? undefined : item
+}
+
 export const fetchProjects = (signal?: AbortSignal): Promise<ProjectList> =>
   fetchJson(PROJECTS_ROUTE, projectListSchema, signal ? { signal } : {})
 

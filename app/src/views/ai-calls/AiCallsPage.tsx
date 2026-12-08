@@ -339,6 +339,53 @@ function HistoryRow({ row, labelFor }: { row: AiCallRow; labelFor: LabelFor }) {
   )
 }
 
+/** The call table of the call log and of the project page. `captionId` names the scroll region. */
+export function CallsTable({
+  rows,
+  labelFor,
+  captionId,
+  caption = 'AI call history, newest first',
+}: {
+  rows: readonly AiCallRow[]
+  labelFor: LabelFor
+  captionId: string
+  caption?: string
+}) {
+  return (
+    <div className="result-table ai-calls-table" data-list="">
+      <div className="result-table-scroll" role="region" aria-labelledby={captionId} tabIndex={0}>
+        <table>
+          <caption id={captionId} className="visually-hidden">
+            {caption}
+          </caption>
+          <thead>
+            <tr>
+              <th scope="col">Time</th>
+              <th scope="col">Feature</th>
+              <th scope="col">Trigger</th>
+              <th scope="col">Subject</th>
+              <th scope="col">Model</th>
+              <th scope="col" className="num">
+                Duration
+              </th>
+              <th scope="col" className="num">
+                Tokens
+              </th>
+              <th scope="col">Status</th>
+              <th scope="col">Error</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <HistoryRow key={row.call_id} row={row} labelFor={labelFor} />
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
 /** The call log, newest first, with a filter for the feature and for the status. "Show more" loads the next page. */
 function CallHistory({ labelFor }: { labelFor: LabelFor }) {
   const [feature, setFeature] = useState<AiFeature | ''>('')
@@ -396,37 +443,7 @@ function CallHistory({ labelFor }: { labelFor: LabelFor }) {
       ) : rows.length === 0 ? (
         <p className="ai-calls-empty">No AI call matches the filters.</p>
       ) : (
-        <div className="result-table ai-calls-table" data-list="">
-          <div className="result-table-scroll" role="region" aria-labelledby={captionId} tabIndex={0}>
-            <table>
-              <caption id={captionId} className="visually-hidden">
-                AI call history, newest first
-              </caption>
-              <thead>
-                <tr>
-                  <th scope="col">Time</th>
-                  <th scope="col">Feature</th>
-                  <th scope="col">Trigger</th>
-                  <th scope="col">Subject</th>
-                  <th scope="col">Model</th>
-                  <th scope="col" className="num">
-                    Duration
-                  </th>
-                  <th scope="col" className="num">
-                    Tokens
-                  </th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Error</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <HistoryRow key={row.call_id} row={row} labelFor={labelFor} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <CallsTable rows={rows} labelFor={labelFor} captionId={captionId} />
       )}
       {history.hasNextPage ? (
         <button
