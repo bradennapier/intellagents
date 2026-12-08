@@ -10,10 +10,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useEffect, useId, useRef, useState } from 'react'
 import { type AiCallLive, AiCallState, AiCallTrigger } from '../../../shared/ai-calls'
-import { PROJECT_SUMMARIES_OWNER_ONLY, type ProjectSummaryStatus, SummaryNeed } from '../../../shared/ai-jobs'
+import { PROJECT_SUMMARIES_OWNER_ONLY, SummaryNeed } from '../../../shared/ai-jobs'
 import { AiFeature } from '../../../shared/providers'
 import { aiCallKeys, fetchLiveCalls, LIVE_REFRESH_MS, stopCalls } from '../../data/ai-calls'
-import { fetchSummaryStatus, startSummaryBatch, summaryStatusKey } from '../../data/project-jobs'
+import { countMissedSummaries, fetchSummaryStatus, startSummaryBatch, summaryStatusKey } from '../../data/project-jobs'
 import { projectKeys, projectLabel } from '../../data/project-links'
 import { announce } from '../../shell/announce'
 
@@ -45,23 +45,25 @@ export function ProjectSummariesSettings() {
   const [notice, setNotice] = useState('')
   const [missed, setMissed] = useState(0)
   const wasActive = useRef(false)
-  const batchProjects = useRef(new Set<string>())
+  const batchCalls = useRef(new Set<string>())
 
   /**
    * The batch ended: the list shows the projects that still need a summary, and the Projects pages show the new text.
-   * - A project of the batch that is still in the list got no new summary: its item failed or was stopped. The notice counts them and links to the AI calls page.
+   * - An item of the batch whose call log row is not done wrote no summary: it failed, timed out or was stopped. The notice counts them and links to the AI calls page.
    */
   useEffect(() => {
-    for (const item of live.data?.calls.filter(isBatchItem) ?? []) batchProjects.current.add(item.project)
+    for (const item of live.data?.calls.filter(isBatchItem) ?? []) batchCalls.current.add(item.call_id)
     if (wasActive.current && !batchActive) {
-      const done = [...batchProjects.current]
-      batchProjects.current = new Set()
+      const calls = batchCalls.current
+      batchCalls.current = new Set()
       void client.invalidateQueries({ queryKey: projectKeys.all })
-      void client.invalidateQueries({ queryKey: summaryStatusKey }).then(() => {
-        const after = client.getQueryData<ProjectSummaryStatus>(summaryStatusKey)
-        setMissed(done.filter((project) => after?.projects.some((item) => item.project === project)).length)
-        setNotice('The batch ended.')
-      })
+      void client.invalidateQueries({ queryKey: summaryStatusKey })
+      void countMissedSummaries(calls)
+        .catch(() => 0)
+        .then((count) => {
+          setMissed(count)
+          setNotice('The batch ended.')
+        })
     }
     wasActive.current = batchActive
   }, [batchActive, client, live.data])
