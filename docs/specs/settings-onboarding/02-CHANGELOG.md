@@ -79,3 +79,10 @@ One line for each decision, newest last.
 - M5 build: a `*` row with `inherit` means the app defaults (`missing`, `off`, `off`), so `migrate` rewrites no row. The `*` row refuses `inherit` and a model. Project summaries use only the model of the feature "Project summaries".
 - M5 build: the jobs read as `reader`, so a hidden project gets no new title, summary or hook analysis. A hook version is new when `ai.hook_analyses` has no row for it. The job takes at most 30 versions in each run, and does not try a failed analysis again. "Analyze again" on the Hooks tab still does.
 - M5 build: `migrate` also applies the files numbered 100 and up (`[0-9][0-9][0-9]-*.sql`), for `101-ai-jobs.sql`. M4 needs the same glob for `100-discovery.sql`. The first job run comes 10 minutes after the app starts.
+- M5 review fixes (a fresh reviewer read the branch):
+  - P1: each model choice resolves before the candidate query. A project whose model does not resolve is `off` in that run, so its sessions do not take the 30 places of each run. The log gets 1 warning for each such model.
+  - P1: the hook facts hold only the sources of projects with hook analysis on. Two projects with the same hook share one version, so the facts of one project held the folder of the other.
+  - P2: a 429, a 5xx, a timeout, no answer, or a key or model that the provider refuses writes no attempt, and the run calls that provider no more. A 400 or an answer that does not parse or fit the schema still writes a failed attempt.
+  - P2: the notes list of Saved and of the command palette leaves out the job notes (IDs that start with `job-`). The session page, the Sessions list and `idb.session_meta_preferred` still show them.
+  - P2: `POST /api/ai/hooks/analyze` answers 403 when a version has no source in a project with hook analysis on. It reads the sources as `reader`, so a hidden project gives none.
+  - P3: the hook job leaves out a version with no `idb.hooks` row, so such versions do not take the places of other versions in each run.

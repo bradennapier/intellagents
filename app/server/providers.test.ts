@@ -256,6 +256,8 @@ describe('the provider routes', () => {
   it('runs hook analysis only with its assigned model', async () => {
     const db = new FakeDatabase()
     db.queryResult = result([])
+    /** The version has a source in a project with hook analysis on, so the route passes its 403 check. */
+    db.results.set('SELECT DISTINCT version_id FROM idb.hook_sources', result([{ version_id: 'a'.repeat(64) }]))
     vi.spyOn(clickhouse, 'createClients').mockReturnValue(db.clients)
     const body = { versionIds: ['a'.repeat(64)] }
     const unset = await call(HOOK_ANALYZE_PATH, HttpMethod.Post, body)

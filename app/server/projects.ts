@@ -75,6 +75,21 @@ function aiColumns(input: ProjectAiInput, stored: SettingsRow | undefined): Pick
 /** ClickHouse `UNKNOWN_TABLE`: `ai.project_summaries` does not exist before `migrate` applies `101-ai-jobs.sql`. */
 const UNKNOWN_TABLE = 60
 
+/** The AI job settings of each `ai.projects` row that is not deleted, the `*` row too. The AI jobs and the hook analysis route read them. */
+export async function readProjectAi(reader: ClickHouseClient): Promise<Map<string, ProjectAi>> {
+  const result = await reader.query(
+    `SELECT project, ai_titles, ai_summaries, ai_model_provider, ai_model, hook_analysis FROM ${AiTable.Projects} FINAL WHERE deleted = 0`,
+  )
+  return new Map(result.rows.map((row) => [String(row.project), aiOf(aiRowSchema.parse(row))]))
+}
+const aiRowSchema = settingsRowSchema.pick({
+  ai_titles: true,
+  ai_summaries: true,
+  ai_model_provider: true,
+  ai_model: true,
+  hook_analysis: true,
+})
+
 /** True when a row stores a repository or ticket setting. */
 const hasLinkSettings = (row: SettingsRow): boolean =>
   row.repo_url !== '' || row.ticket_prefixes.length > 0 || row.ticket_url !== ''

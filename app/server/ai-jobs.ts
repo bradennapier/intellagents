@@ -5,7 +5,7 @@
  *   A job with no model does not run.
  * - Reads go as `reader`, so the row filters of hidden projects also apply to the jobs: a hidden project gets no new title or summary.
  * <agent>
- * - An attempt is an `ai.notes` row with the fixed ID `job-title-<session>` or `job-summary-<session>`. A failed attempt is the same row with `deleted = 1`, so no reader shows it and the job does not try that session again.
+ * - An attempt is an `ai.notes` row with the fixed ID `job-title-<session>` or `job-summary-<session>` (`attemptNoteId`). A failed call that a retry cannot fix writes the same row with `deleted = 1`, so no reader shows it and the job does not try that session again. A temporary failure writes nothing (`temporaryFailure`).
  * - Model text and transcript text never go to the log. The log gets IDs and error codes only.
  * </agent>
  * @packageDocumentation
@@ -14,6 +14,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { chat, type AnyTextAdapter } from '@tanstack/ai'
 import { z } from 'zod'
 import {
+  attemptNoteId,
   defaultsAiInputSchema,
   effectiveAi,
   JobSwitch,
@@ -34,9 +35,9 @@ import { accountId, isInstallOwner } from './account'
 import { type ClickHouseClient, createClickHouseClient, createClients, type QueryRow } from './clickhouse'
 import { AiTable, DatabaseUser, HttpMethod, HttpStatus, type ServerConfig } from './constants'
 import { jsonResponse, RequestError } from './errors'
-import { analyzeHookVersions } from './hooks'
+import { analyzeHookVersions, type HookSourceRule, hookSourceRule, SOURCE_ON_SQL, sourceRuleParams } from './hooks'
 import { resolveModel } from './models'
-import { aiOf, projectFromPath, ProjectStore } from './projects'
+import { projectFromPath, ProjectStore, readProjectAi } from './projects'
 import { featureModels, providerConnections } from './providers'
 import { arrayParam } from './session-delete'
 import { nextTimestamp, type AiStore } from './store'
@@ -124,26 +125,6 @@ export function cleanSummary(text: string, sentences = 2, chars = 400): string {
   return summary.length <= chars ? summary : `${summary.slice(0, chars - 1).trimEnd()}…`
 }
 
-/** The fixed `ai.notes` ID of a job attempt. One per session and kind, so an attempt is never repeated. */
-export const attemptNoteId = (kind: typeof NoteKind.Title | typeof NoteKind.Summary, sessionId: string): string =>
-  `job-${kind}-${sessionId}`
-
-/** The `ai.projects` rows that are not deleted, with their AI job settings. */
-async function projectAiRows(reader: ClickHouseClient): Promise<Map<string, ProjectAi>> {
-  const result = await reader.query(
-    `SELECT project, ai_titles, ai_summaries, ai_model_provider, ai_model, hook_analysis FROM ${AiTable.Projects} FINAL WHERE deleted = 0`,
-    { settings: JOB_READ },
-  )
-  return new Map(result.rows.map((row) => [String(row.project), aiOf(projectAiRowSchema.parse(row))]))
-}
-const projectAiRowSchema = z.object({
-  ai_titles: z.enum(TitleMode),
-  ai_summaries: z.enum(JobSwitch),
-  ai_model_provider: z.string(),
-  ai_model: z.string(),
-  hook_analysis: z.enum(JobSwitch),
-})
-
 /** The mode of each project with a row, and of the other projects, for one job. The `*` key is always there, so no list is empty. */
 export interface JobModes<T extends string> {
   projects: string[]
@@ -154,10 +135,12 @@ export interface JobModes<T extends string> {
 /**
  * The title and summary modes in effect, and the model of each project.
  * - A project with no model, its own or the feature model, gets `off`: its job does not run.
+ * - `usable` false for a model (its provider is gone, or its model list fails): each project of that model gets `off` in this run, so its sessions do not hold the places of other projects in {@link CANDIDATES_SQL}.
  */
 export function noteModes(
   rows: ReadonlyMap<string, ProjectAi>,
   feature: ModelChoice | null,
+  usable: (choice: ModelChoice) => boolean = () => true,
 ): { titles: JobModes<TitleMode>; summaries: JobModes<JobSwitch>; models: Map<string, ModelChoice | null> } {
   const defaults = resolvedDefaults(rows.get(ProjectKey.Defaults))
   const titles: JobModes<TitleMode> = {
@@ -171,18 +154,19 @@ export function noteModes(
     fallback: JobSwitch.Off,
   }
   const models = new Map<string, ModelChoice | null>([[ProjectKey.Defaults, feature]])
-  if (feature) {
+  if (feature && usable(feature)) {
     titles.fallback = defaults.ai_titles
     summaries.fallback = defaults.ai_summaries
   }
   for (const [project, own] of rows) {
     if (project === ProjectKey.Defaults) continue
     const model = notesModel(own, feature)
+    const runs = model !== null && usable(model)
     const effective = effectiveAi(own, defaults)
     titles.projects.push(project)
-    titles.modes.push(model ? effective.ai_titles : TitleMode.Off)
+    titles.modes.push(runs ? effective.ai_titles : TitleMode.Off)
     summaries.projects.push(project)
-    summaries.modes.push(model ? effective.ai_summaries : JobSwitch.Off)
+    summaries.modes.push(runs ? effective.ai_summaries : JobSwitch.Off)
     models.set(project, model)
   }
   return { titles, summaries, models }
@@ -249,13 +233,50 @@ async function structuredCall<T extends z.ZodType>(
       debug: false,
       abortController,
     })) as z.infer<T>
+  } catch (error) {
+    if (abortController.signal.aborted) throw Object.assign(new Error('The model call timed out.'), { code: 'timeout' })
+    throw error
   } finally {
     clearTimeout(timer)
   }
 }
 
 const errorCode = (error: unknown): string =>
-  error && typeof error === 'object' && 'code' in error ? String(error.code).slice(0, 80) : ''
+  error && typeof error === 'object' && 'code' in error && error.code !== undefined && error.code !== null
+    ? String(error.code).slice(0, 80)
+    : ''
+
+/** Error codes of a provider that a later call can pass: a limit, an overload, a server error, a key or a model that the owner can fix. */
+const TEMPORARY_CODES = new Set([
+  'aborted',
+  'timeout',
+  'rate_limit_exceeded',
+  'rate_limit_error',
+  'overloaded_error',
+  'api_error',
+  'server_error',
+  'insufficient_quota',
+  'authentication_error',
+  'permission_error',
+  'not_found_error',
+  'model_not_found',
+  'invalid_api_key',
+])
+
+/**
+ * True when a later call of the same session can work, so the job writes no attempt and stops calling that provider in this run.
+ * - Temporary: no code (no answer), a timeout, HTTP 401, 403, 404, 408, 429 and 5xx, and {@link TEMPORARY_CODES}.
+ * - Else (for example HTTP 400, or an answer that does not parse or does not fit the schema): the content of the session causes it, so the job writes a failed attempt.
+ */
+export function temporaryFailure(error: unknown): boolean {
+  const code = errorCode(error)
+  if (!code) return true
+  if (/^\d{3}$/.test(code)) {
+    const status = Number(code)
+    return status >= 500 || [401, 403, 404, 408, 429].includes(status)
+  }
+  return TEMPORARY_CODES.has(code)
+}
 
 async function eachAtOnce<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
   let next = 0
@@ -294,13 +315,50 @@ function noteRows(
   ]
 }
 
+/** The key of one model choice. A model ID can hold any character, so JSON. */
+const choiceKey = (choice: ModelChoice): string => JSON.stringify([choice.provider, choice.model])
+
 /**
- * One run of the title and summary job. Returns the number of sessions that it tried.
- * - A model that does not resolve skips its sessions in this run, with no attempt row, so a provider that is down costs no attempt.
+ * The adapter of each model choice that the project rows and the feature use. A choice that does not resolve is not in the map.
+ * - The log gets 1 warning for each such choice: its provider ID and the error code.
+ */
+async function resolveChoices(
+  deps: JobDeps,
+  rows: ReadonlyMap<string, ProjectAi>,
+  feature: ModelChoice | null,
+): Promise<Map<string, JobModel>> {
+  const choices = new Map<string, ModelChoice>()
+  for (const choice of [feature, ...[...rows.values()].map((row) => row.ai_model)])
+    if (choice) choices.set(choiceKey(choice), choice)
+  const resolved = new Map<string, JobModel>()
+  await Promise.all(
+    [...choices].map(async ([key, choice]) => {
+      try {
+        resolved.set(key, await deps.model(choice))
+      } catch (error) {
+        deps.log.warn(
+          'AI jobs: a model did not resolve. Its projects get no title or summary in this run.',
+          choice.provider,
+          errorCode(error),
+        )
+      }
+    }),
+  )
+  return resolved
+}
+
+/**
+ * One run of the title and summary job. Returns the number of sessions with a written attempt.
+ * - Each model choice resolves before the candidate query. The projects of a model that does not resolve are `off` in this run ({@link noteModes}).
+ * - A temporary failure ({@link temporaryFailure}) writes no attempt, and the run calls that provider no more.
  */
 export async function runSessionNotes(deps: JobDeps): Promise<number> {
   const feature = (await deps.features())[AiFeature.SessionNotes]
-  const { titles, summaries, models } = noteModes(await projectAiRows(deps.reader), feature)
+  const rows = await readProjectAi(deps.reader)
+  const wanted = noteModes(rows, feature)
+  if (!isOn(wanted.titles, TitleMode.Off) && !isOn(wanted.summaries, JobSwitch.Off)) return 0
+  const resolved = await resolveChoices(deps, rows, feature)
+  const { titles, summaries, models } = noteModes(rows, feature, (choice) => resolved.has(choiceKey(choice)))
   if (!isOn(titles, TitleMode.Off) && !isOn(summaries, JobSwitch.Off)) return 0
   const candidates = (
     await deps.telemetry.query(CANDIDATES_SQL, {
@@ -326,23 +384,13 @@ export async function runSessionNotes(deps: JobDeps): Promise<number> {
       return [input.session_id, input]
     }),
   )
-  const resolved = new Map<string, Promise<JobModel>>()
-  const modelOf = (choice: ModelChoice) => {
-    const key = JSON.stringify([choice.provider, choice.model])
-    if (!resolved.has(key)) resolved.set(key, deps.model(choice))
-    return resolved.get(key)!
-  }
+  /** The providers that failed for a temporary reason in this run. */
+  const stopped = new Set<string>()
   let tried = 0
   await eachAtOnce(candidates, NOTE_CALLS_AT_ONCE, async (candidate) => {
     const choice = models.has(candidate.project) ? models.get(candidate.project) : feature
-    if (!choice) return
-    let model: JobModel
-    try {
-      model = await modelOf(choice)
-    } catch (error) {
-      deps.log.warn('AI jobs: a model did not resolve.', choice.provider, errorCode(error))
-      return
-    }
+    const model = choice && resolved.get(choiceKey(choice))
+    if (!choice || !model || stopped.has(choice.provider)) return
     const kinds = { title: candidate.want_title === 1, summary: candidate.want_summary === 1 }
     const input = inputs.get(candidate.session_id)
     const prompts = (input?.prompts ?? []).map(redactText)
@@ -358,6 +406,12 @@ export async function runSessionNotes(deps: JobDeps): Promise<number> {
           notesOutputSchema,
         )
       } catch (error) {
+        if (temporaryFailure(error)) {
+          if (!stopped.has(choice.provider))
+            deps.log.warn('AI jobs: a provider failed. The run calls it no more.', choice.provider, errorCode(error))
+          stopped.add(choice.provider)
+          return
+        }
         deps.log.warn('AI jobs: a session title call failed.', candidate.session_id, errorCode(error))
       }
     tried += 1
@@ -367,50 +421,32 @@ export async function runSessionNotes(deps: JobDeps): Promise<number> {
 }
 
 /**
- * The hook versions to analyze: active sources in a project with hook analysis `on`, and no row in `ai.hook_analyses` (a new version).
- * - A source with no folder is a global hook: it follows the `*` row. Else `idb_project_of('', folder)` gives its project, as the row filter does.
+ * The hook versions to analyze: active sources that the {@link HookSourceRule} of the project settings allows, a row in `idb.hooks`, and no row in `ai.hook_analyses` (a new version).
+ * - A version with no `idb.hooks` row has no facts, so it is left out: it would come back in each run and hold a place of another version.
  */
 export const HOOK_VERSIONS_SQL = `SELECT DISTINCT version_id FROM idb.hook_sources FINAL
-WHERE active = 1 AND version_id != ''
-  AND if(folder = '', {fallback:String}, transform(idb_project_of('', folder), {projects:Array(String)}, {modes:Array(String)}, {fallback:String})) = 'on'
+WHERE active = 1 AND version_id != '' AND ${SOURCE_ON_SQL}
+  AND version_id IN (SELECT version_id FROM idb.hooks)
   AND version_id NOT IN (SELECT version_id FROM ai.hook_analyses)
 ORDER BY version_id
 LIMIT ${HOOK_VERSIONS_PER_RUN}`
 
-/** The hook analysis mode of each project with a row, and of the other projects and the global hooks. */
-export function hookModes(rows: ReadonlyMap<string, ProjectAi>): JobModes<JobSwitch> {
-  const defaults = resolvedDefaults(rows.get(ProjectKey.Defaults))
-  const modes: JobModes<JobSwitch> = {
-    projects: [ProjectKey.Defaults],
-    modes: [defaults.hook_analysis],
-    fallback: defaults.hook_analysis,
-  }
-  for (const [project, own] of rows) {
-    if (project === ProjectKey.Defaults) continue
-    modes.projects.push(project)
-    modes.modes.push(effectiveAi(own, defaults).hook_analysis)
-  }
-  return modes
-}
-
 /**
  * One run of the hook analysis job. Returns the number of versions that it sent to {@link analyzeHookVersions}.
  * - `startedByOwner: true`: the job runs for the owner, so the owner's setting "Send hook script text to the model" decides. `analyzeHookVersions` reads that setting.
+ * - `sources`: the facts hold only the sources of projects with hook analysis on. Two projects with the same hook share one version.
  */
 export async function runHookAnalysis(deps: JobDeps): Promise<number> {
   const choice = (await deps.features())[AiFeature.HookAnalysis]
   if (!choice) return 0
-  const modes = hookModes(await projectAiRows(deps.reader))
-  if (!isOn(modes, JobSwitch.Off)) return 0
+  const sources = hookSourceRule(await readProjectAi(deps.reader))
+  if (!isOn(sources, JobSwitch.Off)) return 0
   const versionIds = (
-    await deps.telemetry.query(HOOK_VERSIONS_SQL, {
-      params: { projects: arrayParam(modes.projects), modes: arrayParam(modes.modes), fallback: modes.fallback },
-      settings: JOB_READ,
-    })
+    await deps.telemetry.query(HOOK_VERSIONS_SQL, { params: sourceRuleParams(sources), settings: JOB_READ })
   ).rows.map((row) => String(row.version_id))
   if (!versionIds.length) return 0
   await analyzeHookVersions(
-    { versionIds, startedByOwner: true },
+    { versionIds, startedByOwner: true, sources },
     {
       reader: deps.reader,
       telemetry: deps.telemetry,

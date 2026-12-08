@@ -4,6 +4,7 @@
  * @packageDocumentation
  */
 import { z } from 'zod'
+import type { NoteKind } from './contract'
 import { type ModelChoice, modelChoiceSchema } from './providers'
 
 /** The session title job of a project (`ai.projects.ai_titles`). */
@@ -102,6 +103,16 @@ export function effectiveAi(own: ProjectAi | undefined, defaults: ProjectAi): Pr
 /** The model of the titles and summaries of a project: its own model, else the feature model. `null`: the job skips the project. */
 export const notesModel = (own: ProjectAi | undefined, feature: ModelChoice | null): ModelChoice | null =>
   own?.ai_model ?? feature
+
+/**
+ * The start of the `ai.notes` ID of each note of the title and summary job.
+ * - The notes list of Saved and of the command palette leaves these notes out (`app/server/store.ts` `listNotes`). Session titles and summaries still show them.
+ */
+export const JOB_NOTE_PREFIX = 'job-'
+
+/** The fixed `ai.notes` ID of a job attempt: one for each session and kind, so an attempt is never repeated. */
+export const attemptNoteId = (kind: typeof NoteKind.Title | typeof NoteKind.Summary, sessionId: string): string =>
+  `${JOB_NOTE_PREFIX}${kind}-${sessionId}`
 
 /** The newest project summary (`ai.project_summaries`). */
 export const projectSummarySchema = z.object({

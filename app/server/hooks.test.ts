@@ -71,6 +71,8 @@ function fakeDb(options: { stored?: QueryRow[]; scriptText?: string; status?: st
                   script_text: options.scriptText ?? 'prettier "$1"',
                 },
               ]
+      else if (sql.includes('SELECT DISTINCT version_id FROM idb.hook_sources'))
+        rows = [...(opts?.params?.ids ?? '').matchAll(/'([0-9a-f]{64})'/g)].map((match) => ({ version_id: match[1] }))
       else if (sql.includes('FROM idb.hook_sources'))
         rows = [
           {

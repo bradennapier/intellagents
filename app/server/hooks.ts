@@ -25,10 +25,14 @@ import {
   runRuleOf,
   ScriptStatus,
 } from '../shared/hook-analysis'
+import { effectiveAi, JobSwitch, type ProjectAi, resolvedDefaults } from '../shared/ai-jobs'
+import { ProjectKey } from '../shared/contract'
 import { accountId, isInstallOwner } from './account'
 import { QuerySettings, type ClickHouseClient, type QueryRow } from './clickhouse'
 import { AiTable, HttpMethod, HttpStatus } from './constants'
 import { jsonResponse, RequestError } from './errors'
+import { readProjectAi } from './projects'
+import { arrayParam } from './session-delete'
 import { nextTimestamp } from './store'
 
 /** A model call that runs longer is aborted, so it frees its slot. */
@@ -37,6 +41,46 @@ export const HOOK_MODEL_TIMEOUT_MS = 120_000
 export const HOOK_CALLS_AT_ONCE = 2
 /** A failed analysis runs again on a view after this time, with no `force`. */
 export const FAILED_RETRY_MS = 60 * 60 * 1000
+
+/** The 403 message of an analyze request for a hook version with no source in a project with hook analysis on. */
+export const HOOK_ANALYSIS_OFF =
+  'Hook analysis is off for the projects of this hook. An owner can turn it on in the Hooks tab.'
+
+/**
+ * The hook sources that may go to the model: the sources in a project with hook analysis `on` (spec settings-onboarding M5).
+ * - A source with no folder is a global hook: it follows the `*` row. Else `idb_project_of('', folder)` gives its project, as the row filter of `idb.hook_sources` does.
+ * - `projects` always holds `*`, so no list parameter is empty.
+ */
+export interface HookSourceRule {
+  projects: string[]
+  modes: JobSwitch[]
+  fallback: JobSwitch
+}
+
+/** The SQL condition of a {@link HookSourceRule} on `idb.hook_sources`, with the parameters of {@link sourceRuleParams}. */
+export const SOURCE_ON_SQL = `if(folder = '', {fallback:String}, transform(idb_project_of('', folder), {projects:Array(String)}, {modes:Array(String)}, {fallback:String})) = 'on'`
+
+export const sourceRuleParams = (rule: HookSourceRule): Record<string, string> => ({
+  projects: arrayParam(rule.projects),
+  modes: arrayParam(rule.modes),
+  fallback: rule.fallback,
+})
+
+/** The {@link HookSourceRule} of the stored project settings ({@link readProjectAi}). */
+export function hookSourceRule(rows: ReadonlyMap<string, ProjectAi>): HookSourceRule {
+  const defaults = resolvedDefaults(rows.get(ProjectKey.Defaults))
+  const rule: HookSourceRule = {
+    projects: [ProjectKey.Defaults],
+    modes: [defaults.hook_analysis],
+    fallback: defaults.hook_analysis,
+  }
+  for (const [project, own] of rows) {
+    if (project === ProjectKey.Defaults) continue
+    rule.projects.push(project)
+    rule.modes.push(effectiveAi(own, defaults).hook_analysis)
+  }
+  return rule
+}
 
 /** The model of one analyze request: its catalog id and its adapter. */
 export interface HookModel {
@@ -149,12 +193,14 @@ async function readStored(reader: ClickHouseClient, ids: string[]): Promise<Map<
 /**
  * The facts of one hook version, or null when `idb.hooks` has no such version.
  * - The script text goes in only when `sendScriptText` is on and the status is stored.
+ * - `rule`: only the sources that it allows. A source of a project with hook analysis off never goes to the model.
  * - Runs: every host, the same agent and event, and the command or one of its expanded forms. No output text.
  */
 export async function readFacts(
   telemetry: ClickHouseClient,
   versionId: string,
   sendScriptText: boolean,
+  rule?: HookSourceRule,
 ): Promise<HookFacts | null> {
   const params = { version: versionId }
   const hook = (
@@ -168,8 +214,9 @@ export async function readFacts(
   const sources = (
     await telemetry.query(
       `SELECT source_kind, source_label, source_path, folder, script_path, expanded_command FROM idb.hook_sources FINAL
-       WHERE version_id = {version:String} AND active = 1 ORDER BY source_kind, folder, source_path LIMIT 50`,
-      { params, settings: QuerySettings.State },
+       WHERE version_id = {version:String} AND active = 1${rule ? ` AND ${SOURCE_ON_SQL}` : ''}
+       ORDER BY source_kind, folder, source_path LIMIT 50`,
+      { params: { ...params, ...(rule && sourceRuleParams(rule)) }, settings: QuerySettings.State },
     )
   ).rows
   const agent = text(hook.agent)
@@ -255,6 +302,8 @@ export async function analyzeHookVersions(
      * - The server sets it after the strict parse of the request body, so a client cannot send it.
      */
     startedByOwner?: boolean | undefined
+    /** The sources that may go to the model ({@link readFacts}). */
+    sources?: HookSourceRule | undefined
   },
   deps: HookAnalysisDeps,
 ): Promise<AnalyzeResponse> {
@@ -265,7 +314,7 @@ export async function analyzeHookVersions(
   const runModel = deps.runModel ?? runHookModel
 
   async function analyze(versionId: string): Promise<AnalyzeResponse['results'][number]> {
-    const facts = await readFacts(deps.telemetry, versionId, sendScriptText)
+    const facts = await readFacts(deps.telemetry, versionId, sendScriptText, input.sources)
     if (!facts) return { versionId, status: HookAnalysisStatus.Missing }
     const outcome = await inSlot(async () => {
       const abort = new AbortController()
@@ -335,10 +384,20 @@ export async function analyzeHookVersions(
   return { results }
 }
 
+/** The requested versions with an active source that `rule` allows. Read as `reader`, so a hidden project gives no source. */
+async function versionsInRule(telemetry: ClickHouseClient, ids: string[], rule: HookSourceRule): Promise<Set<string>> {
+  const result = await telemetry.query(
+    `SELECT DISTINCT version_id FROM idb.hook_sources FINAL WHERE active = 1 AND version_id IN {ids:Array(String)} AND ${SOURCE_ON_SQL}`,
+    { params: { ids: arrayParam(ids), ...sourceRuleParams(rule) }, settings: QuerySettings.State },
+  )
+  return new Set(result.rows.map((row) => text(row.version_id)))
+}
+
 /**
  * Routes `GET` and `PUT` {@link HOOK_SETTINGS_PATH} and `POST` {@link HOOK_ANALYZE_PATH}. Returns false for another path.
  * - `PUT` and `POST` need a signed-in account (`accountId`), like every write of this module.
  * - `PUT` also needs an owner account ({@link isInstallOwner}). Another account gets 403 and nothing is written.
+ * - `POST` answers 403 ({@link HOOK_ANALYSIS_OFF}) when a version has no source in a project with hook analysis on, and it sends only such sources.
  */
 export async function handleHooks(
   req: IncomingMessage,
@@ -367,7 +426,12 @@ export async function handleHooks(
     if (ctx.method !== HttpMethod.Post)
       throw new RequestError('Use POST to analyze hooks.', HttpStatus.MethodNotAllowed)
     accountId(req)
-    const input = { ...analyzeRequestSchema.parse(ctx.body), startedByOwner: isInstallOwner(req) }
+    const request = analyzeRequestSchema.parse(ctx.body)
+    const sources = hookSourceRule(await readProjectAi(deps.reader))
+    const allowed = await versionsInRule(deps.telemetry, request.versionIds, sources)
+    if (request.versionIds.some((id) => !allowed.has(id)))
+      throw new RequestError(HOOK_ANALYSIS_OFF, HttpStatus.Forbidden)
+    const input = { ...request, startedByOwner: isInstallOwner(req), sources }
     jsonResponse(res, await analyzeHookVersions(input, { ...deps, log: ctx.log }))
     return true
   }

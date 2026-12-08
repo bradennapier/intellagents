@@ -1,9 +1,10 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   AI_JOB_DEFAULTS,
+  attemptNoteId,
   defaultsAiInputSchema,
   JobSwitch,
   NO_SESSIONS_FOR_SUMMARY,
@@ -14,21 +15,21 @@ import {
 import { ProjectKey } from '../shared/contract'
 import { AiFeature, type FeatureModels, type ModelChoice, NO_FEATURE_MODELS, ProviderKind } from '../shared/providers'
 import {
-  attemptNoteId,
   cleanSummary,
   cleanTitle,
   handleProjectJobs,
-  hookModes,
   type JobDeps,
   noteModes,
   runHookAnalysis,
   runSessionNotes,
   SESSIONS_PER_RUN,
+  temporaryFailure,
   TITLE_MAX,
   writeProjectSummary,
 } from './ai-jobs'
 import { type ClickHouseClient, createClickHouseClient } from './clickhouse'
-import { HttpMethod, HttpStatus } from './constants'
+import { DatabaseUser, HttpMethod, HttpStatus } from './constants'
+import { handleHooks, HOOK_ANALYSIS_OFF, hookSourceRule } from './hooks'
 import { resolveModel } from './models'
 import { ProjectStore } from './projects'
 import { AiStore, nextTimestamp } from './store'
@@ -81,13 +82,33 @@ describe('the modes of each job', () => {
     expect(feature.models.get('titles-off')).toEqual(choice('fake-notes'))
   })
 
+  it('turns off the projects of a model that does not resolve, and the fallback when the feature model does not', () => {
+    const rows = new Map([
+      ['broken', row({ ai_model: choice('gone-model') })],
+      ['works', row({ ai_titles: TitleMode.All })],
+    ])
+    const usable = (model: ModelChoice) => model.model !== 'gone-model'
+    const modes = noteModes(rows, choice('fake-notes'), usable)
+    expect(modes.titles.modes[modes.titles.projects.indexOf('broken')]).toBe(TitleMode.Off)
+    expect(modes.titles.modes[modes.titles.projects.indexOf('works')]).toBe(TitleMode.All)
+    expect(noteModes(rows, choice('gone-model'), usable).titles.fallback).toBe(TitleMode.Off)
+  })
+
   it('makes global hooks follow the * row', () => {
-    const modes = hookModes(new Map([['shop', row({ hook_analysis: JobSwitch.On })]]))
-    expect(modes.fallback).toBe(JobSwitch.Off)
-    expect(modes.modes[modes.projects.indexOf('shop')]).toBe(JobSwitch.On)
-    expect(hookModes(new Map([[ProjectKey.Defaults, row({ hook_analysis: JobSwitch.On })]])).fallback).toBe(
+    const rule = hookSourceRule(new Map([['shop', row({ hook_analysis: JobSwitch.On })]]))
+    expect(rule.fallback).toBe(JobSwitch.Off)
+    expect(rule.modes[rule.projects.indexOf('shop')]).toBe(JobSwitch.On)
+    expect(hookSourceRule(new Map([[ProjectKey.Defaults, row({ hook_analysis: JobSwitch.On })]])).fallback).toBe(
       JobSwitch.On,
     )
+  })
+
+  it('writes an attempt only for a failure that a later call cannot pass', () => {
+    const failure = (code?: string | number) => Object.assign(new Error('x'), code === undefined ? {} : { code })
+    for (const code of [undefined, '429', 429, '500', '503', '401', 'timeout', 'aborted', 'rate_limit_exceeded'])
+      expect(temporaryFailure(failure(code)), String(code)).toBe(true)
+    for (const code of ['400', 'structured-output-validation-failed', 'structured-output-parse-failed', 'parse-error'])
+      expect(temporaryFailure(failure(code)), code).toBe(false)
   })
 
   it('refuses inherit and a model in the defaults', () => {
@@ -144,6 +165,8 @@ describe('the project job routes', () => {
  */
 async function fakeModelServer() {
   const requests: { model: string; content: string; schema: string[] }[] = []
+  /** True: each title call gets 429, as from a provider at its rate limit. */
+  let limited = false
   const server: Server = createServer(async (req, res) => {
     const json = { 'Content-Type': 'application/json' }
     if (req.method === 'GET')
@@ -163,6 +186,10 @@ async function fakeModelServer() {
       .map((message) => message.content)
       .join('\n')
     requests.push({ model: body.model, content, schema })
+    if (schema.includes('title') && limited)
+      return void res
+        .writeHead(429, { ...json, 'retry-after-ms': '1' })
+        .end(JSON.stringify({ error: { message: 'fake limit' } }))
     if (schema.includes('title') && content.includes('FAIL-MODEL'))
       return void res.writeHead(400, json).end(JSON.stringify({ error: { message: 'fake failure' } }))
     const marker = /m5-[0-9a-f]{8}-[a-z0-9-]+/.exec(content)?.[0] ?? 'session'
@@ -205,6 +232,9 @@ async function fakeModelServer() {
   }
   return {
     requests,
+    limit: (on: boolean) => {
+      limited = on
+    },
     model: async (model: ModelChoice) => {
       const { info, adapter } = await resolveModel(model, [connection])
       return { id: info.id, adapter }
@@ -231,6 +261,9 @@ describe.skipIf(!TEST_URL)('AI jobs on ClickHouse', () => {
     empty: name('empty'),
     hooksOn: name('hooks-on'),
     hooksOff: name('hooks-off'),
+    limited: name('limited'),
+    shareOn: name('share-on'),
+    shareOff: name('share-off'),
   }
   const S = {
     untitled: name('untitled'),
@@ -480,5 +513,185 @@ describe.skipIf(!TEST_URL)('AI jobs on ClickHouse', () => {
       message: NO_SESSIONS_FOR_SUMMARY,
       status: HttpStatus.Conflict,
     })
+  })
+
+  it('gives no place to the sessions of a project whose model does not resolve, and warns once', async () => {
+    const broken = name('broken')
+    const other = name('other-session')
+    const brokenSessions = Array.from({ length: SESSIONS_PER_RUN + 1 }, (_, index) => name(`broken-${index}`))
+    await insert('idb.parts', [
+      ...brokenSessions.flatMap((id, index) => session(id, broken, 40 + index)),
+      ...session(other, P.missing, 200),
+    ])
+    await setAi(broken, { ai_titles: TitleMode.Missing, ai_model: { provider: 'gone', model: 'gone-model' } })
+    const warn = vi.fn()
+    try {
+      await runSessionNotes({ ...deps, log: { warn } })
+      expect(await notes([other])).toHaveLength(1)
+      expect(await notes(brokenSessions)).toEqual([])
+      expect(warn.mock.calls.filter((call) => call[1] === 'gone')).toHaveLength(1)
+    } finally {
+      await setAi(broken, { ai_titles: TitleMode.Off, ai_model: null })
+    }
+  })
+
+  it('writes no attempt after a rate limit, calls that provider no more in the run, and titles the sessions later', async () => {
+    const limitedSessions = Array.from({ length: 4 }, (_, index) => name(`limited-${index}`))
+    await insert(
+      'idb.parts',
+      limitedSessions.flatMap((id, index) => session(id, P.limited, 50 + index)),
+    )
+    await setAi(P.limited, { ai_titles: TitleMode.Missing })
+    const calls = model.requests.length
+    model.limit(true)
+    try {
+      expect(await runSessionNotes(deps)).toBe(0)
+    } finally {
+      model.limit(false)
+    }
+    const asked = new Set(
+      model.requests.slice(calls).flatMap((request) => limitedSessions.filter((id) => request.content.includes(id))),
+    )
+    expect(asked.size).toBeLessThanOrEqual(2)
+    expect(await notes(limitedSessions)).toEqual([])
+    await runSessionNotes(deps)
+    expect(await notes(limitedSessions)).toHaveLength(limitedSessions.length)
+  })
+
+  it('sends no source of a project with hook analysis off, and leaves out versions with no idb.hooks row', async () => {
+    const hook = (version: string) => ({
+      version_id: version,
+      hook_id: `hook-${version}`,
+      agent: 'claude-code',
+      event: 'Stop',
+      command: 'lint.sh',
+      handler: '{}',
+      script_status: 'stored',
+      script_bytes: 4,
+      script_text: 'echo',
+    })
+    const source = (version: string, project: string, file = 'settings') => ({
+      host: 'm5-laptop',
+      agent: 'claude-code',
+      source_kind: 'project',
+      source_path: `/home/test/projects/${project}/.claude/${file}.json`,
+      folder: `/home/test/projects/${project}`,
+      hook_id: `hook-${version}`,
+      version_id: version,
+      event: 'Stop',
+      command: 'lint.sh',
+      active: 1,
+    })
+    const shared = name('hv-m-shared')
+    const real = name('hv-z-real')
+    const noRow = Array.from({ length: 30 }, (_, index) => name(`hv-a-${String(index).padStart(2, '0')}`))
+    await insert('idb.hooks', [hook(shared), hook(real)])
+    await insert('idb.hook_sources', [
+      source(shared, P.shareOn),
+      source(shared, P.shareOff),
+      source(real, P.shareOn),
+      ...noRow.map((version, index) => source(version, P.shareOn, `settings-${index}`)),
+    ])
+    await setAi(P.shareOn, { hook_analysis: JobSwitch.On })
+    await setAi(P.shareOff, { hook_analysis: JobSwitch.Off })
+    const calls = model.requests.length
+    await runHookAnalysis(deps)
+    const sent = model.requests
+      .slice(calls)
+      .map((request) => request.content)
+      .join('\n')
+    expect(sent).toContain(`/home/test/projects/${P.shareOn}`)
+    expect(sent).not.toContain(`/home/test/projects/${P.shareOff}`)
+    const analyzed = await rows(
+      `SELECT version_id FROM ai.hook_analyses FINAL WHERE version_id IN {ids:Array(String)} ORDER BY version_id`,
+      { ids: `['${shared}','${real}','${noRow[0]}']` },
+    )
+    expect(analyzed.map((item) => item.version_id)).toEqual([shared, real])
+  })
+
+  it('answers 403 to an analyze request for a version with hook analysis off or in a hidden project', async () => {
+    const hex = (part: string) => createHash('sha256').update(name(part)).digest('hex')
+    const versions = { off: hex('route-off'), on: hex('route-on'), hidden: hex('route-hidden') }
+    const projectOf = { off: name('route-off'), on: name('route-on'), hidden: name('route-hidden') }
+    await insert(
+      'idb.hooks',
+      Object.values(versions).map((version) => ({
+        version_id: version,
+        hook_id: `hook-${version}`,
+        agent: 'claude-code',
+        event: 'Stop',
+        command: 'route.sh',
+        handler: '{}',
+        script_status: 'none',
+      })),
+    )
+    await insert(
+      'idb.hook_sources',
+      (['off', 'on', 'hidden'] as const).map((key) => ({
+        host: 'm5-laptop',
+        agent: 'claude-code',
+        source_kind: 'project',
+        source_path: `/home/test/projects/${projectOf[key]}/.claude/settings.json`,
+        folder: `/home/test/projects/${projectOf[key]}`,
+        hook_id: `hook-${versions[key]}`,
+        version_id: versions[key],
+        event: 'Stop',
+        command: 'route.sh',
+        active: 1,
+      })),
+    )
+    await setAi(projectOf.off, { hook_analysis: JobSwitch.Off })
+    await setAi(projectOf.on, { hook_analysis: JobSwitch.On })
+    await projects.put(projectOf.hidden, { hidden: true }, { hook_analysis: JobSwitch.On })
+    const owner = { headers: {}, explorerAccountId: 'owner', explorerInstallOwner: true } as unknown as IncomingMessage
+    const answer = { status: 0, body: '' }
+    const res = {
+      writeHead: (status: number) => (answer.status = status),
+      end: (body: string) => (answer.body = body),
+    } as unknown as ServerResponse
+    const analyze = (telemetry: ClickHouseClient, version: string) =>
+      handleHooks(
+        owner,
+        res,
+        { pathname: '/api/ai/hooks/analyze', method: HttpMethod.Post, body: { versionIds: [version] }, log: console },
+        { reader: admin, telemetry, agent: admin, model: () => model.model(choice('fake-hooks')) },
+      )
+    try {
+      await expect(analyze(admin, versions.off)).rejects.toMatchObject({
+        status: HttpStatus.Forbidden,
+        message: HOOK_ANALYSIS_OFF,
+      })
+      await analyze(admin, versions.on)
+      expect(JSON.parse(answer.body)).toMatchObject({ results: [{ versionId: versions.on, status: 'done' }] })
+      const readerPassword = process.env.IDB_READER_PASSWORD
+      if (process.env.CLICKHOUSE_URL && readerPassword) {
+        const reader = createClickHouseClient({
+          url: process.env.CLICKHOUSE_URL,
+          user: DatabaseUser.Reader,
+          password: readerPassword,
+        })
+        await expect(analyze(reader, versions.hidden)).rejects.toMatchObject({ status: HttpStatus.Forbidden })
+      }
+    } finally {
+      await projects.put(projectOf.hidden, { hidden: false }, { hook_analysis: JobSwitch.Off })
+      await setAi(projectOf.on, { hook_analysis: JobSwitch.Off })
+    }
+  })
+
+  it('leaves the job notes out of the notes list, and keeps them in the notes of one session', async () => {
+    /** The server leaves out the job notes. This reader then keeps the notes of this run only, because other tests store other notes. */
+    const ownRows: ClickHouseClient = {
+      ...admin,
+      query: async (sql, options) => {
+        const answer = await admin.query(sql, options)
+        const rows = answer.rows.filter((row) => String(row.session_id).includes(run))
+        return { ...answer, rows, rowCount: rows.length }
+      },
+    }
+    const all = await new AiStore({ reader: ownRows, agent: admin }).listNotes()
+    expect(all.length).toBeGreaterThan(0)
+    expect(all.some((note) => note.noteId.startsWith('job-'))).toBe(false)
+    expect(all.some((note) => note.sessionId === S.ask)).toBe(true)
+    expect((await store.listNotes(S.allT3)).map((note) => note.noteId)).toContain(attemptNoteId('summary', S.allT3))
   })
 })
