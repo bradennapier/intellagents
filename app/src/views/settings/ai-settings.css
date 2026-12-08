@@ -158,3 +158,19 @@
 .ai-provider-form [role='alert'] {
   color: var(--error);
 }
+
+/* The Test button of an AI feature and its result. An empty live region leaves the flow, as in .ai-detect. */
+.ai-test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+.ai-test p:empty {
+  position: absolute;
+}
+
+.ai-settings .ai-test [role='alert'] {
+  color: var(--error);
+}

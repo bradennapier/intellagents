@@ -47,7 +47,7 @@ export const AI_CALLS_AT_ONCE = 2
 export const FORMAT_ERROR = 'The reply did not match the required format.'
 
 /** The structured output codes of `@tanstack/ai` (`activities/chat/index.js`). */
-const FORMAT_CODES = new Set([
+export const FORMAT_CODES = new Set([
   'structured-output-parse-failed',
   'structured-output-validation-failed',
   'structured-output-missing-result',
