@@ -18,7 +18,8 @@ import {
 import type { ModelInfo } from '../../shared/contract'
 import { announce } from '../shell/announce'
 import { ConnectorSettings } from './ConnectorSettings'
-import { choiceOf, isChoice, ModelPicker } from './components/ModelPicker'
+import { ModelPicker } from './components/ModelPicker'
+import { isChoice } from './model-choice'
 import type { ExplorerAccount } from '../data/account'
 
 interface ChatSettingsProps {
@@ -221,7 +222,7 @@ function SettingsDialog({
               label="Default model"
               description={
                 draft.defaultModel && models.length && !selectedModel
-                  ? 'Your previous model is unavailable. Ask now uses the server default.'
+                  ? 'This model is not available now. Ask sends nothing until you choose another model or the server default.'
                   : undefined
               }
             >
@@ -231,7 +232,7 @@ function SettingsDialog({
                 {...(draft.defaultModel && models.length && !selectedModel ? { describedBy: `${id}-model-help` } : {})}
                 disabled={!defaultModel}
                 models={models}
-                value={selectedModel ? choiceOf(selectedModel) : null}
+                value={draft.defaultModel}
                 emptyLabel={defaultModel ? `Server default · ${defaultModel.label}` : 'Model list unavailable'}
                 onChange={(choice) => {
                   setDraft({ ...draft, defaultModel: choice })

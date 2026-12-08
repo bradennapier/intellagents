@@ -2,16 +2,7 @@ import { useId } from 'react'
 import type { ModelInfo } from '../../../shared/contract'
 import type { ModelChoice } from '../../../shared/providers'
 import { ModelMark } from '../../shell/agents/AgentMarks'
-
-/** The `<option>` value of a model choice. JSON, because a model ID can hold any character. */
-export const choiceKey = (choice: ModelChoice): string => JSON.stringify([choice.provider, choice.model])
-
-/** The choice of a catalog model. */
-export const choiceOf = (model: ModelInfo): ModelChoice => ({ provider: model.providerId, model: model.id })
-
-/** True when `model` is the model of `choice`. */
-export const isChoice = (model: ModelInfo, choice: ModelChoice | null | undefined): boolean =>
-  !!choice && model.providerId === choice.provider && model.id === choice.model
+import { choiceKey, choiceOf, isChoice } from '../model-choice'
 
 /** The look of the picker in the Ask composer. A Settings field passes its own classes. */
 const COMPOSER_CLASSES =

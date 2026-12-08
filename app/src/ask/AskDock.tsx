@@ -23,7 +23,8 @@ import { AskShortcuts } from './AskShortcuts'
 import { startersFor } from './starters'
 import { ChatSettingsButton } from './ChatSettings'
 import { useChatPreferences } from './chatSettingsStore'
-import { choiceOf, isChoice, ModelPicker } from './components/ModelPicker'
+import { ModelPicker } from './components/ModelPicker'
+import { askModel, choiceOf } from './model-choice'
 import { Thread } from './components/Thread'
 import { SchemaBrowserButton } from './SchemaBrowserButton'
 import { QueryHistoryButton } from './QueryHistory'
@@ -168,10 +169,12 @@ function ReadyDock({
       ? 'The model providers have no chat models available.'
       : undefined
   const { preferences, updatePreferences, storageError } = saved
-  const current =
-    models.find((item) => isChoice(item, preferences.defaultModel) && !item.unavailableReason) ??
-    models.find((item) => !item.unavailableReason)
+  const current = askModel(models, preferences.defaultModel)
   const model = useMemo(() => current && choiceOf(current), [current])
+  const modelGone =
+    catalogLoaded && !!preferences.defaultModel && !current
+      ? 'Your Ask model is not available now. Ask sends nothing until you choose a model.'
+      : undefined
   const [threadId, setThreadId] = useState<string | undefined>(() =>
     ask ? threadOf(ask) : demo ? DEMO_THREAD_ID : loadDockThread(),
   )
@@ -351,9 +354,9 @@ function ReadyDock({
         </aside>
         <div className="ask-dock-chat" inert={threadsOpen && !sideBySide}>
           {storageError && <p role="alert">{storageError}</p>}
-          {error ? (
+          {error || modelGone ? (
             <p role="alert" className="border-b bg-destructive/10 px-4 py-2 text-md text-destructive">
-              {error}
+              {error ?? modelGone}
             </p>
           ) : null}
           <div className="ask-chat-pane">
@@ -365,7 +368,7 @@ function ReadyDock({
                   <ModelPicker
                     disabled={saved.saving}
                     models={models}
-                    value={model}
+                    value={model ?? (catalogLoaded ? preferences.defaultModel : undefined)}
                     onChange={(defaultModel) => updatePreferences({ ...preferences, defaultModel })}
                   />
                   <ChatSettingsButton
