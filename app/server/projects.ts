@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import {
+  IngestMode,
   PROJECT_NAME_MAX,
   type ProjectAgent,
   type ProjectHost,
@@ -39,6 +40,8 @@ const settingsRowSchema = z.object({
   ai_model_provider: z.string().default(''),
   ai_model: z.string().default(''),
   hook_analysis: z.enum(JobSwitch).default(JobSwitch.Inherit),
+  /** The default keeps a row of a server from before the ingest column (`stack/sql/100-discovery.sql`) valid. */
+  ingest: z.enum(IngestMode).default(IngestMode.Inherit),
   deleted: z.number(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -94,11 +97,17 @@ const aiRowSchema = settingsRowSchema.pick({
 const hasLinkSettings = (row: SettingsRow): boolean =>
   row.repo_url !== '' || row.ticket_prefixes.length > 0 || row.ticket_url !== ''
 
-/** True when a row stores an alias, the hidden state or an AI job setting. "Use the defaults" (`ProjectStore.remove`) keeps these. */
+/**
+ * True when a row stores an alias, the hidden state, an own ingest choice or an AI job setting. "Use the defaults"
+ * (`ProjectStore.remove`) keeps these.
+ */
 const hasDisplaySettings = (row: SettingsRow): boolean =>
-  row.alias !== '' || row.hidden === 1 || JSON.stringify(aiOf(row)) !== JSON.stringify(INHERIT_AI)
+  row.alias !== '' ||
+  row.hidden === 1 ||
+  row.ingest !== IngestMode.Inherit ||
+  JSON.stringify(aiOf(row)) !== JSON.stringify(INHERIT_AI)
 
-/** True when "Use the defaults" has something to remove: a row with link settings, or a row with no alias and no hidden state. */
+/** True when "Use the defaults" has something to remove: a row with link settings, or a row with none of {@link hasDisplaySettings}. */
 const isConfigured = (row: SettingsRow | undefined): boolean =>
   row !== undefined && (hasLinkSettings(row) || !hasDisplaySettings(row))
 
@@ -321,6 +330,7 @@ function itemOf(
     hidden: own?.hidden === 1,
     ai: aiOf(own),
     summary: own?.hidden === 1 ? null : summary,
+    ingest: own?.ingest ?? IngestMode.Inherit,
     effective: {
       repo_url: repoUrl || detectedUrl,
       ticket_prefixes: prefixes.length ? prefixes : defaults.ticket_prefixes,
@@ -415,6 +425,7 @@ export class ProjectStore {
             alias: '',
             hidden: 0,
             ...aiColumns({}, undefined),
+            ingest: (await this.newestRow(project))?.ingest ?? IngestMode.Off,
             deleted: 0,
             created_at: '',
             updated_at: '',
@@ -459,6 +470,8 @@ export class ProjectStore {
         ticket_url: input.ticket_url ?? stored?.ticket_url ?? '',
         alias: input.alias ?? stored?.alias ?? '',
         hidden: input.hidden === undefined ? (stored?.hidden ?? 0) : Number(input.hidden),
+        ingest:
+          input.ingest ?? stored?.ingest ?? (project === ProjectKey.Defaults ? IngestMode.Off : IngestMode.Inherit),
         deleted: 0,
         created_at: stored?.created_at ?? now,
         updated_at: now,

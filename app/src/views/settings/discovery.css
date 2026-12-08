@@ -1,0 +1,159 @@
+/*
+ * The discovery list (DiscoveryRows.tsx): the Settings "Projects" card and step 2 of the setup dialog.
+ * - The list is its own size container, so a row stacks its parts in a narrow card or dialog, not by the viewport width.
+ */
+.discovery-all {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.discovery-all small,
+.discovery-note,
+.discovery-facts {
+  color: var(--fg-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+}
+
+.discovery-note {
+  margin: 0;
+}
+
+.discovery-scans {
+  display: grid;
+  gap: var(--space-1_5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.discovery-scans li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1_5) var(--space-3);
+  align-items: center;
+  font-size: var(--text-sm);
+}
+
+/* A themed bar: Chrome draws the native fill in its own color. The fill rules of WebKit and Firefox must stay apart. */
+.discovery-scans progress {
+  flex: 1 1 8rem;
+  appearance: none;
+  block-size: 0.5rem;
+  border: 0 solid;
+  border-radius: 1e5px;
+  overflow: clip;
+  background: var(--border-strong);
+}
+
+.discovery-scans progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.discovery-scans progress::-webkit-progress-value {
+  border-radius: 1e5px;
+  background: var(--accent);
+  transition: inline-size var(--duration-base);
+}
+
+.discovery-scans progress::-moz-progress-bar {
+  border-radius: 1e5px;
+  background: var(--accent);
+}
+
+.discovery-list {
+  container: discovery-list / inline-size;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.discovery-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: var(--space-1_5) var(--space-3);
+  padding-block: var(--space-3);
+  border-block-start: 1px solid var(--border);
+  min-inline-size: 0;
+}
+
+.discovery-row-head {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(7rem, 12rem) max-content;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+}
+
+.discovery-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discovery-alias {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: var(--control-h-sm);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.discovery-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.discovery-programs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1_5) var(--space-3);
+}
+
+.discovery-programs span {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.discovery-programs .agent-mark {
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+.discovery-actions {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: start;
+  justify-content: flex-end;
+}
+
+@container discovery-list (inline-size < 30rem) {
+  .discovery-row-head {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+
+  .discovery-alias {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .discovery-actions {
+    grid-column: 1 / -1;
+    grid-row: auto;
+  }
+}

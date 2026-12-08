@@ -86,3 +86,13 @@ One line for each decision, newest last.
   - P2: the notes list of Saved and of the command palette leaves out the job notes (IDs that start with `job-`). The session page, the Sessions list and `idb.session_meta_preferred` still show them.
   - P2: `POST /api/ai/hooks/analyze` answers 403 when a version has no source in a project with hook analysis on. It reads the sources as `reader`, so a hidden project gives none.
   - P3: the hook job leaves out a version with no `idb.hooks` row, so such versions do not take the places of other versions in each run.
+- M4 build decisions:
+  - `migrate` applies each `stack/sql/[0-9][0-9][0-9]-*.sql` file. Reason: the earlier pattern `0[1-9][0-9]` skipped `100-discovery.sql`. M5 needs the same pattern for `101-ai-jobs.sql`.
+  - `100-discovery.sql` writes the one-time default in SQL. The marker comes from the `*` row that the same run wrote, so the marker and the row always agree.
+  - `idb.discovery_scans` has one more column, `updated_at`, as the version of its `ReplacingMergeTree`.
+  - A Workflow journal file has no `cwd` in its lines. It follows the folder of its main session file.
+  - The failure rule of the rules read sends no transcript, metadata, hook or media in that sweep, as the M6 rule does.
+  - A project switch that matches "Ingest all" stores `inherit`. Reason: a later change of "Ingest all" then applies to that project too.
+  - `idb reconcile` reports the files of a folder that is off as ok. Reason: the sweep never sends them, so they are no gap.
+  - The "Skip setup" confirmation uses the spec text when no project is on. Else it names the projects that the collectors send.
+  - Step 3 shows the M2 feature models only. The defaults of the M5 jobs come with M5.

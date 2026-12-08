@@ -494,6 +494,11 @@ class State:
         # Media capture (ship_media): each attachment record to send, and the hash of each blob the hub has. sent: MediaQueue.
         self.db.execute('CREATE TABLE IF NOT EXISTS media (record_key TEXT PRIMARY KEY, record TEXT NOT NULL, sent INTEGER NOT NULL DEFAULT 0)')
         self.db.execute('CREATE TABLE IF NOT EXISTS blobs (sha256 TEXT PRIMARY KEY)')
+        # Discovery (discover): what the first lines of each file give, read once. head_size: the size at that read, for a file with no cwd yet.
+        self.db.execute('CREATE TABLE IF NOT EXISTS discovery (file_key TEXT PRIMARY KEY, cwd TEXT NOT NULL, repo TEXT NOT NULL, '
+                        'session_id TEXT NOT NULL, first_ts TEXT NOT NULL, head_size INTEGER NOT NULL)')
+        # The folders whose ingest rule was on at the last clean sweep. A folder that is on now and not here gets one full-history pass.
+        self.db.execute('CREATE TABLE IF NOT EXISTS ingest_on (cwd TEXT PRIMARY KEY)')
         # Media errors of this run that did not stop transcript capture (ship_file, queue_media_history). The sweep reports the first.
         self.media_errors = []
 
@@ -567,6 +572,194 @@ class DeletedList:
 
     def skips(self, *session_ids, file_key=''):
         return bool(file_key and file_key in self.keys) or any(sid and sid in self.sessions for sid in session_ids)
+
+
+# ---------- discovery and ingest rules (stack/sql/100-discovery.sql, spec settings-onboarding M4) ----------
+
+RULES_SQL = 'SELECT cwd, ingest FROM idb.ingest_rules(host = {host:String}) FORMAT JSONEachRow'
+DISCOVERY_COLUMNS = ('host', 'harness', 'cwd', 'repo', 'files', 'bytes', 'first_ts', 'last_ts', 'scanned_at')
+SCAN_COLUMNS = ('host', 'started_at', 'done_at', 'files_total', 'files_seen')
+DISCOVERY_PROGRESS = 5  # seconds. While discover reads new files, it sends the folder rows so far and a scan row this often.
+HEAD_LINES = 50  # discover reads at most this many lines of a new file to find its cwd
+HEAD_BYTES = 1 << 20
+NO_TIME = '1970-01-01 00:00:00.000'
+SCAN_KEY = json.dumps(['discovery-scan'])  # the meta row that says a scan row was sent once
+
+
+def post_discovery(table, columns, rows, password, url=None):
+    """Insert rows into idb.discovered or idb.discovery_scans. The same insert as post_media, under its own name for the tests."""
+    post_media(table, columns, rows, password, url)
+
+
+def missing_on_server(failure):
+    """True for the HTTP error of a server with no object of this collector version (DELETED_MISSING_CODES)."""
+    return (failure.headers.get('X-ClickHouse-Exception-Code') if failure.headers else None) in DELETED_MISSING_CODES
+
+
+def fetch_rules(host, password, url=None):
+    """{cwd: 'on' or 'off'} of each discovered folder of this host, as the ingest user. None when the server has no
+    idb.ingest_rules (a server before M4): the collector then sends all, as before. Raises for any other failure."""
+    query = urllib.parse.urlencode({'query': RULES_SQL, 'param_host': host})
+    req = urllib.request.Request(f'{url or db_url()}/?{query}', headers={'Authorization': basic_auth(password)})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as response:
+            rows = [json.loads(raw) for raw in response.read().decode().splitlines() if raw]
+    except urllib.error.HTTPError as failure:
+        if missing_on_server(failure):
+            return None
+        raise
+    return {row['cwd']: row['ingest'] for row in rows}
+
+
+def read_head(harness, profile, path):
+    """(cwd, repo, session id, first time) from the first lines of a transcript file, with the context rules of ship_file."""
+    ctx, first_ts = {}, ''
+    if harness == ANTIGRAVITY:
+        antigravity_context(path, ctx, path.stat().st_mtime)
+    elif harness == 'claude-code':
+        ctx.update(claude_subagent_meta(path) or {})
+    kind = claude_file(path)[0] if harness == 'claude-code' else None
+    used = 0
+    for index, (_start, raw) in enumerate(open_lines(path, 0)):
+        used += len(raw)
+        try:
+            obj = json.loads(raw)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            obj = None
+        if harness == 'codex':
+            codex_row(obj or {}, ctx)
+        elif harness == PI:
+            pi_row(obj or {}, ctx, path)
+        elif harness == 'claude-code':
+            claude_row(obj or {}, ctx, path, profile, kind)
+        first_ts = first_ts or (to_ch_time(obj.get(LINE_TIME_KEY.get(harness, 'timestamp'))) if isinstance(obj, dict) else '')
+        if (ctx.get('cwd') and first_ts) or index + 1 >= HEAD_LINES or used >= HEAD_BYTES:
+            break
+    cwd = ctx.get('cwd') or ''
+    if not cwd and kind not in (None, ClaudeFile.MAIN):
+        # A Workflow journal has no cwd in its lines: it follows the folder of its main session file, <project>/<session>.jsonl.
+        folders = path.parts[:-1]
+        main = Path(*folders[:folders.index('subagents')]).with_suffix('.jsonl')
+        cwd = read_head(harness, profile, main)[0] if main.is_file() else ''
+    session = ctx.get('session_id') or (path.stem if kind == ClaudeFile.MAIN else '')
+    return cwd, parse_remote(ctx['repo_url']) if ctx.get('repo_url') else repo_for(cwd), session, first_ts
+
+
+def discover(state, host, password, files, post=None, clock=time.monotonic):
+    """Find the folder of every transcript file, and send one idb.discovered row for each harness and folder with the totals of all
+    its files. files: the (harness, profile, path, file_key) items of iter_files with no age limit. Returns the number of folder rows sent.
+    - The first lines of a file are read once (read_head), and kept in the discovery table. A file with no cwd is read again when its
+      size changes. The rows of files that no longer exist leave the table.
+    - Only changed folder rows are sent: the meta table holds their digests. A folder with no file left gets one row with files = 0.
+    - While new files are read, the folder rows so far and a row of idb.discovery_scans go out each DISCOVERY_PROGRESS seconds, so
+      the setup dialog shows the list grow. A sweep with no new file sends no scan row, except the first one.
+    - Raises the error of a failed insert."""
+    post = post or post_discovery
+    known = {row[0]: row[1:] for row in state.db.execute('SELECT file_key, cwd, repo, session_id, first_ts, head_size FROM discovery')}
+    found = []
+    for harness, profile, path, file_key in files:
+        try:
+            stat = path.stat()
+        except OSError:
+            continue  # removed during the scan
+        found.append((harness, profile, path, file_key, stat.st_size, mtime_time(path)))
+    todo = [item for item in found if item[3] not in known or (not known[item[3]][0] and known[item[3]][4] != item[4])]
+    sent_rows = {key: digest for key, digest in state.db.execute(
+        "SELECT record_key, digest FROM meta WHERE record_key LIKE '[\"discovered\"%'")}
+    started = to_ch_time(now_utc().isoformat(timespec='milliseconds'))
+    scan_needed = bool(todo) or not state.db.execute('SELECT 1 FROM meta WHERE record_key = ?', (SCAN_KEY,)).fetchone()
+
+    def send(seen, done):
+        folders = {}
+        for harness, _profile, _path, file_key, size, mtime in found:
+            if file_key not in known:
+                continue
+            cwd, repo, _session, first_ts, _head = known[file_key]
+            row = folders.setdefault((harness, cwd), {'files': 0, 'bytes': 0, 'first_ts': '', 'last_ts': '', 'repo': ''})
+            row['files'] += 1
+            row['bytes'] += size
+            row['first_ts'] = min(filter(None, (row['first_ts'], first_ts or mtime)))
+            if mtime >= row['last_ts']:
+                row['last_ts'], row['repo'] = mtime, repo or row['repo']
+        if done:
+            for key in sent_rows:
+                _kind, harness, cwd = json.loads(key)
+                if (harness, cwd) not in folders and sent_rows[key] != 'gone':
+                    folders[(harness, cwd)] = None
+        now = to_ch_time(now_utc().isoformat(timespec='milliseconds'))
+        rows, digests = [], {}
+        for (harness, cwd), totals in sorted(folders.items()):
+            key = json.dumps(['discovered', harness, cwd])
+            digest = 'gone' if totals is None else hashlib.sha256(json.dumps(totals, sort_keys=True).encode()).hexdigest()
+            if sent_rows.get(key) != digest:
+                totals = totals or {'files': 0, 'bytes': 0, 'first_ts': NO_TIME, 'last_ts': NO_TIME, 'repo': ''}
+                rows.append({'host': host, 'harness': harness, 'cwd': cwd, 'scanned_at': now, **totals})
+                digests[key] = digest
+        if rows:
+            post('discovered', DISCOVERY_COLUMNS, rows, password)
+            sent[0] += len(rows)
+        if scan_needed:
+            post('discovery_scans', SCAN_COLUMNS, [{'host': host, 'started_at': started, 'done_at': now if done else NO_TIME,
+                                                    'files_total': len(found), 'files_seen': seen}], password)
+        for key, digest in digests.items():
+            state.db.execute('INSERT OR REPLACE INTO meta VALUES (?, ?)', (key, digest))
+            sent_rows[key] = digest
+        if done and scan_needed:
+            state.db.execute('INSERT OR REPLACE INTO meta VALUES (?, ?)', (SCAN_KEY, 'sent'))
+        state.db.commit()
+
+    last, sent = clock(), [0]
+    if todo and scan_needed:
+        send(len(found) - len(todo), False)
+    for index, (harness, profile, path, file_key, size, _mtime) in enumerate(todo):
+        try:
+            cwd, repo, session, first_ts = read_head(harness, profile, path)
+        except Exception:  # noqa: BLE001 — an unreadable file counts with no folder; the sweep reports its error when it ships
+            cwd, repo, session, first_ts = '', '', '', ''
+        known[file_key] = (cwd, repo, session, first_ts, size)
+        state.db.execute('INSERT OR REPLACE INTO discovery VALUES (?, ?, ?, ?, ?, ?)', (file_key, cwd, repo, session, first_ts, size))
+        if clock() - last >= DISCOVERY_PROGRESS:
+            send(len(found) - len(todo) + index + 1, False)
+            last = clock()
+    state.db.commit()
+    send(len(found), True)
+    present = {item[3] for item in found}
+    state.db.executemany('DELETE FROM discovery WHERE file_key = ?', [(key,) for key in known if key not in present])
+    state.db.commit()
+    return sent[0]
+
+
+class IngestRules:
+    """The ingest choice of each folder of this computer (idb.ingest_rules), and the folder of each file and session (discover).
+    - rules None: a server before M4, or a sweep with no rules read. Everything is on, as before.
+    - A file, a session or a hook source ships only when its folder is on. A folder with no rule is off: discover sends its row
+      before the rules are read, so only a failed discovery insert leaves a folder with no rule.
+    - A session with no known folder is off: a metadata record of it waits until its transcript file is discovered."""
+
+    def __init__(self, rules, folders, sessions):
+        self.rules, self.folders, self.sessions = rules, folders, sessions
+
+    @classmethod
+    def read(cls, state, rules):
+        folders = {key: cwd for key, cwd in state.db.execute('SELECT file_key, cwd FROM discovery')}
+        sessions = {session: cwd for session, cwd in state.db.execute("SELECT session_id, cwd FROM discovery WHERE session_id != ''")}
+        return cls(rules, folders, sessions)
+
+    def folder_on(self, cwd):
+        return self.rules is None or self.rules.get(cwd) == 'on'
+
+    def file_on(self, file_key):
+        return self.rules is None or (file_key in self.folders and self.folder_on(self.folders[file_key]))
+
+    def session_on(self, session_id):
+        return self.rules is None or (session_id in self.sessions and self.folder_on(self.sessions[session_id]))
+
+    def any_on(self):
+        """Hook sources with no folder (user, managed and plugin hooks) ship when at least one folder of this computer is on."""
+        return self.rules is None or 'on' in self.rules.values()
+
+    def on_folders(self):
+        return set(self.folders.values()) if self.rules is None else {cwd for cwd, rule in self.rules.items() if rule == 'on'}
 
 
 # ---------- session metadata ----------
@@ -793,9 +986,11 @@ def desktop_metadata(root):
             yield path, metadata_record(obj, 'claude-desktop', sid, obj.get('sessionId') or '')
 
 
-def ship_metadata(state, host, password, post=None, deleted=None):
+def ship_metadata(state, host, password, post=None, deleted=None, rules=None):
     """Ship each metadata or link record that is new or changed since it last shipped (its digest is in the meta table).
     - deleted (DeletedList): a meta record of a deleted session, and a link record whose child or parent is deleted, never ship.
+    - rules (IngestRules): a meta record ships only when the folder of its session is on, a link record when the folder of its child
+      session is on. A record that waits keeps no digest, so it ships when its folder is turned on.
     - harness meta: titles and workspaces from T3 Code and Claude Desktop (idb.session_meta_mv reads them).
     - harness link: T3 Code parent links (t3_links; idb.links_mv reads them). session_id is the child, parent_session_id the parent.
     - Antigravity titles and workspaces (antigravity_metadata, source antigravity), built in their own try block.
@@ -821,6 +1016,8 @@ def ship_metadata(state, host, password, post=None, deleted=None):
     sent = 0
     for key, (harness, path, record) in records.items():
         if deleted and deleted.skips(*((record['child_id'], record['parent_id']) if harness == 'link' else (record['session_id'],))):
+            continue
+        if rules and not rules.session_on(record['child_id'] if harness == 'link' else record['session_id']):
             continue
         record['host'] = host
         body = json.dumps(record, sort_keys=True, ensure_ascii=False)
@@ -1248,21 +1445,27 @@ def hook_inventory(state):
     return records, waits, reader
 
 
-def ship_hooks(state, host, password, post=None):
+def ship_hooks(state, host, password, post=None, rules=None):
     """Ship each hook version and hook source that is new or changed since it last shipped, and one tombstone (active = 0) for each
     source that this sweep did not find (spec hook-inventory). Returns (rows sent, files that did not parse).
     - Rows are harness meta, profile hook or hook-source, file_key <source path>#hook, with no session_id, so only
       idb.hooks_mv and idb.hook_sources_mv read them.
     - The digest of a record leaves out changed_at. A digest is saved only after its batch is sent.
     - A source that waits (an input file in a write, see hook_inventory) sends neither its row nor its tombstone: a plugin row built
-      while a settings file does not parse can have a wrong disabled_in or folder."""
+      while a settings file does not parse can have a wrong disabled_in or folder.
+    - rules (IngestRules): a source and its tombstone ship only when its folder is on. A source with no folder (user, managed and
+      plugin hooks) ships when any folder is on. A hook version holds the script text: it ships only with a source that ships."""
     post = post or post_rows
     records, waits, reader = hook_inventory(state)
     now = now_utc().isoformat(timespec='milliseconds')
     known = dict(state.db.execute("SELECT record_key, digest FROM meta WHERE record_key LIKE '[\"hook%'"))
+    allowed = lambda folder: rules is None or (rules.folder_on(folder) if folder else rules.any_on())  # noqa: E731
+    versions = {record['version_id'] for _file_key, kind, record in records.values() if kind == 'hook-source' and allowed(record['folder'])}
     outgoing = []
     for record_key, (file_key, kind, record) in records.items():
-        if kind == 'hook-source' and waits(record_key):
+        if kind == 'hook-source' and (waits(record_key) or not allowed(record['folder'])):
+            continue
+        if kind == 'hook' and record['version_id'] not in versions:
             continue
         digest = hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         if known.get(record_key) != digest:
@@ -1271,6 +1474,8 @@ def ship_hooks(state, host, password, post=None):
         if (record_key.startswith('["hook-source"') and record_key not in records and digest != 'removed'
                 and not waits(record_key)):
             _kind, agent, source_kind, folder, path, hook_id = json.loads(record_key)
+            if not allowed(folder):
+                continue
             outgoing.append((record_key, 'removed', path + '#hook', 'hook-source', dict(
                 agent=agent, source_kind=source_kind, source_path=path, folder=folder, hook_id=hook_id, active=0)))
     sent, batch, batch_bytes = 0, [], 0
@@ -1533,9 +1738,10 @@ def hub_stops_media(failure):
     return failure.code in (401, 403, 404, 408, 429) or failure.code >= 500
 
 
-def ship_media(state, host, password, post=None, folder=None, deleted=None):
+def ship_media(state, host, password, post=None, folder=None, deleted=None, rules=None):
     """Send each queued attachment: the blob once per sha256 (the blobs table of the state), then its idb.attachments row.
     - deleted (DeletedList): a record of a deleted session or file is given up, never sent.
+    - rules (IngestRules): a record whose transcript folder is off stays queued, so it ships when its folder is turned on.
     - Each record is handled alone, so one bad record never blocks the records after it.
     - A file that exists but cannot be read is sent as status unreadable.
     - A network error, or an HTTP error that hub_stops_media accepts, stops the sending. The queue keeps the rest for the next sweep.
@@ -1572,6 +1778,8 @@ def ship_media(state, host, password, post=None, folder=None, deleted=None):
             continue
         if deleted and deleted.skips(record.get('session_id', ''), file_key=record.get('file_key', '')):
             finish(record_key, MediaQueue.GIVEN_UP, path, record)
+            continue
+        if rules and not (rules.file_on(record['file_key']) if record.get('file_key') else rules.session_on(record.get('session_id', ''))):
             continue
         try:
             try:
@@ -2285,7 +2493,13 @@ def write_result(result):
 def sweep(max_age_days=SWEEP_DAYS, wait=False, prepare=None):
     """Ship new lines. The timer runs this with wait=False; `idb backfill` waits for a running sweep instead of exiting.
     prepare(state) runs under the sweep lock, before any file ships: `idb reconcile --fix` resets offsets there, so that a
-    timer sweep cannot write an old offset back over a reset."""
+    timer sweep cannot write an old offset back over a reset.
+    Order (spec settings-onboarding M4): discover every file and send the folder rows, read the ingest rules of this host, then ship.
+    - A file ships only when its folder is on (IngestRules) and its session is not deleted (DeletedList). A skipped file keeps its
+      offset, so a folder that is turned on later sends its full history.
+    - A folder that is on now and was not on at the last clean sweep gets one full-history pass, also for files older than the window.
+    - Failure rule: when the rules read fails, the sweep sends no transcript, metadata, hook or media. A server with no
+      idb.ingest_rules (before M4) gives no rules, and the sweep sends all, as before."""
     STATE.mkdir(parents=True, exist_ok=True)
     lock = open(STATE / 'sweep.lock', 'w')
     try:
@@ -2317,11 +2531,37 @@ def sweep(max_age_days=SWEEP_DAYS, wait=False, prepare=None):
     if max_age_days and not history_current():
         max_age_days = 0  # until one full sweep of this VERSION finishes cleanly, every sweep covers all history (background priority)
     started, files, lines, size, network_error, file_errors = time.time(), 0, 0, 0, None, []
-    for harness, profile, path, file_key in iter_files(max_age_days, float(client.get('codex_since') or 0)):
+    found = list(iter_files(0, float(client.get('codex_since') or 0)))
+    discovered, discovery_error, rules_error, ingest = 0, None, None, None
+    try:
+        discovered = discover(state, client['host'], password, found)
+    except urllib.error.HTTPError as failure:
+        discovery_error = None if missing_on_server(failure) else f'discovery: HTTP {failure.code}'
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as failure:
+        network_error = f'{type(failure).__name__}: {failure}'[:300]
+    except Exception as failure:  # noqa: BLE001 — a folder with no rule stays off, so a failed discovery sends nothing new
+        discovery_error = f'discovery: {type(failure).__name__}: {failure}'[:300]
+    if not network_error:
+        try:
+            ingest = IngestRules.read(state, fetch_rules(client['host'], password))
+        except Exception as failure:  # noqa: BLE001 — failure rule: send nothing in this sweep
+            rules_error = f'ingest rules: {type(failure).__name__}: {failure}'[:300]
+    cutoff = time.time() - max_age_days * 86400 if max_age_days else 0
+    full_pass = ingest.on_folders() - {row[0] for row in state.db.execute('SELECT cwd FROM ingest_on')} if ingest else set()
+    ingest_off = 0
+    for harness, profile, path, file_key in found if ingest else ():
         if not deleted.refresh():
             break  # failure rule (DeletedList): send nothing more in this sweep
         if deleted.skips(file_key=file_key):
             continue
+        if not ingest.file_on(file_key):
+            ingest_off += 1
+            continue
+        try:
+            if cutoff and ingest.folders.get(file_key) not in full_pass and path.stat().st_mtime < cutoff:
+                continue
+        except OSError:
+            continue  # removed during the sweep
         try:
             n, b = ship_file(harness, profile, path, file_key, state, client['host'], password, deleted=deleted)
         except urllib.error.HTTPError as failure:
@@ -2338,33 +2578,38 @@ def sweep(max_age_days=SWEEP_DAYS, wait=False, prepare=None):
         lines += n
         size += b
     metadata = 0
-    if not network_error and not deleted.error:
+    if not network_error and not deleted.error and ingest:
         try:
-            metadata = ship_metadata(state, client['host'], password, deleted=deleted)
+            metadata = ship_metadata(state, client['host'], password, deleted=deleted, rules=ingest)
         except Exception as failure:
             file_errors.append(f'metadata: {type(failure).__name__}')
     hooks, hooks_error, hooks_bad = 0, None, 0
-    if not network_error:
+    if not network_error and ingest:
         try:
-            hooks, hooks_bad = ship_hooks(state, client['host'], password)
+            hooks, hooks_bad = ship_hooks(state, client['host'], password, None, ingest)
         except Exception as failure:  # noqa: BLE001 — the hook inventory never stops transcript capture
             hooks_error = f'hooks: {type(failure).__name__}'
     media, media_error = 0, None
-    if not network_error and not deleted.error:
+    if not network_error and not deleted.error and ingest:
         try:
-            media, media_error = ship_media(state, client['host'], password, deleted=deleted)
+            media, media_error = ship_media(state, client['host'], password, deleted=deleted, rules=ingest)
         except Exception as failure:  # noqa: BLE001 — media never stops transcript capture
             media_error = f'media: {type(failure).__name__}'
     media_error = media_error or (f'media queue: {state.media_errors[0]}' if state.media_errors else None)
-    if max_age_days == 0 and not network_error and not file_errors and not deleted.error:
-        write_private(STATE / 'history_done', VERSION + '\n')
+    if ingest and not network_error and not file_errors and not deleted.error:
+        state.db.execute('DELETE FROM ingest_on')
+        state.db.executemany('INSERT INTO ingest_on VALUES (?)', [(cwd,) for cwd in sorted(ingest.on_folders())])
+        state.db.commit()
+        if max_age_days == 0:
+            write_private(STATE / 'history_done', VERSION + '\n')
     compressed = skipped_compressed(float(client.get('codex_since') or 0))
     if compressed:
         skipped_marker.touch()
     write_result({'metadata': metadata, 'metadata_error': agy_errors[0] if agy_errors else None, 'hooks': hooks, 'hooks_error': hooks_error, 'hooks_bad_files': hooks_bad,
                   'media': media, 'media_error': media_error, 'files': files, 'lines': lines, 'bytes': size, 'seconds': round(time.time() - started, 1), 'error': network_error,
                   'file_errors': len(file_errors), 'first_file_error': file_errors[0] if file_errors else None,
-                  'full_history': max_age_days == 0, 'compressed_skipped': compressed, 'deleted_error': deleted.error})
+                  'full_history': max_age_days == 0, 'compressed_skipped': compressed, 'deleted_error': deleted.error,
+                  'discovered': discovered, 'discovery_error': discovery_error, 'rules_error': rules_error, 'ingest_off_files': ingest_off})
     return 0  # an unreachable hub is not a failure; the next run resumes
 
 
@@ -2466,9 +2711,10 @@ def fetch_progress(host, password, url=None):
     return {row['file_key']: (int(row['last_offset']), int(row['lines'])) for row in rows}
 
 
-def reconcile_check(host, password, codex_since, fetch=None, deleted=None):
+def reconcile_check(host, password, codex_since, fetch=None, deleted=None, rules=None):
     """{class: [(file_key, detail)]} for every local transcript file (iter_files with no age limit, Codex from codex_since).
     - deleted (DeletedList): a file of a deleted session is ok. The sweep never sends it, so its missing lines are no gap.
+    - rules (IngestRules): a file whose folder is off is ok for the same reason.
     Reads files only: it never writes a transcript, and it never touches a session's working folder (the sweep reads the hook
     config files there, ship_hooks)."""
     state = State(STATE / 'offsets.sqlite3')
@@ -2481,6 +2727,9 @@ def reconcile_check(host, password, codex_since, fetch=None, deleted=None):
         ctx = state.get(file_key)[1] if deleted and deleted.sessions else {}
         if deleted and deleted.skips(ctx.get('session_id'), ctx.get('parent_session_id'), ctx.get('parent_agent_id'), file_key=file_key):
             result[OK].append((file_key, 'deleted in the app'))
+            continue
+        if rules and not rules.file_on(file_key):
+            result[OK].append((file_key, 'ingest is off for this folder'))
             continue
         try:
             scan, mtime = cached_scan(state, path, file_key)
@@ -2580,14 +2829,19 @@ def reconcile(args):
         print(f'idb reconcile: the server cannot give the list of deleted sessions ({deleted.error})')
         return 2
     try:
-        result = reconcile_check(host, password, since, deleted=deleted)
+        rules = IngestRules.read(State(STATE / 'offsets.sqlite3'), fetch_rules(host, password))
+    except Exception as error:  # noqa: BLE001
+        print(f'idb reconcile: the server cannot give the ingest rules ({type(error).__name__})')
+        return 2
+    try:
+        result = reconcile_check(host, password, since, deleted=deleted, rules=rules)
         gaps = [file_key for name in GAPS for file_key, _ in result[name]]
         print_reconcile(host, result, ' (before --fix)' if args.fix and gaps else '')
         if args.fix and gaps:
             # Resending is safe: raw_lines is a ReplacingMergeTree on (host, file_key, offset), so a resent line merges.
             print(f'idb reconcile --fix: resending {len(gaps)} files from offset 0')
             sweep(max_age_days=0, wait=True, prepare=lambda state: [state.reset(file_key) for file_key in gaps])
-            result = reconcile_check(host, password, since, deleted=deleted)
+            result = reconcile_check(host, password, since, deleted=deleted, rules=rules)
             print_reconcile(host, result, ' (after --fix)')
     except urllib.error.HTTPError as error:
         print(f'idb reconcile: the server refused the progress query (HTTP {error.code}). Apply the newest database schema (./intellagents migrate).')

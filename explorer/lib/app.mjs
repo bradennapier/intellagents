@@ -502,7 +502,8 @@ export function createApp({
     }
     if (pathname === UPDATE_PATH) return updates.handleUpdate(req, res)
     if (OLD_APP_PATH.test(pathname)) return send(res, 308, '', { Location: `${appRedirectPath(pathname)}${search}` })
-    if (pathname === '/api/chat' || pathname.startsWith('/api/ai/')) return routeAi(req, res, pathname)
+    if (pathname === '/api/chat' || pathname === '/api/setup' || pathname.startsWith('/api/ai/'))
+      return routeAi(req, res, pathname)
     if (MEDIA_PATH.test(pathname)) return handleMedia(req, res, new URL(req.url, 'http://localhost'), send, signal)
     if (isApi) {
       if (savedRead) return send(res, 200, await savedRead(req, signal))

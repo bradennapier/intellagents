@@ -34,7 +34,7 @@ cd intellagents
 5. Runs `bin/idb capture on`. That installs the collector in `~/.local/share/intellagents/`, a timer, two Claude Code hooks and (unless `--no-telemetry`) the telemetry settings of each tool that does not send telemetry to another address. See [the collector](collector.md).
 6. Installs the updater service (see [Update, stop and remove](#update-stop-and-remove)). If it cannot start, `up` prints a note and goes on.
 7. Rebuilds the views whose definition changed. If a rebuild fails, `up` prints the address and exits with code 1.
-8. Starts the first import in the background.
+8. Starts the first sweep in the background. On a new install it only finds your projects. You choose the projects to store in the setup dialog of the first sign-in.
 9. Prints the address and a one-time setup link, and opens your browser.
 
 Options: `--no-capture` (app only), `--no-telemetry`, `--no-open`.
@@ -63,6 +63,7 @@ The first visit uses the setup link that `up` prints. You choose a password for 
 - Sign in with the password. Your browser or password manager can save it.
 - Add a passkey in **Settings** to sign in with Touch ID, a security key or your phone. Passkeys work at `http://localhost:PORT`, not at `127.0.0.1`. See [passkeys](passkeys.md).
 - A session lasts 30 days and renews each day you use it.
+- The first sign-in of a new install opens the setup dialog: connect a model, choose the projects to store and the AI features. **Settings → Projects** holds the same choices, and **Open setup** runs the dialog again.
 - Forgot the password? Run `./intellagents reset-password`. It prints a new one-time link. Your data, threads and passkeys stay.
 
 Other sign-in methods (Google, Tailscale, any OpenID Connect provider) exist for an install on an HTTPS address. See [sign-in providers](sign-in.md).

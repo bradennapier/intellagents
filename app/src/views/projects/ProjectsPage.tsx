@@ -150,7 +150,15 @@ function EditPanel(props: { item: ProjectItem; defaults: TicketSettings; onClose
  * - The desktop dialog closes with Escape, Cancel and the close button. A click outside does not close it, so typed values are not lost (modern-web-guidance "dialog", `closedby` none for a form).
  * - The first field gets the focus after `showModal()`: React handles `autoFocus` in script, so the dialog focus steps do not see it. The browser returns the focus to the "Edit" button on close.
  */
-function EditDialog({ item, defaults, onClose }: { item: ProjectItem; defaults: TicketSettings; onClose: () => void }) {
+export function EditDialog({
+  item,
+  defaults,
+  onClose,
+}: {
+  item: ProjectItem
+  defaults: TicketSettings
+  onClose: () => void
+}) {
   const phone = usePhone()
   const dialogRef = useRef<HTMLDialogElement>(null)
   const titleId = useId()
