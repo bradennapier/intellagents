@@ -2,6 +2,7 @@
  * The newest project summary and "Write summary" (spec settings-onboarding M5).
  * - {@link SummaryPlace.Row}: the text only, cut to 2 lines, in a row of the Projects list. The edit dialog shows the full text.
  * - {@link SummaryPlace.Dialog}: the text, its model and time, and "Write summary", in the Projects edit dialog.
+ * - {@link SummaryPlace.Page}: the same as the dialog, with an `h2` heading, on the project page.
  * - {@link SummaryPlace.Settings}: the same in a disclosure, in a row of the Settings project list, so the list stays short.
  * - A hidden project shows nothing: the row filter removes its summaries, and Settings shows its name only.
  * @packageDocumentation
@@ -19,7 +20,7 @@ import { MarkdownHtml } from '../../shell/markdown/safe-markdown'
 import { Markdown } from '../session/reader/widgets'
 import { summaryLine } from './projects-model'
 
-export const SummaryPlace = { Row: 'row', Dialog: 'dialog', Settings: 'settings' } as const
+export const SummaryPlace = { Row: 'row', Dialog: 'dialog', Page: 'page', Settings: 'settings' } as const
 export type SummaryPlace = (typeof SummaryPlace)[keyof typeof SummaryPlace]
 
 /** "Write summary" for an owner account: one model call, then the new text in the cached list. */
@@ -104,7 +105,7 @@ export function ProjectSummary({ item, place }: { item: ProjectItem; place: Summ
     )
   return (
     <section className="pj-summary" data-place={place} aria-labelledby={headingId}>
-      <h3 id={headingId}>Project summary</h3>
+      {place === SummaryPlace.Page ? <h2 id={headingId}>Project summary</h2> : <h3 id={headingId}>Project summary</h3>}
       {text}
       {canChange ? <WriteSummary item={item} /> : null}
     </section>

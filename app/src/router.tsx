@@ -23,7 +23,7 @@ import { LoadingView, NotFoundView, RouteErrorView } from './shell/View'
 import { ComparePage } from './views/compare/ComparePage'
 import { compareSearchSchema } from './views/compare/search'
 import { homeSearchSchema } from './views/home/search'
-import { projectsSearchSchema } from './views/projects/search'
+import { projectSearchSchema, projectsSearchSchema } from './views/projects/search'
 import { HomePage } from './views/home/HomePage'
 import { QueriesPage, QueryPage } from './views/queries/QueriesPage'
 import { queriesSearchSchema, validateQuerySearch } from './views/queries/search'
@@ -207,6 +207,15 @@ export const projectsRoute = createRoute({
   pendingComponent: () => <LoadingView label="Loading the Projects page" />,
 })
 
+/** One project (spec ai-feature-followups M6): `/project?name=<project>`. A search parameter, so a name with a dot needs no server rule. It ignores the global filters. */
+export const projectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/project',
+  validateSearch: projectSearchSchema,
+  component: lazyRouteComponent(() => import('./views/projects/ProjectPage'), 'ProjectPage'),
+  pendingComponent: () => <LoadingView label="Loading the project" />,
+})
+
 /** The AI calls page (spec ai-feature-followups M1): the call queue, a stop for each call, and the call log. Owners only. It loads lazily. */
 export const aiCallsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -256,6 +265,7 @@ export const router = createRouter({
     dashboardRoute,
     savedRoute,
     projectsRoute,
+    projectRoute,
     aiCallsRoute,
     settingsRoute,
   ]),
