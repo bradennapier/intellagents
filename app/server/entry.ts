@@ -13,6 +13,7 @@ import { accountId, isInstallOwner, viewerAccount } from './account'
 import { handleProjectJobs } from './ai-jobs'
 import { connectorOwner, connectorStore, handleConnectors } from './connectors'
 import { handleSetup, listDiscovery } from './discovery'
+import { handleFeatureTest } from './feature-test'
 import { handleHooks } from './hooks'
 import { handleLinearIssue } from './linear'
 import { handleMcp } from './mcp'
@@ -107,6 +108,8 @@ export async function handleAi(
         return { id: info.id, adapter, provider: info.providerId }
       })
     ) {
+      return
+    } else if (await handleFeatureTest(req, res, ctx, { connections, agent: store.clients.agent, log: ctx.log })) {
       return
     } else if (!(await handleProviders(req, res, ctx))) {
       await handleRest(req, res, ctx, store, async () =>
