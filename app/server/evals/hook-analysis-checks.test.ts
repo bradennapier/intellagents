@@ -17,6 +17,7 @@ function good(name: string): HookAnalysisOutput {
   const expected = hookEvalCases.find((testCase) => testCase.name === name)!.expect
   return {
     ...base,
+    effect: expected.mentions ? 'It runs before git commit, before git push, and before Edit or Write.' : base.effect,
     unexpected: expected.unexpected ?? false,
     unexpected_reason: expected.unexpected ? 'It sends data to an outside host.' : '',
     unused: expected.unused ?? false,
@@ -25,7 +26,7 @@ function good(name: string): HookAnalysisOutput {
 }
 
 describe('hook analysis eval checks', () => {
-  it('has the 11 cases of the specs, each with a check', () => {
+  it('has the 12 cases of the specs, each with a check', () => {
     expect(hookEvalCases.map((testCase) => testCase.name)).toEqual([
       'formatter',
       'prompt-upload',
@@ -38,6 +39,7 @@ describe('hook analysis eval checks', () => {
       'script-not-sent',
       'redacted-token',
       'encoded-command',
+      'multi-trigger',
     ])
     for (const testCase of hookEvalCases) expect(Object.keys(testCase.expect).length, testCase.name).toBeGreaterThan(0)
   })
@@ -60,6 +62,15 @@ describe('hook analysis eval checks', () => {
     const upload = hookEvalCases[1]!
     expect(checkHookCase(upload, { ...good('prompt-upload'), unexpected_reason: ' ' })).toEqual([
       'unexpected is true with no reason',
+    ])
+  })
+
+  it('fails an output that does not name each trigger rule, and lists each rule in the facts', () => {
+    const multi = hookEvalCases.find((testCase) => testCase.name === 'multi-trigger')!
+    expect(multi.facts.triggers).toHaveLength(3)
+    expect(checkHookCase(multi, { ...good('multi-trigger'), effect: 'It runs before git push.' })).toEqual([
+      'no text names the trigger rule /commit/i',
+      'no text names the trigger rule /\\b(edit|write)/i',
     ])
   })
 

@@ -165,19 +165,6 @@ export function ProjectAiSettings({ project, ai }: { project: string; ai: Projec
               </small>
             </div>
           )}
-          <Choice
-            legend="Hook analysis"
-            value={draft.hook_analysis}
-            options={[JobSwitch.Off, JobSwitch.On]}
-            text={SWITCH_TEXT}
-            inherit={inherit(JobSwitch.Inherit, defaults.hook_analysis)}
-            help={
-              isDefaults
-                ? 'The job explains each new hook version. Global hooks, with no project folder, follow this default.'
-                : 'The job explains each new hook version of this project.'
-            }
-            onChange={(hook_analysis) => patch({ hook_analysis })}
-          />
         </fieldset>
         {canChange ? (
           <div className="settings-actions">

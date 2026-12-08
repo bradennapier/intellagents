@@ -20,7 +20,7 @@ import {
   handleProjectJobs,
   type JobDeps,
   noteModes,
-  runHookAnalysis,
+  runAiJobs,
   runSessionNotes,
   SESSIONS_PER_RUN,
   temporaryFailure,
@@ -28,11 +28,11 @@ import {
   writeProjectSummary,
 } from './ai-jobs'
 import { type ClickHouseClient, createClickHouseClient } from './clickhouse'
-import { DatabaseUser, HttpMethod, HttpStatus } from './constants'
-import { handleHooks, HOOK_ANALYSIS_OFF, hookSourceRule } from './hooks'
+import { DatabaseUser, HttpMethod, HttpStatus, type ServerConfig } from './constants'
+import { handleHooks, HOOK_NOT_VISIBLE, HOOK_OWNER_ONLY } from './hooks'
 import { resolveModel } from './models'
 import { ProjectStore } from './projects'
-import { AiStore, nextTimestamp } from './store'
+import { AiStore } from './store'
 import { FakeDatabase } from './test-support'
 
 const choice = (model: string): ModelChoice => ({ provider: 'fake', model })
@@ -94,15 +94,6 @@ describe('the modes of each job', () => {
     expect(noteModes(rows, choice('gone-model'), usable).titles.fallback).toBe(TitleMode.Off)
   })
 
-  it('makes global hooks follow the * row', () => {
-    const rule = hookSourceRule(new Map([['shop', row({ hook_analysis: JobSwitch.On })]]))
-    expect(rule.fallback).toBe(JobSwitch.Off)
-    expect(rule.modes[rule.projects.indexOf('shop')]).toBe(JobSwitch.On)
-    expect(hookSourceRule(new Map([[ProjectKey.Defaults, row({ hook_analysis: JobSwitch.On })]])).fallback).toBe(
-      JobSwitch.On,
-    )
-  })
-
   it('writes an attempt only for a failure that a later call cannot pass', () => {
     const failure = (code?: string | number) => Object.assign(new Error('x'), code === undefined ? {} : { code })
     for (const code of [undefined, '429', 429, '500', '503', '401', 'timeout', 'aborted', 'rate_limit_exceeded'])
@@ -133,7 +124,7 @@ describe('a job with no model', () => {
       log: { warn: vi.fn() },
     }
     expect(await runSessionNotes(deps)).toBe(0)
-    expect(await runHookAnalysis(deps)).toBe(0)
+    await runAiJobs({} as ServerConfig, deps.log, deps)
     expect(db.query.mock.calls.map(([sql]) => sql).filter((sql) => sql.includes('idb.'))).toEqual([])
     expect(deps.model).not.toHaveBeenCalled()
   })
@@ -417,84 +408,46 @@ describe.skipIf(!TEST_URL)('AI jobs on ClickHouse', () => {
     expect(await notes(many)).toHaveLength(many.length)
   })
 
-  it('analyzes the new hook versions of opted-in projects only, and global hooks by the * row', async () => {
-    const version = (part: string) => name(`version-${part}`)
-    const hook = (part: string, script: string) => ({
-      version_id: version(part),
-      hook_id: name(`hook-${part}`),
-      agent: 'claude-code',
-      event: 'PostToolUse',
-      command: `$HOME/hooks/${part}.sh`,
-      handler: '{}',
-      script_status: 'stored',
-      script_bytes: script.length,
-      script_text: script,
-    })
-    const source = (part: string, folder: string) => ({
-      host: 'm5-laptop',
-      agent: 'claude-code',
-      source_kind: folder ? 'project' : 'user',
-      source_path: `${folder || '/home/test'}/.claude/settings.json`,
-      folder,
-      hook_id: name(`hook-${part}`),
-      version_id: version(part),
-      event: 'PostToolUse',
-      command: `$HOME/hooks/${part}.sh`,
-      active: 1,
-    })
+  it('runAiJobs calls no hook model, also for a project with the stored hook_analysis value on', async () => {
+    const version = createHash('sha256').update(name('job-hook')).digest('hex')
     await insert('idb.hooks', [
-      hook('on', 'echo m5-on'),
-      hook('off', 'echo m5-off'),
-      hook('global', 'echo m5-global'),
-      hook('script', 'echo m5-script-text'),
+      {
+        version_id: version,
+        hook_id: name('job-hook'),
+        agent: 'claude-code',
+        event: 'PostToolUse',
+        command: `$HOME/hooks/${name('job-hook')}.sh`,
+        handler: '{}',
+        script_status: 'stored',
+        script_bytes: 4,
+        script_text: 'echo',
+      },
     ])
     await insert('idb.hook_sources', [
-      source('on', `/home/test/projects/${P.hooksOn}`),
-      source('off', `/home/test/projects/${P.hooksOff}`),
-      source('global', ''),
+      {
+        host: 'm5-laptop',
+        agent: 'claude-code',
+        source_kind: 'project',
+        source_path: `/home/test/projects/${P.hooksOn}/.claude/settings.json`,
+        folder: `/home/test/projects/${P.hooksOn}`,
+        hook_id: name('job-hook'),
+        version_id: version,
+        event: 'PostToolUse',
+        command: `$HOME/hooks/${name('job-hook')}.sh`,
+        active: 1,
+      },
     ])
-    /** Each write gets a newer version than every stored row, also the rows of an earlier test run. */
-    const sendScriptText = async (enabled: number) => {
-      const [newest] = await rows(
-        `SELECT toString(max(updated_at)) AS at FROM ai.hook_settings WHERE setting = 'send_script_text'`,
-      )
-      const at = String(newest?.at ?? '')
-      const updated_at = nextTimestamp(at.startsWith('1970') || !at ? [] : [`${at.replace(' ', 'T')}Z`])
-      await insert('ai.hook_settings', [{ setting: 'send_script_text', enabled, updated_at }])
-    }
     await setAi(P.hooksOn, { hook_analysis: JobSwitch.On })
-    await setAi(P.hooksOff, { hook_analysis: JobSwitch.Off })
-    const analyzed = async () =>
-      (
-        await rows(
-          `SELECT version_id, model, sent_script, status FROM ai.hook_analyses FINAL
-           WHERE startsWith(version_id, {prefix:String}) ORDER BY version_id`,
-          { prefix: name('version-') },
-        )
-      ).map((item) => [item.version_id, item.model, item.sent_script, item.status])
-    await runHookAnalysis(deps)
-    expect(await analyzed()).toEqual([[version('on'), 'fake-hooks', 0, 'done']])
     await setAi(ProjectKey.Defaults, { hook_analysis: JobSwitch.On })
+    const calls = model.requests.length
     try {
-      await runHookAnalysis(deps)
-      expect(await analyzed()).toEqual([
-        [version('global'), 'fake-hooks', 0, 'done'],
-        [version('on'), 'fake-hooks', 0, 'done'],
-      ])
-      /** The owner's setting "Send hook script text to the model" decides for the job. */
-      await sendScriptText(1)
-      await insert('idb.hook_sources', [source('script', `/home/test/projects/${P.hooksOn}`)])
-      await runHookAnalysis(deps)
-      expect((await analyzed()).find((item) => item[0] === version('script'))).toEqual([
-        version('script'),
-        'fake-hooks',
-        1,
-        'done',
-      ])
-      expect(model.requests.some((request) => request.content.includes('echo m5-script-text'))).toBe(true)
+      await runAiJobs({} as ServerConfig, deps.log, deps)
+      expect(model.requests.slice(calls).filter((request) => request.schema.includes('executes'))).toEqual([])
+      expect(
+        await rows(`SELECT version_id FROM ai.hook_analyses FINAL WHERE version_id = {version:String}`, { version }),
+      ).toEqual([])
     } finally {
       await setAi(ProjectKey.Defaults, { hook_analysis: JobSwitch.Off })
-      await sendScriptText(0)
     }
   })
 
@@ -558,123 +511,109 @@ describe.skipIf(!TEST_URL)('AI jobs on ClickHouse', () => {
     expect(await notes(limitedSessions)).toHaveLength(limitedSessions.length)
   })
 
-  it('sends no source of a project with hook analysis off, and leaves out versions with no idb.hooks row', async () => {
-    const hook = (version: string) => ({
-      version_id: version,
-      hook_id: `hook-${version}`,
-      agent: 'claude-code',
-      event: 'Stop',
-      command: 'lint.sh',
-      handler: '{}',
-      script_status: 'stored',
-      script_bytes: 4,
-      script_text: 'echo',
-    })
-    const source = (version: string, project: string, file = 'settings') => ({
-      host: 'm5-laptop',
-      agent: 'claude-code',
-      source_kind: 'project',
-      source_path: `/home/test/projects/${project}/.claude/${file}.json`,
-      folder: `/home/test/projects/${project}`,
-      hook_id: `hook-${version}`,
-      version_id: version,
-      event: 'Stop',
-      command: 'lint.sh',
-      active: 1,
-    })
-    const shared = name('hv-m-shared')
-    const real = name('hv-z-real')
-    const noRow = Array.from({ length: 30 }, (_, index) => name(`hv-a-${String(index).padStart(2, '0')}`))
-    await insert('idb.hooks', [hook(shared), hook(real)])
-    await insert('idb.hook_sources', [
-      source(shared, P.shareOn),
-      source(shared, P.shareOff),
-      source(real, P.shareOn),
-      ...noRow.map((version, index) => source(version, P.shareOn, `settings-${index}`)),
-    ])
-    await setAi(P.shareOn, { hook_analysis: JobSwitch.On })
-    await setAi(P.shareOff, { hook_analysis: JobSwitch.Off })
-    const calls = model.requests.length
-    await runHookAnalysis(deps)
-    const sent = model.requests
-      .slice(calls)
-      .map((request) => request.content)
-      .join('\n')
-    expect(sent).toContain(`/home/test/projects/${P.shareOn}`)
-    expect(sent).not.toContain(`/home/test/projects/${P.shareOff}`)
-    const analyzed = await rows(
-      `SELECT version_id FROM ai.hook_analyses FINAL WHERE version_id IN {ids:Array(String)} ORDER BY version_id`,
-      { ids: `['${shared}','${real}','${noRow[0]}']` },
-    )
-    expect(analyzed.map((item) => item.version_id)).toEqual([shared, real])
-  })
-
-  it('answers 403 to an analyze request for a version with hook analysis off or in a hidden project', async () => {
-    const hex = (part: string) => createHash('sha256').update(name(part)).digest('hex')
-    const versions = { off: hex('route-off'), on: hex('route-on'), hidden: hex('route-hidden') }
-    const projectOf = { off: name('route-off'), on: name('route-on'), hidden: name('route-hidden') }
-    await insert(
-      'idb.hooks',
-      Object.values(versions).map((version) => ({
-        version_id: version,
-        hook_id: `hook-${version}`,
-        agent: 'claude-code',
-        event: 'Stop',
-        command: 'route.sh',
-        handler: '{}',
-        script_status: 'none',
-      })),
-    )
-    await insert(
-      'idb.hook_sources',
-      (['off', 'on', 'hidden'] as const).map((key) => ({
-        host: 'm5-laptop',
-        agent: 'claude-code',
-        source_kind: 'project',
-        source_path: `/home/test/projects/${projectOf[key]}/.claude/settings.json`,
-        folder: `/home/test/projects/${projectOf[key]}`,
-        hook_id: `hook-${versions[key]}`,
-        version_id: versions[key],
-        event: 'Stop',
-        command: 'route.sh',
-        active: 1,
-      })),
-    )
-    await setAi(projectOf.off, { hook_analysis: JobSwitch.Off })
-    await setAi(projectOf.on, { hook_analysis: JobSwitch.On })
-    await projects.put(projectOf.hidden, { hidden: true }, { hook_analysis: JobSwitch.On })
-    const owner = { headers: {}, explorerAccountId: 'owner', explorerInstallOwner: true } as unknown as IncomingMessage
-    const answer = { status: 0, body: '' }
-    const res = {
-      writeHead: (status: number) => (answer.status = status),
-      end: (body: string) => (answer.body = body),
-    } as unknown as ServerResponse
-    const analyze = (telemetry: ClickHouseClient, version: string) =>
-      handleHooks(
-        owner,
-        res,
-        { pathname: '/api/ai/hooks/analyze', method: HttpMethod.Post, body: { versionIds: [version] }, log: console },
-        { reader: admin, telemetry, agent: admin, model: () => model.model(choice('fake-hooks')) },
-      )
-    try {
-      await expect(analyze(admin, versions.off)).rejects.toMatchObject({
-        status: HttpStatus.Forbidden,
-        message: HOOK_ANALYSIS_OFF,
-      })
-      await analyze(admin, versions.on)
-      expect(JSON.parse(answer.body)).toMatchObject({ results: [{ versionId: versions.on, status: 'done' }] })
-      const readerPassword = process.env.IDB_READER_PASSWORD
-      if (process.env.CLICKHOUSE_URL && readerPassword) {
-        const reader = createClickHouseClient({
+  /** The `reader` user of the test server: the row filters of hidden projects apply to it. */
+  const readerClient = () =>
+    process.env.CLICKHOUSE_URL && process.env.IDB_READER_PASSWORD
+      ? createClickHouseClient({
           url: process.env.CLICKHOUSE_URL,
           user: DatabaseUser.Reader,
-          password: readerPassword,
+          password: process.env.IDB_READER_PASSWORD,
         })
-        await expect(analyze(reader, versions.hidden)).rejects.toMatchObject({ status: HttpStatus.Forbidden })
-      }
+      : null
+  const owner = { headers: {}, explorerAccountId: 'owner', explorerInstallOwner: true } as unknown as IncomingMessage
+  const member = { headers: {}, explorerAccountId: 'member', explorerInstallOwner: false } as unknown as IncomingMessage
+  const answer = { status: 0, body: '' }
+  const res = {
+    writeHead: (status: number) => (answer.status = status),
+    end: (body: string) => (answer.body = body),
+  } as unknown as ServerResponse
+  const analyze = (req: IncomingMessage, telemetry: ClickHouseClient, version: string) =>
+    handleHooks(
+      req,
+      res,
+      { pathname: '/api/ai/hooks/analyze', method: HttpMethod.Post, body: { versionIds: [version] }, log: console },
+      { reader: admin, telemetry, agent: admin, model: () => model.model(choice('fake-hooks')) },
+    )
+  const hex = (part: string) => createHash('sha256').update(name(part)).digest('hex')
+  const hookRow = (version: string, command: string, matcher = '') => ({
+    version_id: version,
+    hook_id: `hook-${version}`,
+    agent: 'claude-code',
+    event: 'Stop',
+    matcher,
+    command,
+    handler: '{}',
+    script_status: 'none',
+  })
+  const sourceRow = (version: string, command: string, project: string, file = 'settings') => ({
+    host: 'm5-laptop',
+    agent: 'claude-code',
+    source_kind: 'project',
+    source_path: `/home/test/projects/${project}/.claude/${file}.json`,
+    folder: `/home/test/projects/${project}`,
+    hook_id: `hook-${version}`,
+    version_id: version,
+    event: 'Stop',
+    command,
+    active: 1,
+  })
+
+  it('sends every active source of the key that reader can see, and no source of a hidden project', async () => {
+    const reader = readerClient()
+    if (!reader) return
+    const command = `${name('lint')}.sh`
+    const shared = hex('key-shared')
+    const copy = hex('key-copy')
+    const hidden = name('share-hidden')
+    await insert('idb.hooks', [hookRow(shared, command), hookRow(copy, command, 'Stop')])
+    await insert('idb.hook_sources', [
+      sourceRow(shared, command, P.shareOn),
+      sourceRow(shared, command, P.shareOff),
+      sourceRow(copy, command, hidden),
+    ])
+    await projects.put(hidden, { hidden: true })
+    const calls = model.requests.length
+    try {
+      await analyze(owner, reader, shared)
+      const sent = model.requests
+        .slice(calls)
+        .map((request) => request.content)
+        .join('\n')
+      expect(sent).toContain(`/home/test/projects/${P.shareOn}`)
+      expect(sent).toContain(`/home/test/projects/${P.shareOff}`)
+      expect(sent).not.toContain(hidden)
     } finally {
-      await projects.put(projectOf.hidden, { hidden: false }, { hook_analysis: JobSwitch.Off })
-      await setAi(projectOf.on, { hook_analysis: JobSwitch.Off })
+      await projects.put(hidden, { hidden: false })
+    }
+  })
+
+  it('answers 403 to an account that is not an owner, and to a hook of a hidden project only', async () => {
+    const command = `${name('route')}.sh`
+    const versions = { visible: hex('route-visible'), hidden: hex('route-hidden') }
+    const projectOf = { visible: name('route-visible'), hidden: name('route-hidden') }
+    await insert('idb.hooks', [hookRow(versions.visible, command), hookRow(versions.hidden, `${command} --hidden`)])
+    await insert('idb.hook_sources', [
+      sourceRow(versions.visible, command, projectOf.visible),
+      sourceRow(versions.hidden, `${command} --hidden`, projectOf.hidden),
+    ])
+    await projects.put(projectOf.hidden, { hidden: true })
+    const calls = model.requests.length
+    try {
+      await expect(analyze(member, admin, versions.visible)).rejects.toMatchObject({
+        status: HttpStatus.Forbidden,
+        message: HOOK_OWNER_ONLY,
+      })
+      expect(model.requests.length).toBe(calls)
+      await analyze(owner, admin, versions.visible)
+      expect(JSON.parse(answer.body)).toMatchObject({ results: [{ versionId: versions.visible, status: 'done' }] })
+      const reader = readerClient()
+      if (reader)
+        await expect(analyze(owner, reader, versions.hidden)).rejects.toMatchObject({
+          status: HttpStatus.Forbidden,
+          message: HOOK_NOT_VISIBLE,
+        })
+    } finally {
+      await projects.put(projectOf.hidden, { hidden: false })
     }
   })
 

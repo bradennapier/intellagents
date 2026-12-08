@@ -19,7 +19,7 @@ export const TitleMode = {
 } as const
 export type TitleMode = (typeof TitleMode)[keyof typeof TitleMode]
 
-/** The session summary job and the hook analysis job of a project (`ai_summaries`, `hook_analysis`). */
+/** The session summary job of a project (`ai_summaries`), and the stored `hook_analysis` value. */
 export const JobSwitch = {
   /** The value of the `*` row. */
   Inherit: 'inherit',
@@ -34,7 +34,9 @@ export const projectAiSchema = z.object({
   ai_summaries: z.enum(JobSwitch),
   /** The model of the titles and summaries of this project. `null`: the model of the AI feature "Session titles and summaries". */
   ai_model: modelChoiceSchema.nullable(),
-  /** Hook analysis of the hook versions with a folder in this project. Global hooks (no folder) follow the `*` row. */
+  /**
+   * The old hook analysis switch. The store keeps the value, and no code reads it: an owner starts each hook analysis (spec ai-feature-followups M3).
+   */
   hook_analysis: z.enum(JobSwitch),
 })
 export type ProjectAi = z.infer<typeof projectAiSchema>

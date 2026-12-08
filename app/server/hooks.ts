@@ -1,17 +1,21 @@
 /**
- * The hook analysis routes (spec hook-inventory): the install-wide script text setting, and one model analysis per hook version.
+ * The hook analysis routes (spec hook-inventory, spec ai-feature-followups M3): the install-wide script text setting, and one model analysis per hook key.
  * - Only signed-in accounts reach these paths: they are not machine routes, and PUT and POST must be same-origin (`explorer/lib/app.mjs`).
- * - Only an owner account can change the script text setting, and only an analysis that an owner starts gets the script text
- *   (spec owner-hook-script-text, {@link isInstallOwner}).
+ * - Only an owner account can change the script text setting and start an analysis (spec owner-hook-script-text, {@link isInstallOwner}).
+ * - No analysis runs without a click: no job and no page view starts one.
  * @packageDocumentation
  */
+import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { chat, type AnyTextAdapter, type ChatMiddleware } from '@tanstack/ai'
 import {
+  type AnalyzeAllResponse,
   analyzeRequestSchema,
   type AnalyzeResponse,
   finishAnalysis,
+  HOOK_ANALYZE_ALL_PATH,
   HOOK_ANALYZE_PATH,
+  HOOK_PENDING_PATH,
   HOOK_SETTINGS_PATH,
   type HookAnalysis,
   HookAnalysisError,
@@ -22,19 +26,18 @@ import {
   type HookFacts,
   HookSetting,
   hookSettingsSchema,
+  PENDING_LIST_MAX,
+  type PendingHook,
   runRuleOf,
   ScriptStatus,
 } from '../shared/hook-analysis'
 import { AiCallSubject, AiCallTrigger, AiWorkKind } from '../shared/ai-calls'
-import { effectiveAi, JobSwitch, type ProjectAi, resolvedDefaults } from '../shared/ai-jobs'
-import { ProjectKey } from '../shared/contract'
 import { AiFeature } from '../shared/providers'
 import { accountId, isInstallOwner } from './account'
-import { type AiCall, type AiCallQueue, aiCalls } from './ai-calls'
+import { type AiCall, type AiCallQueue, aiCalls, isStoppedCall } from './ai-calls'
 import { QuerySettings, type ClickHouseClient, type QueryRow } from './clickhouse'
 import { AiTable, HttpMethod, HttpStatus } from './constants'
 import { jsonResponse, RequestError } from './errors'
-import { readProjectAi } from './projects'
 import { arrayParam } from './session-delete'
 import { nextTimestamp } from './store'
 
@@ -43,45 +46,21 @@ export const HOOK_MODEL_TIMEOUT_MS = 120_000
 /** A failed analysis runs again on a view after this time, with no `force`. */
 export const FAILED_RETRY_MS = 60 * 60 * 1000
 
-/** The 403 message of an analyze request for a hook version with no source in a project with hook analysis on. */
-export const HOOK_ANALYSIS_OFF =
-  'Hook analysis is off for the projects of this hook. An owner can turn it on in the Hooks tab.'
+/** The 403 message of the analyze routes for an account that is not an owner. */
+export const HOOK_OWNER_ONLY = 'Only an owner can start a hook analysis.'
+/** The 403 message of the pending route for an account that is not an owner. */
+export const HOOK_PENDING_OWNER_ONLY = 'Only an owner can list the hooks with no analysis.'
+/** The 403 message of an analyze request for a hook version with no active source that `reader` can see, for example a hook of a hidden project only. */
+export const HOOK_NOT_VISIBLE = 'This hook has no active source that you can see.'
 
 /**
- * The hook sources that may go to the model: the sources in a project with hook analysis `on` (spec settings-onboarding M5).
- * - A source with no folder is a global hook: it follows the `*` row. Else `idb_project_of('', folder)` gives its project, as the row filter of `idb.hook_sources` does.
- * - `projects` always holds `*`, so no list parameter is empty.
+ * The hook key of an `idb.hooks` row (`stack/sql/103-hook-keys.sql`). The matcher and the `if` rule are not in it.
+ * <agent>`queries/hook_inventory.sql` uses the same call. Change both together.</agent>
  */
-export interface HookSourceRule {
-  projects: string[]
-  modes: JobSwitch[]
-  fallback: JobSwitch
-}
+export const HOOK_KEY_SQL = `idb_hook_key(agent, event, command, JSONExtractRaw(handler, 'args'), script_status, script_sha256)`
 
-/** The SQL condition of a {@link HookSourceRule} on `idb.hook_sources`, with the parameters of {@link sourceRuleParams}. */
-export const SOURCE_ON_SQL = `if(folder = '', {fallback:String}, transform(idb_project_of('', folder), {projects:Array(String)}, {modes:Array(String)}, {fallback:String})) = 'on'`
-
-export const sourceRuleParams = (rule: HookSourceRule): Record<string, string> => ({
-  projects: arrayParam(rule.projects),
-  modes: arrayParam(rule.modes),
-  fallback: rule.fallback,
-})
-
-/** The {@link HookSourceRule} of the stored project settings ({@link readProjectAi}). */
-export function hookSourceRule(rows: ReadonlyMap<string, ProjectAi>): HookSourceRule {
-  const defaults = resolvedDefaults(rows.get(ProjectKey.Defaults))
-  const rule: HookSourceRule = {
-    projects: [ProjectKey.Defaults],
-    modes: [defaults.hook_analysis],
-    fallback: defaults.hook_analysis,
-  }
-  for (const [project, own] of rows) {
-    if (project === ProjectKey.Defaults) continue
-    rule.projects.push(project)
-    rule.modes.push(effectiveAi(own, defaults).hook_analysis)
-  }
-  return rule
-}
+/** The hook versions with an active source that `reader` can see. Read as `reader`, so the row filter of hidden projects applies. */
+const VISIBLE_VERSIONS_SQL = 'SELECT version_id FROM idb.hook_sources FINAL WHERE active = 1'
 
 /** The model of one analyze request: its catalog id and its adapter. */
 export interface HookModel {
@@ -108,7 +87,7 @@ export interface HookAnalysisDeps {
   runModel?: (
     adapter: AnyTextAdapter,
     facts: HookFacts,
-    versionId: string,
+    hookKey: string,
     signal: AbortController,
     middleware?: ChatMiddleware[],
   ) => Promise<HookAnalysisOutput>
@@ -127,14 +106,14 @@ export interface HookAnalysisDeps {
 export async function runHookModel(
   adapter: AnyTextAdapter,
   facts: HookFacts,
-  versionId: string,
+  hookKey: string,
   abortController: AbortController,
   middleware: ChatMiddleware[] = [],
 ): Promise<HookAnalysisOutput> {
   const request = hookAnalysisRequest(facts)
   return chat({
     adapter,
-    threadId: `hook-analysis-${versionId}`,
+    threadId: `hook-analysis-${hookKey}`,
     systemPrompts: request.systemPrompts,
     messages: request.messages,
     outputSchema: hookAnalysisOutputSchema,
@@ -182,33 +161,92 @@ async function readStored(reader: ClickHouseClient, ids: string[]): Promise<Map<
   return new Map(result.rows.map((row) => [text(row.version_id), storedAnalysis(row)]))
 }
 
+/** Each version of the keys of `ids`, with its key. So the map also holds the requested versions that `idb.hooks` has. */
+async function readKeyVersions(telemetry: ClickHouseClient, ids: string[]): Promise<Map<string, string>> {
+  const result = await telemetry.query(
+    `SELECT version_id, ${HOOK_KEY_SQL} AS hook_key FROM idb.hooks FINAL
+     WHERE ${HOOK_KEY_SQL} IN (SELECT ${HOOK_KEY_SQL} FROM idb.hooks FINAL WHERE version_id IN {ids:Array(String)})`,
+    { params: { ids: arrayParam(ids) }, settings: QuerySettings.State },
+  )
+  return new Map(result.rows.map((row) => [text(row.version_id), text(row.hook_key)]))
+}
+
+/** The requested versions with an active source that `reader` can see. */
+async function visibleVersions(telemetry: ClickHouseClient, ids: string[]): Promise<Set<string>> {
+  const result = await telemetry.query(
+    `SELECT DISTINCT version_id FROM idb.hook_sources FINAL WHERE active = 1 AND version_id IN {ids:Array(String)}`,
+    { params: { ids: arrayParam(ids) }, settings: QuerySettings.State },
+  )
+  return new Set(result.rows.map((row) => text(row.version_id)))
+}
+
 /**
- * The facts of one hook version, or null when `idb.hooks` has no such version.
+ * Each hook key with an active source that `reader` can see and no `done` analysis, in event and command order.
+ * - Read as `reader`: a hook that only hidden projects use is not in the list.
+ * - `versionId` and the source fields come from one visible source of the key: the first by kind and path.
+ */
+export async function readPending(telemetry: ClickHouseClient): Promise<PendingHook[]> {
+  const first = (column: string) =>
+    `argMin(s.${column}, tuple(s.source_kind, s.source_path, s.version_id)) AS ${column}`
+  const result = await telemetry.query(
+    `WITH keyed AS (SELECT version_id, ${HOOK_KEY_SQL} AS hook_key FROM idb.hooks FINAL)
+     SELECT k.hook_key AS hook_key, ${['version_id', 'agent', 'event', 'command', 'script_path', 'source_kind', 'source_label'].map(first).join(', ')}
+     FROM (SELECT * FROM idb.hook_sources FINAL WHERE active = 1) AS s
+     INNER JOIN keyed AS k ON k.version_id = s.version_id
+     WHERE k.hook_key NOT IN (
+       SELECT hook_key FROM keyed WHERE version_id IN
+         (SELECT version_id FROM ${AiTable.HookAnalyses} FINAL WHERE deleted = 0 AND status = {done:String}))
+     GROUP BY k.hook_key
+     ORDER BY event, command, hook_key`,
+    { params: { done: HookAnalysisStatus.Done }, settings: QuerySettings.Analytics },
+  )
+  return result.rows.map((row) => ({
+    hookKey: text(row.hook_key),
+    versionId: text(row.version_id),
+    agent: text(row.agent),
+    event: text(row.event),
+    command: text(row.command),
+    scriptPath: text(row.script_path),
+    sourceKind: text(row.source_kind),
+    sourceLabel: text(row.source_label),
+  }))
+}
+
+/**
+ * The facts of one hook key for the model, or null when `idb.hooks` has no `versionId`.
+ * - Only the versions of the key with an active source that `reader` can see add trigger rules and sources. A version of a hidden project only, or with no active source, adds nothing.
+ * - The handler comes from `versionId` (the version that the owner chose), with no `if` rule.
  * - The script text goes in only when `sendScriptText` is on and the status is stored.
- * - `rule`: only the sources that it allows. A source of a project with hook analysis off never goes to the model.
  * - Runs: every host, the same agent and event, and the command or one of its expanded forms. No output text.
  */
 export async function readFacts(
   telemetry: ClickHouseClient,
+  hookKey: string,
   versionId: string,
   sendScriptText: boolean,
-  rule?: HookSourceRule,
 ): Promise<HookFacts | null> {
-  const params = { version: versionId }
   const hook = (
     await telemetry.query(
-      `SELECT agent, event, matcher, handler, command, script_status, script_bytes, script_text FROM idb.hooks FINAL
+      `SELECT agent, event, handler, command, script_status, script_bytes, script_text FROM idb.hooks FINAL
        WHERE version_id = {version:String} LIMIT 1`,
-      { params, settings: QuerySettings.State },
+      { params: { version: versionId }, settings: QuerySettings.State },
     )
   ).rows[0]
   if (!hook) return null
+  const triggers = (
+    await telemetry.query(
+      `SELECT DISTINCT matcher, JSONExtractString(handler, 'if') AS if_rule FROM idb.hooks FINAL
+       WHERE ${HOOK_KEY_SQL} = {key:String} AND version_id IN (${VISIBLE_VERSIONS_SQL})
+       ORDER BY matcher, if_rule LIMIT 50`,
+      { params: { key: hookKey }, settings: QuerySettings.State },
+    )
+  ).rows
   const sources = (
     await telemetry.query(
-      `SELECT source_kind, source_label, source_path, folder, script_path, expanded_command FROM idb.hook_sources FINAL
-       WHERE version_id = {version:String} AND active = 1${rule ? ` AND ${SOURCE_ON_SQL}` : ''}
+      `SELECT DISTINCT source_kind, source_label, source_path, folder, script_path, expanded_command FROM idb.hook_sources FINAL
+       WHERE active = 1 AND version_id IN (SELECT version_id FROM idb.hooks FINAL WHERE ${HOOK_KEY_SQL} = {key:String})
        ORDER BY source_kind, folder, source_path LIMIT 50`,
-      { params: { ...params, ...(rule && sourceRuleParams(rule)) }, settings: QuerySettings.State },
+      { params: { key: hookKey }, settings: QuerySettings.State },
     )
   ).rows
   const agent = text(hook.agent)
@@ -243,14 +281,14 @@ export async function readFacts(
   try {
     const parsed: unknown = JSON.parse(text(hook.handler))
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
-      handler = Object.fromEntries(Object.entries(parsed))
+      handler = Object.fromEntries(Object.entries(parsed).filter(([name]) => name !== 'if'))
   } catch {
     /* A handler that does not parse goes to the model as an empty object. */
   }
   return {
     agent,
     event,
-    matcher: text(hook.matcher),
+    triggers: triggers.map((row) => ({ matcher: text(row.matcher), if: text(row.if_rule) })),
     handler,
     scriptTextSent,
     sources: sources.map((source) => ({
@@ -279,59 +317,75 @@ export async function readFacts(
   }
 }
 
+/** The input of {@link startHookAnalyses}. */
+export interface AnalyzeInput {
+  versionIds: string[]
+  force?: boolean | undefined
+  /**
+   * True when an owner account starts the analysis ({@link isInstallOwner}). Only then the script text setting counts.
+   * - The server sets it after the strict parse of the request body, so a client cannot send it.
+   */
+  startedByOwner?: boolean | undefined
+  /** What started the analysis. Default: `user`. */
+  trigger?: AiCallTrigger | undefined
+  /** The batch of {@link HOOK_ANALYZE_ALL_PATH}. A stop can end all its items. */
+  batchId?: string | undefined
+  /** The account of the request, for the `ai.calls` row. */
+  account?: string | undefined
+}
+
+type KeyResult = Omit<AnalyzeResponse['results'][number], 'versionId'>
+
 /**
- * Analyzes each requested version that needs it, and returns the stored or new analysis of each.
- * - Skips a `done` version unless `force`. Runs a `failed` version again with `force`, or when it is older than {@link FAILED_RETRY_MS}.
- * - A model error writes a `failed` row with a fixed text ({@link HookAnalysisError}) and logs only the version id and `error.code`.
- * - Reads the script text setting only when `input.startedByOwner` is true. Missing or false: no script text, whatever the setting says.
- * - Each version is one work item of the call queue: the reads, the model call and the write. A request for a version that waits or runs gets the result of that item.
- * - A stopped item writes no row, so the old analysis stays. The answer then rejects with `AiCallStopped` after every item ended.
+ * Reads what the analysis needs, puts one work item for each hook key in the call queue, and returns `done`: the stored or new analysis of each requested version.
+ * - Each version maps to its key ({@link HOOK_KEY_SQL}). The analysis of a key is its newest row of any version. 2 versions of one key make 1 item.
+ * - Reuses a `done` row unless `force`. Reuses a `failed` row younger than {@link FAILED_RETRY_MS} unless `force` or a `batch` trigger.
+ * - The new row goes to the requested version of the key.
+ * - A model error writes a `failed` row with a fixed text ({@link HookAnalysisError}) and logs only the key and `error.code`.
+ * - A stopped item writes no row, so the old analysis stays. `done` then rejects with `AiCallStopped` after every item ended.
+ * - The items join the queue before this function returns, so `GET /api/ai/calls/live` shows them at once.
  */
-export async function analyzeHookVersions(
-  input: {
-    versionIds: string[]
-    force?: boolean | undefined
-    /**
-     * True when an owner account starts the analysis ({@link isInstallOwner}).
-     * - The server sets it after the strict parse of the request body, so a client cannot send it.
-     */
-    startedByOwner?: boolean | undefined
-    /** The sources that may go to the model ({@link readFacts}). */
-    sources?: HookSourceRule | undefined
-    /** What started the analysis. Default: `user`. */
-    trigger?: AiCallTrigger | undefined
-    /** The account of the request, for the `ai.calls` row. */
-    account?: string | undefined
-  },
+export async function startHookAnalyses(
+  input: AnalyzeInput,
   deps: HookAnalysisDeps,
-): Promise<AnalyzeResponse> {
-  const model = await deps.model()
+  model?: HookModel,
+): Promise<{ done: Promise<AnalyzeResponse> }> {
+  const chosenModel = model ?? (await deps.model())
   const now = deps.now ?? Date.now
-  const stored = await readStored(deps.reader, input.versionIds)
+  const keyOf = await readKeyVersions(deps.telemetry, input.versionIds)
+  const stored = await readStored(deps.reader, [...keyOf.keys()])
+  const newest = new Map<string, HookAnalysis>()
+  for (const [versionId, analysis] of stored) {
+    const key = keyOf.get(versionId) ?? ''
+    const old = newest.get(key)
+    if (!old || Date.parse(analysis.updated_at) > Date.parse(old.updated_at)) newest.set(key, analysis)
+  }
   const sendScriptText = input.startedByOwner === true && (await readSendScriptText(deps.reader))
   const runModel = deps.runModel ?? runHookModel
   const calls = deps.calls ?? aiCalls
 
-  async function analyze(versionId: string, call: AiCall): Promise<AnalyzeResponse['results'][number]> {
-    const facts = await readFacts(deps.telemetry, versionId, sendScriptText, input.sources)
-    if (!facts) return { versionId, status: HookAnalysisStatus.Missing }
+  async function analyze(hookKey: string, versionId: string, call: AiCall): Promise<KeyResult> {
+    const facts = await readFacts(deps.telemetry, hookKey, versionId, sendScriptText)
+    if (!facts) return { status: HookAnalysisStatus.Missing }
     let outcome: { output: HookAnalysisOutput } | { error: (typeof HookAnalysisError)[keyof typeof HookAnalysisError] }
     try {
       outcome = {
         output: finishAnalysis(
           facts,
-          await runModel(model.adapter, facts, versionId, call.abortController, [call.middleware]),
+          await runModel(chosenModel.adapter, facts, hookKey, call.abortController, [call.middleware]),
         ),
       }
     } catch (error) {
       call.throwIfStopped()
       call.fail(error)
       const code = error && typeof error === 'object' && 'code' in error ? String(error.code).slice(0, 80) : ''
-      deps.log.warn('Hook analysis failed.', versionId, code)
+      deps.log.warn('Hook analysis failed.', hookKey, code)
       outcome = { error: call.timedOut ? HookAnalysisError.Timeout : HookAnalysisError.Failed }
     }
     call.throwIfStopped()
-    const updated = nextTimestamp([stored.get(versionId)?.updated_at ?? ''].filter(Boolean))
+    const updated = nextTimestamp(
+      [stored.get(versionId)?.updated_at ?? '', newest.get(hookKey)?.updated_at ?? ''].filter(Boolean),
+    )
     const empty = {
       executes: '',
       effect: '',
@@ -344,7 +398,7 @@ export async function analyzeHookVersions(
     const analysis: HookAnalysis = {
       ...('output' in outcome && outcome.output ? outcome.output : empty),
       status: 'output' in outcome ? HookAnalysisStatus.Done : HookAnalysisStatus.Failed,
-      model: model.id,
+      model: chosenModel.id,
       sent_script: facts.scriptTextSent,
       error: 'error' in outcome ? outcome.error : '',
       updated_at: updated,
@@ -360,57 +414,74 @@ export async function analyzeHookVersions(
         created_at: updated,
       },
     ])
-    return { versionId, status: analysis.status, analysis }
+    return { status: analysis.status, analysis }
   }
 
-  const settled = await Promise.allSettled(
-    input.versionIds.map(async (versionId) => {
-      const existing = stored.get(versionId)
-      if (existing && !input.force) {
-        if (existing.status === HookAnalysisStatus.Done)
-          return { versionId, status: existing.status, analysis: existing }
-        if (now() - Date.parse(existing.updated_at) < FAILED_RETRY_MS)
-          return { versionId, status: existing.status, analysis: existing }
-      }
-      return calls.run(
-        {
-          feature: AiFeature.HookAnalysis,
-          trigger: input.trigger ?? AiCallTrigger.User,
-          kind: AiWorkKind.HookAnalysis,
-          subject: { kind: AiCallSubject.Hook, id: versionId },
-          account: input.account,
-          provider: model.provider,
-          model: model.id,
-          timeoutMs: HOOK_MODEL_TIMEOUT_MS,
-          agent: deps.agent,
-          log: deps.log,
-        },
-        (call) => analyze(versionId, call),
-      )
-    }),
-  )
-  const results: AnalyzeResponse['results'] = []
-  for (const result of settled) {
-    if (result.status === 'rejected') throw result.reason
-    results.push(result.value)
+  function analyzeKey(hookKey: string, versionId: string): Promise<KeyResult> {
+    const existing = newest.get(hookKey)
+    if (existing && !input.force) {
+      const fresh =
+        existing.status === HookAnalysisStatus.Done ||
+        (input.trigger !== AiCallTrigger.Batch && now() - Date.parse(existing.updated_at) < FAILED_RETRY_MS)
+      if (fresh) return Promise.resolve({ status: existing.status, analysis: existing })
+    }
+    return calls.run(
+      {
+        feature: AiFeature.HookAnalysis,
+        trigger: input.trigger ?? AiCallTrigger.User,
+        kind: AiWorkKind.HookAnalysis,
+        subject: { kind: AiCallSubject.Hook, id: hookKey },
+        account: input.account,
+        provider: chosenModel.provider,
+        model: chosenModel.id,
+        batchId: input.batchId,
+        timeoutMs: HOOK_MODEL_TIMEOUT_MS,
+        agent: deps.agent,
+        log: deps.log,
+      },
+      (call) => analyze(hookKey, versionId, call),
+    )
   }
-  return { results }
+
+  const byKey = new Map<string, Promise<KeyResult>>()
+  const items = input.versionIds.map((versionId) => {
+    const hookKey = keyOf.get(versionId)
+    if (!hookKey) return Promise.resolve({ versionId, status: HookAnalysisStatus.Missing })
+    let result = byKey.get(hookKey)
+    if (!result) {
+      result = analyzeKey(hookKey, versionId)
+      byKey.set(hookKey, result)
+    }
+    return result.then((value) => ({ versionId, ...value }))
+  })
+  const done = Promise.allSettled(items).then((settled) => {
+    const results: AnalyzeResponse['results'] = []
+    for (const result of settled) {
+      if (result.status === 'rejected') throw result.reason
+      results.push(result.value)
+    }
+    return { results }
+  })
+  return { done }
 }
 
-/** The requested versions with an active source that `rule` allows. Read as `reader`, so a hidden project gives no source. */
-async function versionsInRule(telemetry: ClickHouseClient, ids: string[], rule: HookSourceRule): Promise<Set<string>> {
-  const result = await telemetry.query(
-    `SELECT DISTINCT version_id FROM idb.hook_sources FINAL WHERE active = 1 AND version_id IN {ids:Array(String)} AND ${SOURCE_ON_SQL}`,
-    { params: { ids: arrayParam(ids), ...sourceRuleParams(rule) }, settings: QuerySettings.State },
-  )
-  return new Set(result.rows.map((row) => text(row.version_id)))
+/** Analyzes the requested versions and waits for the result ({@link startHookAnalyses}). */
+export async function analyzeHookVersions(input: AnalyzeInput, deps: HookAnalysisDeps): Promise<AnalyzeResponse> {
+  return (await startHookAnalyses(input, deps)).done
+}
+
+function ownerOnly(req: IncomingMessage, message: string): string {
+  const account = accountId(req)
+  if (!isInstallOwner(req)) throw new RequestError(message, HttpStatus.Forbidden)
+  return account
 }
 
 /**
- * Routes `GET` and `PUT` {@link HOOK_SETTINGS_PATH} and `POST` {@link HOOK_ANALYZE_PATH}. Returns false for another path.
- * - `PUT` and `POST` need a signed-in account (`accountId`), like every write of this module.
- * - `PUT` also needs an owner account ({@link isInstallOwner}). Another account gets 403 and nothing is written.
- * - `POST` answers 403 ({@link HOOK_ANALYSIS_OFF}) when a version has no source in a project with hook analysis on, and it sends only such sources.
+ * Routes the hook analysis paths. Returns false for another path.
+ * - `GET` {@link HOOK_SETTINGS_PATH}: every account. `PUT`: an owner account only.
+ * - `POST` {@link HOOK_ANALYZE_PATH}: an owner account only. It answers 403 ({@link HOOK_NOT_VISIBLE}) when a version has no active source that `reader` can see.
+ * - `GET` {@link HOOK_PENDING_PATH} and `POST` {@link HOOK_ANALYZE_ALL_PATH}: an owner account only. The batch answers at once with its `batchId`.
+ * - Another account gets 403 and nothing is written. Every account can still read the stored analyses (`queries/hook_inventory.sql`).
  */
 export async function handleHooks(
   req: IncomingMessage,
@@ -425,9 +496,7 @@ export async function handleHooks(
     }
     if (ctx.method !== HttpMethod.Put)
       throw new RequestError('Use GET or PUT for the hook analysis settings.', HttpStatus.MethodNotAllowed)
-    accountId(req)
-    if (!isInstallOwner(req))
-      throw new RequestError('Only an owner account can change this setting.', HttpStatus.Forbidden)
+    ownerOnly(req, 'Only an owner account can change this setting.')
     const { sendScriptText } = hookSettingsSchema.parse(ctx.body)
     await deps.agent.insert(AiTable.HookSettings, [
       { setting: HookSetting.SendScriptText, enabled: sendScriptText ? 1 : 0, updated_at: nextTimestamp() },
@@ -438,20 +507,45 @@ export async function handleHooks(
   if (ctx.pathname === HOOK_ANALYZE_PATH) {
     if (ctx.method !== HttpMethod.Post)
       throw new RequestError('Use POST to analyze hooks.', HttpStatus.MethodNotAllowed)
-    accountId(req)
+    const account = ownerOnly(req, HOOK_OWNER_ONLY)
     const request = analyzeRequestSchema.parse(ctx.body)
-    const sources = hookSourceRule(await readProjectAi(deps.reader))
-    const allowed = await versionsInRule(deps.telemetry, request.versionIds, sources)
-    if (request.versionIds.some((id) => !allowed.has(id)))
-      throw new RequestError(HOOK_ANALYSIS_OFF, HttpStatus.Forbidden)
-    const input = {
-      ...request,
-      startedByOwner: isInstallOwner(req),
-      sources,
-      trigger: AiCallTrigger.User,
-      account: accountId(req),
-    }
+    const visible = await visibleVersions(deps.telemetry, request.versionIds)
+    if (request.versionIds.some((id) => !visible.has(id)))
+      throw new RequestError(HOOK_NOT_VISIBLE, HttpStatus.Forbidden)
+    const input = { ...request, startedByOwner: true, trigger: AiCallTrigger.User, account }
     jsonResponse(res, await analyzeHookVersions(input, { ...deps, log: ctx.log }))
+    return true
+  }
+  if (ctx.pathname === HOOK_PENDING_PATH) {
+    if (ctx.method !== HttpMethod.Get)
+      throw new RequestError('Use GET for the hooks with no analysis.', HttpStatus.MethodNotAllowed)
+    ownerOnly(req, HOOK_PENDING_OWNER_ONLY)
+    const pending = await readPending(deps.telemetry)
+    jsonResponse(res, { total: pending.length, hooks: pending.slice(0, PENDING_LIST_MAX) })
+    return true
+  }
+  if (ctx.pathname === HOOK_ANALYZE_ALL_PATH) {
+    if (ctx.method !== HttpMethod.Post)
+      throw new RequestError('Use POST to analyze all hooks.', HttpStatus.MethodNotAllowed)
+    const account = ownerOnly(req, HOOK_OWNER_ONLY)
+    const model = await deps.model()
+    const pending = await readPending(deps.telemetry)
+    const batchId = randomUUID()
+    if (pending.length) {
+      const input = {
+        versionIds: pending.map((hook) => hook.versionId),
+        startedByOwner: true,
+        trigger: AiCallTrigger.Batch,
+        batchId,
+        account,
+      }
+      const { done } = await startHookAnalyses(input, { ...deps, log: ctx.log }, model)
+      done.catch((error: unknown) => {
+        if (!isStoppedCall(error))
+          ctx.log.warn('The hook analysis batch failed.', error instanceof Error ? error.name : '')
+      })
+    }
+    jsonResponse(res, { batchId, count: pending.length } satisfies AnalyzeAllResponse)
     return true
   }
   return false
