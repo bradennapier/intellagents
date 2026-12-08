@@ -19,6 +19,7 @@ import { ViewHeader } from '../../shell/View'
 import { AccountPasskeys } from './AccountPasskeys'
 import { AccountConnections } from './AccountConnections'
 import { AgentTokens } from './AgentTokens'
+import { AiSettingsCards } from './AiSettings'
 import { HookAnalysisSettings } from './HookAnalysisSettings'
 import { UpdateSettings, useShowUpdates } from './UpdateSettings'
 
@@ -111,6 +112,7 @@ export function SettingsPage() {
           <Card className="settings-services" title={<SectionTitle icon={CableIcon}>Connected services</SectionTitle>}>
             <AccountConnections key={account.data.id} account={account.data} />
           </Card>
+          <AiSettingsCards accountId={account.data.id} />
           <Card className="settings-hooks" title={<SectionTitle icon={WebhookIcon}>Hook analysis</SectionTitle>}>
             <HookAnalysisSettings accountId={account.data.id} />
           </Card>

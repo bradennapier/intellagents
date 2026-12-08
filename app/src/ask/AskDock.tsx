@@ -23,7 +23,7 @@ import { AskShortcuts } from './AskShortcuts'
 import { startersFor } from './starters'
 import { ChatSettingsButton } from './ChatSettings'
 import { useChatPreferences } from './chatSettingsStore'
-import { ModelPicker } from './components/ModelPicker'
+import { choiceOf, isChoice, ModelPicker } from './components/ModelPicker'
 import { Thread } from './components/Thread'
 import { SchemaBrowserButton } from './SchemaBrowserButton'
 import { QueryHistoryButton } from './QueryHistory'
@@ -159,17 +159,19 @@ function ReadyDock({
   const error = catalogError
     ? catalogError instanceof AskHttpError && catalogError.status === 503 && /not deployed/i.test(catalogError.message)
       ? 'Ask is not deployed on this server yet.'
-      : catalogError instanceof AskHttpError && catalogError.status === 503 && /not connected/i.test(catalogError.message)
+      : catalogError instanceof AskHttpError &&
+          catalogError.status === 503 &&
+          /not connected/i.test(catalogError.message)
         ? catalogError.message
-        : 'The proxy model list could not refresh. Ask will try again.'
+        : 'The model list could not refresh. Ask will try again.'
     : catalogLoaded && !models.some((item) => !item.unavailableReason)
-      ? 'The proxy has no chat models available.'
+      ? 'The model providers have no chat models available.'
       : undefined
   const { preferences, updatePreferences, storageError } = saved
-  const model = (
-    models.find((item) => item.id === preferences.defaultModel && !item.unavailableReason) ??
+  const current =
+    models.find((item) => isChoice(item, preferences.defaultModel) && !item.unavailableReason) ??
     models.find((item) => !item.unavailableReason)
-  )?.id
+  const model = useMemo(() => current && choiceOf(current), [current])
   const [threadId, setThreadId] = useState<string | undefined>(() =>
     ask ? threadOf(ask) : demo ? DEMO_THREAD_ID : loadDockThread(),
   )

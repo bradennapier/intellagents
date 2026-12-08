@@ -18,6 +18,7 @@ import {
 import type { ModelInfo } from '../../shared/contract'
 import { announce } from '../shell/announce'
 import { ConnectorSettings } from './ConnectorSettings'
+import { choiceOf, isChoice, ModelPicker } from './components/ModelPicker'
 import type { ExplorerAccount } from '../data/account'
 
 interface ChatSettingsProps {
@@ -117,7 +118,7 @@ function SettingsDialog({
   const [tokens, setTokens] = useState(String(draft.settings.maxOutputTokens ?? ''))
   const [status, setStatus] = useState('')
   const defaultModel = models.find((model) => !model.unavailableReason)
-  const selectedModel = models.find((model) => model.id === draft.defaultModel && !model.unavailableReason)
+  const selectedModel = models.find((model) => isChoice(model, draft.defaultModel) && !model.unavailableReason)
   const hasTools = draft.settings.toolAccess !== ToolAccess.None
 
   useLayoutEffect(() => {
@@ -224,29 +225,19 @@ function SettingsDialog({
                   : undefined
               }
             >
-              <select
-                className="menu-select"
+              <ModelPicker
                 id={`${id}-model`}
-                aria-describedby={
-                  draft.defaultModel && models.length && !selectedModel ? `${id}-model-help` : undefined
-                }
+                className=""
+                {...(draft.defaultModel && models.length && !selectedModel ? { describedBy: `${id}-model-help` } : {})}
                 disabled={!defaultModel}
-                value={selectedModel?.id ?? ''}
-                onChange={(event) => {
-                  setDraft({ ...draft, defaultModel: event.target.value || null })
+                models={models}
+                value={selectedModel ? choiceOf(selectedModel) : null}
+                emptyLabel={defaultModel ? `Server default · ${defaultModel.label}` : 'Model list unavailable'}
+                onChange={(choice) => {
+                  setDraft({ ...draft, defaultModel: choice })
                   setStatus('')
                 }}
-              >
-                <option value="">
-                  {defaultModel ? `Server default · ${defaultModel.label}` : 'Model list unavailable'}
-                </option>
-                {models.map((model) => (
-                  <option key={model.id} value={model.id} disabled={!!model.unavailableReason}>
-                    {model.label}
-                    {model.unavailableReason && ' · ' + model.unavailableReason}
-                  </option>
-                ))}
-              </select>
+              />
             </Field>
             <Field
               name={`${id}-effort`}

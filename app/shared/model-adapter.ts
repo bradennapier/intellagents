@@ -8,21 +8,31 @@ import { createOpenaiChatCompletions } from '@tanstack/ai-openai'
 import { createModel, extendAdapter, type AnyTextAdapter } from '@tanstack/ai'
 
 /**
- * The adapter of one model of the proxy catalog.
+ * The key that the SDKs get for a provider with no key: both SDKs refuse an empty key.
+ * - The adapter removes the key header, so this value never leaves the server.
+ */
+const NO_KEY = 'no-key'
+
+/**
+ * The adapter of one model of a provider catalog.
  * - `provider` `anthropic`: the Anthropic Messages API at `baseURL`, with the key as an API key.
  * - Any other provider: the OpenAI-compatible chat completions API at `baseURL/v1`.
+ * - An empty `apiKey` (a provider with no key): no `x-api-key` or `Authorization` header.
  */
 export function createTextAdapter(
   model: { id: string; provider: string },
   connection: { apiKey: string; baseURL: string },
 ): AnyTextAdapter {
   const customModels = [createModel(model.id, ['text'])]
+  const apiKey = connection.apiKey || NO_KEY
   return model.provider === 'anthropic'
-    ? extendAdapter(createAnthropicChat, customModels)(model.id, connection.apiKey, {
+    ? extendAdapter(createAnthropicChat, customModels)(model.id, apiKey, {
         baseURL: connection.baseURL,
         auth: 'api-key',
+        ...(!connection.apiKey && { defaultHeaders: { 'x-api-key': null } }),
       })
-    : extendAdapter(createOpenaiChatCompletions, customModels)(model.id, connection.apiKey, {
+    : extendAdapter(createOpenaiChatCompletions, customModels)(model.id, apiKey, {
         baseURL: connection.baseURL + '/v1',
+        ...(!connection.apiKey && { defaultHeaders: { Authorization: null } }),
       })
 }

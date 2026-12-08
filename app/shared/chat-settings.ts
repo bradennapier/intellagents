@@ -4,6 +4,7 @@
  */
 import { z } from 'zod'
 import { ConnectorId, connectorIdSchema } from './connectors'
+import { INSTALLER_PROVIDER, modelChoiceSchema, type ModelChoice } from './providers'
 
 export const ReasoningEffort = {
   Default: 'default',
@@ -41,7 +42,20 @@ export type ChatSettings = z.infer<typeof chatSettingsSchema>
 export const DEFAULT_CHAT_SETTINGS = chatSettingsSchema.parse({})
 
 export const preferencesSchema = z.strictObject({
-  defaultModel: z.string().min(1).max(200).nullable(),
+  /**
+   * The Ask model of this account. `null`: the Ask feature model of the install, else the first available model.
+   * - A string is the format before model choices. It becomes a model of {@link INSTALLER_PROVIDER}, the only provider of that time.
+   */
+  defaultModel: z
+    .union([
+      modelChoiceSchema,
+      z
+        .string()
+        .min(1)
+        .max(200)
+        .transform((model): ModelChoice => ({ provider: INSTALLER_PROVIDER, model })),
+    ])
+    .nullable(),
   settings: chatSettingsSchema,
 })
 export type ChatPreferences = z.infer<typeof preferencesSchema>

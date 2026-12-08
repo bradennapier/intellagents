@@ -204,6 +204,11 @@ export const chatRequestSchema = z.object({
   messages: z.array(z.unknown()),
   /** One id from `GET /api/ai/models`. */
   model: z.string().min(1),
+  /**
+   * The `providerId` of the model in `GET /api/ai/models`.
+   * - Absent: the first provider whose list has `model`, so a client of the time before providers keeps working.
+   */
+  provider: z.string().min(1).max(64).optional(),
   settings: chatSettingsSchema.default(DEFAULT_CHAT_SETTINGS),
   /**
    * The effective filters of the page, unless the user turned the filters chip off.
@@ -219,7 +224,15 @@ export type ChatRequest = z.infer<typeof chatRequestSchema>
 export const modelInfoSchema = z.object({
   id: z.string(),
   label: z.string(),
+  /**
+   * The `owned_by` of the catalog row, else `proxy`. Always `anthropic` for an `anthropic-compatible` provider.
+   * - The value `anthropic` selects the Anthropic adapter (`shared/model-adapter.ts`).
+   */
   provider: z.string().min(1),
+  /** The provider that serves the model: an ID of `GET /api/ai/providers`, or `installer`. */
+  providerId: z.string().min(1),
+  /** The provider name, for the group label of a model picker. */
+  providerName: z.string(),
   unavailableReason: z.string().optional(),
 })
 export type ModelInfo = z.infer<typeof modelInfoSchema>
@@ -240,6 +253,8 @@ export const createThreadSchema = z.object({
   threadId: z.string().min(1).optional(),
   title: z.string().max(200).optional(),
   model: z.string().optional(),
+  /** The `providerId` of `model`. Same rule as {@link chatRequestSchema} `provider`. */
+  provider: z.string().min(1).max(64).optional(),
 })
 
 /** `PATCH /api/ai/threads/:id` body. */

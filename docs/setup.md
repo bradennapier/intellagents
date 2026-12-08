@@ -77,7 +77,11 @@ Ask is an agent that answers questions about your sessions with SQL, and builds 
 
 The command asks for the base address and the API key (hidden), checks that `/v1/models` answers, and restarts the app.
 
-Ask also analyzes hooks. When you open the **Hooks** tab of a session, the app sends each hook version with no analysis to the first model of the provider, once. **Settings → Hook analysis** controls whether the script text goes too (off by default). Only an owner account can change it. In a local install, that is its one account.
+An owner account can also add providers in **Settings → AI providers**: CLIProxyAPI (the app looks for it on port 8317), OpenRouter, Anthropic, OpenAI, a local model server or another address. The app tests each provider before it saves it. The keys stay encrypted in the app-state volume. The browser gets only the last 4 characters of a key. The connection of `./intellagents ask` shows there as **Installer**, and only the command changes it.
+
+**Settings → AI features** sets the model of each feature: the default model of Ask, and the model of hook analysis. Ask uses the first available model when no model is set.
+
+Ask also analyzes hooks. When you open the **Hooks** tab of a session, the app sends each hook version with no analysis to the hook analysis model, once. With no hook analysis model, it does not analyze. **Settings → Hook analysis** controls whether the script text goes too (off by default). Only an owner account can change it. In a local install, that is its one account.
 
 | Provider                                                                     | Base address                | Note                                                                                                    |
 | ---------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------- |

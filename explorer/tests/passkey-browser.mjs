@@ -237,7 +237,7 @@ export async function testBrowserPasskeys(t, options) {
     )
     assert.equal(updated.status, 200)
     const savedSettings = await updated.json()
-    assert.equal(savedSettings.preferences.defaultModel, 'fixture-passkey-model')
+    assert.deepEqual(savedSettings.preferences.defaultModel, { provider: 'installer', model: 'fixture-passkey-model' })
     await visit(site + '/auth/passkey/login')
     const [cookieName, value] = cookie.split('=')
     await cmd('POST', '/cookie', { cookie: { name: cookieName, value, path: '/', secure: true, httpOnly: true } })
