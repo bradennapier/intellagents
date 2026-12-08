@@ -10,6 +10,8 @@ import {
   repoUrl,
   safeHttpUrl,
   ticketUrl,
+  hiddenProjects,
+  projectLabel,
 } from './project-links'
 
 describe(safeHttpUrl.name, () => {
@@ -85,9 +87,7 @@ describe(parsePrRef.name, () => {
 describe(prLabel.name, () => {
   it('shortens a PR of the project repository and names the repository of another', () => {
     expect(prLabel('Acme/storefront#126', 'Acme/storefront')).toBe('#126')
-    expect(prLabel('acme/Storefront#126', 'https://github.com/Acme/storefront.git')).toBe(
-      '#126',
-    )
+    expect(prLabel('acme/Storefront#126', 'https://github.com/Acme/storefront.git')).toBe('#126')
     expect(prLabel('vercel/ai#22192', 'Acme/storefront')).toBe('ai#22192')
     expect(prLabel('vercel/ai#22192', '')).toBe('ai#22192')
     expect(prLabel('odd', 'x/y')).toBe('')
@@ -127,11 +127,25 @@ describe(projectSettings.name, () => {
       ticket_prefixes: ['SHOP', 'WX'],
       ticket_url: LIST.defaults.ticket_url,
       detected_repo: '',
+      alias: '',
     })
     expect(projectSettings(undefined, 'storefront')).toBe(NO_PROJECT_SETTINGS)
   })
   it('never turns a stored unsafe repository URL into a link', () =>
     expect(repoUrl(projectSettings(LIST, 'storefront'))).toBeUndefined())
+})
+
+describe(projectLabel.name, () => {
+  it('shows the alias with the project name as the tooltip, and the name alone with no alias', () => {
+    expect(projectLabel('storefront', 'Shop')).toEqual({ text: 'Shop', title: 'storefront' })
+    expect(projectLabel('storefront', '')).toEqual({ text: 'storefront', title: undefined })
+    expect(projectLabel('', 'Scratch')).toEqual({ text: 'Scratch', title: 'No project' })
+  })
+  it('lists the hidden projects of the list only', () => {
+    const list = { ...LIST, projects: LIST.projects.map((item, index) => ({ ...item, hidden: index === 0 })) }
+    expect(hiddenProjects(list)).toEqual([LIST.projects[0]?.project])
+    expect(hiddenProjects(undefined)).toEqual([])
+  })
 })
 
 describe(projectPath.name, () => {

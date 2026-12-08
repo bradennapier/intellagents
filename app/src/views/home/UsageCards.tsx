@@ -10,6 +10,7 @@ import { type CSSProperties, type ReactNode, useId, useMemo } from 'react'
 import { useGlobalFilters } from '../../data/client'
 import { formatRate, NO_PROJECT_VALUE } from '../../data/format'
 import { Dimension } from '../../data/metrics'
+import { useProjectSettings } from '../../data/project-links'
 import { ScaleLegend, Legend, SwatchShape } from '../../gallery/components/Legend'
 import { useElementWidth } from '../../gallery/components/useElementWidth'
 import { formatHour, WEEKDAYS, WEEKDAYS_SHORT } from '../../gallery/format'
@@ -95,11 +96,18 @@ function planOf(
   colorRows: readonly Row[],
   rows: readonly Row[],
   limit: number,
+  projectText: (project: string) => string,
 ): SeriesPlan {
   if (split === HomeSplit.TokenType) return TOKEN_TYPE_PLAN
   if (split === HomeSplit.Agent) return agentPlan(sliceRows(rows, UsageSlice.Agent), metric)
   if (split === HomeSplit.Project)
-    return projectPlan(sliceRows(colorRows, UsageSlice.Project), sliceRows(rows, UsageSlice.Project), metric, limit)
+    return projectPlan(
+      sliceRows(colorRows, UsageSlice.Project),
+      sliceRows(rows, UsageSlice.Project),
+      metric,
+      limit,
+      projectText,
+    )
   return modelPlan(sliceRows(colorRows, UsageSlice.Model), sliceRows(rows, UsageSlice.Model), metric, limit)
 }
 
@@ -277,12 +285,20 @@ export function UsagePerDayCard({ choice }: { choice: HomeChoice }) {
   const summary = filterSummary(useGlobalFilters())
   const height = useChartHeight(USAGE_HEIGHT)
   const tokenType = choice.split === HomeSplit.TokenType
+  const { labelFor } = useProjectSettings()
   const view = useMemo(() => {
     if (!ready) return null
-    const plan = planOf(choice.split, choice.metric, ready.colorRows, ready.rows, STACK_SERIES)
+    const plan = planOf(
+      choice.split,
+      choice.metric,
+      ready.colorRows,
+      ready.rows,
+      STACK_SERIES,
+      (project) => labelFor(project).text,
+    )
     const stacks = dailyStacks(sliceRows(ready.rows, DAY_SLICE[choice.split]), plan, choice.metric, tokenType)
     return { plan, stacks }
-  }, [ready, choice, tokenType])
+  }, [ready, choice, tokenType, labelFor])
   const info = METRIC_INFO[choice.metric]
   const total = view ? [...view.stacks.totals.values()].reduce((sum, value) => sum + value, 0) : 0
   const askSummary = view
@@ -621,6 +637,7 @@ const barStyle = (share: number): CSSProperties => ({ ['--share' as string]: `${
 
 /** "Projects": the 6 largest projects and "Other" as ranked bars. A row opens the Sessions list with that project filter. */
 export function ProjectsCard({ choice }: { choice: HomeChoice }) {
+  const { labelFor } = useProjectSettings()
   const build = useMemo(
     () => (rows: readonly Row[], colorRows: readonly Row[]) =>
       shares(
@@ -630,11 +647,12 @@ export function ProjectsCard({ choice }: { choice: HomeChoice }) {
           sliceRows(rows, UsageSlice.Project),
           choice.metric,
           STACK_SERIES,
+          (project) => labelFor(project).text,
         ),
         choice.metric,
         { ranked: true },
       ),
-    [choice.metric],
+    [choice.metric, labelFor],
   )
   return (
     <ShareCard title="Projects" dim={Dimension.Project} choice={choice} build={build}>

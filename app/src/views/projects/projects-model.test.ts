@@ -22,6 +22,7 @@ import {
 import { DEFAULTS_NEED_PREFIX, ProjectKey } from '../../../shared/contract'
 
 const draft = (patch: Partial<SettingsDraft> = {}): SettingsDraft => ({
+  alias: '',
   repo_url: '',
   ticket_prefixes: ['ENG'],
   prefix_text: '',
@@ -31,9 +32,7 @@ const draft = (patch: Partial<SettingsDraft> = {}): SettingsDraft => ({
 
 describe('templateFromTicketLink', () => {
   it('replaces the ticket ID at the end of a pasted link', () => {
-    expect(templateFromTicketLink('https://linear.app/acme/issue/SHOP-155')).toBe(
-      'https://linear.app/acme/issue/{id}',
-    )
+    expect(templateFromTicketLink('https://linear.app/acme/issue/SHOP-155')).toBe('https://linear.app/acme/issue/{id}')
     expect(templateFromTicketLink('  https://linear.app/acme/issue/shop-155/ ')).toBe(
       'https://linear.app/acme/issue/{id}',
     )
@@ -66,9 +65,9 @@ describe('parsePrefixes and mergePrefixes', () => {
 describe('isChanged', () => {
   it('ignores case, outer spaces and a pending duplicate', () => {
     const saved = draft()
-    expect(
-      isChanged(draft({ ticket_url: ' https://linear.app/acme/issue/{id} ', prefix_text: 'eng' }), saved),
-    ).toBe(false)
+    expect(isChanged(draft({ ticket_url: ' https://linear.app/acme/issue/{id} ', prefix_text: 'eng' }), saved)).toBe(
+      false,
+    )
   })
 
   it('counts pending chip text, a new order and a new URL', () => {
@@ -81,7 +80,8 @@ describe('isChanged', () => {
 
 describe('validateDraft', () => {
   it('gives the parsed body for valid values', () => {
-    expect(validateDraft(draft({ prefix_text: 'pro' })).input).toEqual({
+    expect(validateDraft(draft({ prefix_text: 'pro', alias: ' Shop ' })).input).toEqual({
+      alias: 'Shop',
       repo_url: '',
       ticket_prefixes: ['ENG', 'PRO'],
       ticket_url: 'https://linear.app/acme/issue/{id}',

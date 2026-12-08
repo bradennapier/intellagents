@@ -35,9 +35,12 @@ export interface SettingsFormProps {
   extra?: ReactNode
   /** The project that the form saves. `*` (the defaults card) needs 1 or more prefixes ({@link validateDraft}). */
   project?: string
+  /** Shows the alias field, with the project name as the placeholder. Absent in the defaults card: the server refuses an alias for `*`. */
+  aliasPlaceholder?: string
 }
 
 const FIELD_LABELS: Readonly<Record<SettingsField, string>> = {
+  [SettingsField.Alias]: 'Alias',
   [SettingsField.RepoUrl]: 'Repository URL',
   [SettingsField.TicketPrefixes]: 'Ticket prefixes',
   [SettingsField.TicketUrl]: 'Ticket link',
@@ -58,6 +61,7 @@ export function SettingsForm({
   revert = false,
   extra,
   project = '',
+  aliasPlaceholder,
 }: SettingsFormProps) {
   const [draft, setDraft] = useState(saved)
   const [touched, setTouched] = useState<ReadonlySet<SettingsField>>(new Set())
@@ -68,6 +72,7 @@ export function SettingsForm({
   const ticketInput = useRef<HTMLInputElement>(null)
   const base = useId()
   const ids = {
+    [SettingsField.Alias]: `${base}-alias`,
     [SettingsField.RepoUrl]: `${base}-repo`,
     [SettingsField.TicketPrefixes]: `${base}-prefixes`,
     [SettingsField.TicketUrl]: `${base}-ticket`,
@@ -98,7 +103,10 @@ export function SettingsForm({
     setSubmitted(true)
     if (!check.input) {
       const first = FIELD_ORDER.find(
-        (field) => check.errors[field] && (field !== SettingsField.RepoUrl || repoPlaceholder !== null),
+        (field) =>
+          check.errors[field] &&
+          (field !== SettingsField.RepoUrl || repoPlaceholder !== null) &&
+          (field !== SettingsField.Alias || aliasPlaceholder !== undefined),
       )
       if (first) formRef.current?.querySelector<HTMLElement>(`#${CSS.escape(ids[first])}`)?.focus()
       return
@@ -125,6 +133,28 @@ export function SettingsForm({
 
   return (
     <form ref={formRef} className="settings-form" noValidate onSubmit={(event) => void submit(event)}>
+      {aliasPlaceholder !== undefined ? (
+        <div className="view-field">
+          <label htmlFor={ids[SettingsField.Alias]}>{FIELD_LABELS[SettingsField.Alias]}</label>
+          <input
+            id={ids[SettingsField.Alias]}
+            type="text"
+            value={draft.alias}
+            placeholder={aliasPlaceholder}
+            autoComplete="off"
+            aria-invalid={Boolean(shown(SettingsField.Alias))}
+            aria-describedby={describedBy(SettingsField.Alias, `${ids[SettingsField.Alias]}-help`)}
+            onChange={(event) => patch({ alias: event.target.value })}
+            onBlur={() => touch(SettingsField.Alias)}
+          />
+          <p id={`${ids[SettingsField.Alias]}-help`} className="view-field-hint">
+            The app shows this name in place of the project name. Filters and links keep the project name. Leave empty
+            to show the project name.
+          </p>
+          <FieldError id={`${ids[SettingsField.Alias]}-error`} text={shown(SettingsField.Alias)} />
+        </div>
+      ) : null}
+
       {repoPlaceholder !== null ? (
         <div className="view-field">
           <label htmlFor={ids[SettingsField.RepoUrl]}>{FIELD_LABELS[SettingsField.RepoUrl]}</label>

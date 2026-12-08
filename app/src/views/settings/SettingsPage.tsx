@@ -4,6 +4,7 @@ import {
   CableIcon,
   CircleArrowUpIcon,
   FingerprintIcon,
+  FolderGit2Icon,
   KeyRoundIcon,
   LogOutIcon,
   UserRoundIcon,
@@ -20,6 +21,7 @@ import { AccountPasskeys } from './AccountPasskeys'
 import { AccountConnections } from './AccountConnections'
 import { AgentTokens } from './AgentTokens'
 import { HookAnalysisSettings } from './HookAnalysisSettings'
+import { ProjectVisibility } from './ProjectVisibility'
 import { UpdateSettings, useShowUpdates } from './UpdateSettings'
 
 function SignOutButton() {
@@ -71,8 +73,8 @@ export function SettingsPage() {
         filters={false}
         intro={
           showUpdates
-            ? 'Your account, your passkeys, your agent tokens, the services that Ask can use, the hook analysis and the updates of this install.'
-            : 'Your account, your passkeys, your agent tokens, the services that Ask can use, and the hook analysis of this install.'
+            ? 'Your account, your passkeys, your agent tokens, the services that Ask can use, the hidden projects, the hook analysis and the updates of this install.'
+            : 'Your account, your passkeys, your agent tokens, the services that Ask can use, the hidden projects and the hook analysis of this install.'
         }
       />
       {account.isSuccess ? (
@@ -110,6 +112,9 @@ export function SettingsPage() {
           </Card>
           <Card className="settings-services" title={<SectionTitle icon={CableIcon}>Connected services</SectionTitle>}>
             <AccountConnections key={account.data.id} account={account.data} />
+          </Card>
+          <Card className="settings-projects" title={<SectionTitle icon={FolderGit2Icon}>Projects</SectionTitle>}>
+            <ProjectVisibility />
           </Card>
           <Card className="settings-hooks" title={<SectionTitle icon={WebhookIcon}>Hook analysis</SectionTitle>}>
             <HookAnalysisSettings accountId={account.data.id} />

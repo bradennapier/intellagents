@@ -11,6 +11,7 @@ import { useHoverCards } from '../phone'
 import { pushSheet } from '../sheet/Sheet'
 import { DetailsTooltip } from './DetailsTooltip'
 import './session-preview.css'
+import { useProjectSettings } from '../../data/project-links'
 
 export interface SessionPreviewFacts {
   harness?: string | undefined
@@ -42,9 +43,10 @@ export function SessionDetails({
   facts,
   pending,
 }: Pick<SessionPreviewProps, 'title' | 'facts'> & { pending?: boolean }) {
+  const { labelFor } = useProjectSettings()
   const rows = [
     ['Program', facts?.harness && harnessLabel(facts.harness)],
-    ['Project', facts?.project],
+    ['Project', facts?.project && labelFor(facts.project).text],
     ['Branch or worktree', facts?.place],
     ['Started', facts?.started && formatTime(facts.started)],
     ['Model', facts?.model],

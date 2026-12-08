@@ -14,6 +14,8 @@ import { ProjectSort } from './search'
 
 /** The fields of the defaults card and the edit form, as the owner typed them. */
 export interface SettingsDraft {
+  /** The display name of the project. Always `''` in the defaults card: the server refuses an alias for `*`. */
+  alias: string
   /** Always `''` in the defaults card: the server refuses a repository URL for `*`. */
   repo_url: string
   /** The committed chips, in upper case. */
@@ -25,6 +27,7 @@ export interface SettingsDraft {
 
 /** The names of the form fields, for errors and focus. */
 export const SettingsField = {
+  Alias: 'alias',
   RepoUrl: 'repo_url',
   TicketPrefixes: 'ticket_prefixes',
   TicketUrl: 'ticket_url',
@@ -33,10 +36,13 @@ export type SettingsField = (typeof SettingsField)[keyof typeof SettingsField]
 
 /** The fields in form order: the first one with an error gets the focus after a failed save. */
 export const FIELD_ORDER: readonly SettingsField[] = [
+  SettingsField.Alias,
   SettingsField.RepoUrl,
   SettingsField.TicketPrefixes,
   SettingsField.TicketUrl,
 ]
+
+const isSettingsField = (value: unknown): value is SettingsField => FIELD_ORDER.some((name) => name === value)
 
 /** The example number of the live ticket example ("SHOP-155 opens …"). */
 const EXAMPLE_TICKET_NUMBER = '155'
@@ -85,9 +91,10 @@ export function ticketExample(prefixes: readonly string[], template: string): { 
 
 /** The draft of a stored value set. */
 export function draftFrom(
-  settings: Pick<ProjectItem, 'repo_url' | 'ticket_prefixes' | 'ticket_url'> | TicketSettings,
+  settings: Pick<ProjectItem, 'repo_url' | 'ticket_prefixes' | 'ticket_url' | 'alias'> | TicketSettings,
 ): SettingsDraft {
   return {
+    alias: 'alias' in settings ? (settings.alias ?? '') : '',
     repo_url: 'repo_url' in settings ? settings.repo_url : '',
     ticket_prefixes: settings.ticket_prefixes,
     prefix_text: '',
@@ -95,9 +102,15 @@ export function draftFrom(
   }
 }
 
+/** The PUT body of the form: every field of {@link ProjectSettingsInput} except the hidden state, which Settings changes. */
+export type DraftInput = {
+  [Key in Exclude<keyof ProjectSettingsInput, 'hidden'>]-?: NonNullable<ProjectSettingsInput[Key]>
+}
+
 /** The PUT body of a draft before validation: the pending chip text joins the prefixes. */
-export function draftInput(draft: SettingsDraft): ProjectSettingsInput {
+export function draftInput(draft: SettingsDraft): DraftInput {
   return {
+    alias: draft.alias.trim(),
     repo_url: draft.repo_url.trim(),
     ticket_prefixes: mergePrefixes(draft.ticket_prefixes, draft.prefix_text),
     ticket_url: draft.ticket_url.trim(),
@@ -109,6 +122,7 @@ export function isChanged(draft: SettingsDraft, saved: SettingsDraft): boolean {
   const next = draftInput(draft)
   const before = draftInput(saved)
   return (
+    next.alias !== before.alias ||
     next.repo_url !== before.repo_url ||
     next.ticket_url !== before.ticket_url ||
     next.ticket_prefixes.join(' ') !== before.ticket_prefixes.join(' ')
@@ -137,8 +151,7 @@ export function validateDraft(draft: SettingsDraft, project: string = ''): Draft
   const badPrefixes = new Set<number>()
   for (const issue of result.error.issues) {
     const [field, index] = issue.path
-    if (field !== SettingsField.RepoUrl && field !== SettingsField.TicketPrefixes && field !== SettingsField.TicketUrl)
-      continue
+    if (!isSettingsField(field)) continue
     errors[field] ??= issue.message
     if (field === SettingsField.TicketPrefixes && typeof index === 'number') badPrefixes.add(index)
   }
@@ -220,12 +233,14 @@ function sortValue(item: ProjectItem, sort: ProjectSort): number {
 
 /**
  * The items in the order of a sort key (modern-web-guidance "sortable-table": numbers as numbers, text with `Intl.Collator`).
- * - Numbers and times: largest first. A project with no sessions (`last_ts` `''`) comes last. Name: A to Z, "No project" by its display name.
+ * - Numbers and times: largest first. A project with no sessions (`last_ts` `''`) comes last. Name: A to Z by the alias, else the name. "No project" sorts by its display name.
  * - The sort is stable, so equal items keep the server order (newest activity first).
  */
 export function sortProjects(items: readonly ProjectItem[], sort: ProjectSort): ProjectItem[] {
   if (sort === ProjectSort.Name)
-    return [...items].sort((a, b) => nameCollator.compare(projectName(a.project), projectName(b.project)))
+    return [...items].sort((a, b) =>
+      nameCollator.compare(a.alias || projectName(a.project), b.alias || projectName(b.project)),
+    )
   return [...items].sort((a, b) => sortValue(b, sort) - sortValue(a, sort))
 }
 

@@ -329,12 +329,14 @@ export function agentPlan(valueRows: readonly Row[], metric: HomeMetric): Series
 /**
  * The project series: a color slot per project in the order of fresh tokens over the range (requests when no project has tokens), so a metric change keeps the colors.
  * - The stack keeps the `limit` largest projects for the drawn metric among the 8 slotted ones.
+ * - `labelOf` gives the series label: the alias of the project (`useProjectSettings().labelFor`). The key stays the project name.
  */
 export function projectPlan(
   colorRows: readonly Row[],
   valueRows: readonly Row[],
   metric: HomeMetric,
   limit: number,
+  labelOf: (project: string) => string = projectName,
 ): SeriesPlan {
   const byFresh = rankBy(colorRows, HomeMetric.FreshTokens)
   const order = [...byFresh.keys()].sort(
@@ -345,7 +347,7 @@ export function projectPlan(
   )
   const candidates = order
     .slice(0, SERIES.length)
-    .map((key, index) => ({ key, label: projectName(key), color: SERIES[index] ?? NEUTRAL }))
+    .map((key, index) => ({ key, label: labelOf(key), color: SERIES[index] ?? NEUTRAL }))
   return planFrom(candidates, largest(candidates, rankBy(valueRows, metric), limit))
 }
 

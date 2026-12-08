@@ -383,6 +383,8 @@ export const TICKET_PREFIX_EXCLUDED: readonly string[] = [
 ]
 /** The longest project name in the `/api/ai/projects/<project>` path, after decoding. */
 export const PROJECT_NAME_MAX = 200
+/** The longest project alias. */
+export const PROJECT_ALIAS_MAX = 80
 /** The placeholder that a ticket link template must contain exactly one time. */
 export const TICKET_ID_PLACEHOLDER = '{id}'
 
@@ -428,40 +430,56 @@ export const DEFAULTS_NEED_PREFIX = 'The defaults need at least one ticket prefi
 
 /**
  * `PUT /api/ai/projects/<project>` body. Empty values mean "use the detected repository" or "use the defaults".
+ * - Each field is optional. The server keeps the stored value of each field that the body does not have (`ProjectStore.put`).
  * - The URLs are stored as typed (trimmed), never normalized: `new URL().href` would encode `{id}`.
  * - The defaults row has its own rule: {@link defaultsSettingsInputSchema}.
  */
-export const projectSettingsInputSchema = z.object({
-  repo_url: storedUrl('repository URL'),
-  /** Changed to upper case, then duplicates removed, in input order. */
-  ticket_prefixes: z
-    .array(
-      z
-        .string()
-        .trim()
-        .toUpperCase()
-        .regex(TICKET_PREFIX_PATTERN, 'Each ticket prefix must be 2 to 10 letters, for example ENG.')
-        .refine(
-          (prefix) => !TICKET_PREFIX_EXCLUDED.includes(prefix),
-          'The ticket finder skips this prefix, because it starts standard names such as UTF-8 or SHA-256. Choose another prefix.',
-        ),
-    )
-    .max(TICKET_PREFIXES_MAX, `Give ${TICKET_PREFIXES_MAX} ticket prefixes or fewer.`)
-    .transform((prefixes) => [...new Set(prefixes)]),
-  ticket_url: storedUrl('ticket link').refine(
-    (text) => text === '' || text.split(TICKET_ID_PLACEHOLDER).length === 2,
-    `The ticket link must contain ${TICKET_ID_PLACEHOLDER} exactly one time.`,
-  ),
-})
+export const projectSettingsInputSchema = z
+  .object({
+    repo_url: storedUrl('repository URL'),
+    /** Changed to upper case, then duplicates removed, in input order. */
+    ticket_prefixes: z
+      .array(
+        z
+          .string()
+          .trim()
+          .toUpperCase()
+          .regex(TICKET_PREFIX_PATTERN, 'Each ticket prefix must be 2 to 10 letters, for example ENG.')
+          .refine(
+            (prefix) => !TICKET_PREFIX_EXCLUDED.includes(prefix),
+            'The ticket finder skips this prefix, because it starts standard names such as UTF-8 or SHA-256. Choose another prefix.',
+          ),
+      )
+      .max(TICKET_PREFIXES_MAX, `Give ${TICKET_PREFIXES_MAX} ticket prefixes or fewer.`)
+      .transform((prefixes) => [...new Set(prefixes)]),
+    ticket_url: storedUrl('ticket link').refine(
+      (text) => text === '' || text.split(TICKET_ID_PLACEHOLDER).length === 2,
+      `The ticket link must contain ${TICKET_ID_PLACEHOLDER} exactly one time.`,
+    ),
+    /** The display name. `''` shows the project name. Filters, URLs and queries always use the project name. */
+    alias: z
+      .string()
+      .trim()
+      .max(PROJECT_ALIAS_MAX, `An alias must have ${PROJECT_ALIAS_MAX} characters or fewer.`)
+      .refine((text) => !/[\u0000-\u001F\u007F]/.test(text), 'An alias must not contain control characters.'),
+    /**
+     * True: the row filters of the `reader` and `agent` users remove the data of the project (`stack/clickhouse/users.d/idb.xml`).
+     * The data stays stored, and the collector still sends it.
+     */
+    hidden: z.boolean(),
+  })
+  .partial()
 
 /**
  * `PUT /api/ai/projects/*` body: the defaults need 1 or more prefixes.
  * <agent>With 0 default prefixes, `idb_project_tickets` finds no ticket in any project, and the ticket check of `migrate` (`scripts/stack.py`) stops.</agent>
  */
-export const defaultsSettingsInputSchema = projectSettingsInputSchema.refine(
-  (input) => input.ticket_prefixes.length > 0,
-  { path: ['ticket_prefixes'], message: DEFAULTS_NEED_PREFIX },
-)
+export const defaultsSettingsInputSchema = projectSettingsInputSchema
+  .refine((input) => input.ticket_prefixes === undefined || input.ticket_prefixes.length > 0, {
+    path: ['ticket_prefixes'],
+    message: DEFAULTS_NEED_PREFIX,
+  })
+  .refine((input) => !input.alias && !input.hidden, 'The defaults cannot have an alias and cannot be hidden.')
 
 /** The schema of a PUT body for one project name: {@link defaultsSettingsInputSchema} for `*`, else {@link projectSettingsInputSchema}. */
 export function settingsInputSchemaFor(
@@ -511,7 +529,7 @@ export type ProjectAgent = z.infer<typeof projectAgentSchema>
 
 /**
  * One item of `GET /api/ai/projects`, and the answer of a PUT.
- * <agent>The server always sends `hosts`, `agents`, `worktrees`, `branches` and `first_ts`. They are optional only so that older literals of this type still compile.</agent>
+ * <agent>The server always sends `hosts`, `agents`, `worktrees`, `branches`, `first_ts`, `alias` and `hidden`. They are optional only so that older literals of this type still compile.</agent>
  */
 export const projectItemSchema = z.object({
   /** The project name as in `idb.sessions.project`. `''` = the sessions with no project. `'*'` only in the answer of a PUT of the defaults. */
@@ -528,7 +546,7 @@ export const projectItemSchema = z.object({
   repo_url: z.string(),
   ticket_prefixes: z.array(z.string()),
   ticket_url: z.string(),
-  /** True when the project has its own settings row. */
+  /** True when the project has its own settings row. A row that holds only an alias or the hidden state does not count. */
   configured: z.boolean(),
   /** The values that apply: the stored value when set, else the detected URL or the defaults. */
   effective: ticketSettingsSchema.extend({ repo_url: z.string() }),
@@ -542,9 +560,24 @@ export const projectItemSchema = z.object({
   worktrees: z.number().int().nonnegative().optional(),
   /** Different branch names (not empty, not `HEAD`). Each session counts with its last branch (`idb.agents`), so a branch that a session left counts only through other sessions. */
   branches: z.number().int().nonnegative().optional(),
+  /** The display name, or `''` for none. The UI shows it in place of `project`, with `project` in a tooltip. */
+  alias: z.string().optional(),
+  /**
+   * True when the owner hid the project.
+   * - The row filters remove its sessions, so `sessions` is 0 and `hosts` and `agents` are empty.
+   * - Settings shows only its name. No other page lists it.
+   */
+  hidden: z.boolean().optional(),
 })
 export type ProjectItem = z.infer<typeof projectItemSchema>
 
-/** `GET /api/ai/projects`. `projects` is newest activity first. */
-export const projectListSchema = z.object({ defaults: ticketSettingsSchema, projects: z.array(projectItemSchema) })
+/**
+ * `GET /api/ai/projects`. `projects` is newest activity first.
+ * - `canChange`: true for an owner account. `PUT` and `DELETE` answer 403 for another account.
+ */
+export const projectListSchema = z.object({
+  defaults: ticketSettingsSchema,
+  projects: z.array(projectItemSchema),
+  canChange: z.boolean().optional(),
+})
 export type ProjectList = z.infer<typeof projectListSchema>

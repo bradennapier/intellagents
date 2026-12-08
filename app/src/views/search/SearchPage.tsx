@@ -40,6 +40,7 @@ import { toolIdentity } from '../session/reader/event-text'
 import { MarkedText, ResultFacts } from './result-parts'
 import { isSearchReturn, rememberSearchReturn, takeScrollRestore, useSearchReturn } from './return-link'
 import { SearchGrouping, type SearchSearch } from './search'
+import { useProjectSettings } from '../../data/project-links'
 import {
   createLoadGate,
   groupBySession,
@@ -519,6 +520,8 @@ function SessionRow({ hit, needle, params, label, rootLabel, open, onToggle, ret
   const sessionId = hit.sessionId
   const sub = sessionId !== hit.rootId
   const title = label?.title || `${sub ? 'Subagent' : 'Session'} ${shortId(sessionId)}`
+  const { labelFor } = useProjectSettings()
+  const project = hit.project ? labelFor(hit.project).text : ''
   const sessionFacts = previewFacts(label, { project: hit.project, harness: hit.harness, model: hit.model })
   const rootTitle = rootLabel?.title || 'Open the top-level session'
   const returning = returningPart !== undefined && (open || hit.top.some((match) => match.part_uid === returningPart))
@@ -555,7 +558,7 @@ function SessionRow({ hit, needle, params, label, rootLabel, open, onToggle, ret
             </SessionPreview>
           </h2>
           <ResultFacts
-            facts={[sub ? 'Subagent' : '', hit.project, hit.host !== hit.project ? hit.host : '']}
+            facts={[sub ? 'Subagent' : '', project, hit.host !== hit.project ? hit.host : '']}
             time={{ value: hit.lastTs, text: hit.lastTs ? `last match ${formatAgo(hit.lastTs)}` : '' }}
           />
           {sub ? (

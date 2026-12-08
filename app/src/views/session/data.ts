@@ -21,6 +21,8 @@ export const SessionQuery = {
   Search: 'session_search',
   Locate: 'part_locate',
   PartText: 'part_text',
+  /** 1 when `session` belongs to a hidden project: the page then says why the session has no rows. */
+  Hidden: 'session_hidden',
 } as const
 export type SessionQuery = (typeof SessionQuery)[keyof typeof SessionQuery]
 

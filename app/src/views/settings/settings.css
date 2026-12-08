@@ -23,6 +23,7 @@
       'keys tokens'
       'keys tokens'
       'services services'
+      'projects projects'
       'hooks hooks';
   }
 
@@ -38,6 +39,9 @@
   .settings-services {
     grid-area: services;
   }
+  .settings-projects {
+    grid-area: projects;
+  }
   .settings-hooks {
     grid-area: hooks;
   }
@@ -49,6 +53,7 @@
       'keys tokens'
       'keys tokens'
       'services services'
+      'projects projects'
       'hooks hooks'
       'updates updates';
   }
@@ -254,4 +259,45 @@
 
 .hook-settings-help p {
   margin: 0;
+}
+
+/* The projects card (ProjectVisibility.tsx): one row for each project, with the name and its "Hide" switch. Hidden projects show by name only. */
+.project-visibility {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.project-visibility-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.project-visibility-list li {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  min-inline-size: 0;
+  border-block-end: 1px solid var(--border);
+}
+
+.project-visibility-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-visibility-hidden > summary {
+  min-block-size: 24px;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.project-visibility-hidden[open] > summary {
+  margin-block-end: var(--space-2);
 }

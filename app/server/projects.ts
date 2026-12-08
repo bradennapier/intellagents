@@ -20,11 +20,25 @@ const settingsRowSchema = z.object({
   repo_url: z.string(),
   ticket_prefixes: z.array(z.string()),
   ticket_url: z.string(),
+  /** The defaults keep a row of a server from before the alias and hidden columns (`stack/sql/098-hidden-projects.sql`) valid. */
+  alias: z.string().default(''),
+  hidden: z.number().default(0),
   deleted: z.number(),
   created_at: z.string(),
   updated_at: z.string(),
 })
 type SettingsRow = z.infer<typeof settingsRowSchema>
+
+/** True when a row stores a repository or ticket setting. */
+const hasLinkSettings = (row: SettingsRow): boolean =>
+  row.repo_url !== '' || row.ticket_prefixes.length > 0 || row.ticket_url !== ''
+
+/** True when a row stores an alias or the hidden state. "Use the defaults" (`ProjectStore.remove`) keeps these. */
+const hasDisplaySettings = (row: SettingsRow): boolean => row.alias !== '' || row.hidden === 1
+
+/** True when "Use the defaults" has something to remove: a row with link settings, or a row with no alias and no hidden state. */
+const isConfigured = (row: SettingsRow | undefined): boolean =>
+  row !== undefined && (hasLinkSettings(row) || !hasDisplaySettings(row))
 
 const activityRowSchema = z.object({
   project: z.string(),
@@ -228,7 +242,9 @@ function itemOf(
     repo_url: repoUrl,
     ticket_prefixes: prefixes,
     ticket_url: ticketUrl,
-    configured: own !== undefined,
+    configured: isConfigured(own),
+    alias: own?.alias ?? '',
+    hidden: own?.hidden === 1,
     effective: {
       repo_url: repoUrl || detectedUrl,
       ticket_prefixes: prefixes.length ? prefixes : defaults.ticket_prefixes,
@@ -239,6 +255,7 @@ function itemOf(
 
 /**
  * The project settings of `GET`, `PUT` and `DELETE /api/ai/projects`. Reads as `reader`, writes as `agent`.
+ * - `PUT` and `DELETE` need an owner account (`rest.ts`): the `hidden` column controls the row filters of `stack/clickhouse/users.d/idb.xml`.
  * <agent>
  * - The SQL ticket rule (`idb_project_tickets` in `stack/sql/097-projects.sql`) reads the same rows on each query, so a write here changes the tickets of every query at once.
  * - The UI reads the effective values through `app/src/data/project-links.ts`.
@@ -283,7 +300,12 @@ export class ProjectStore {
     const byProject = projectActivity(activity, folders)
     const names = new Set([...byProject.keys(), ...own.keys()])
     const projects = [...names]
-      .map((name) => itemOf(name, byProject.get(name), own.get(name), defaults))
+      .map((name) => {
+        const settings = own.get(name)
+        /** A hidden project shows its name only, also when the telemetry reader has no row filter. */
+        const activity = settings?.hidden === 1 ? undefined : byProject.get(name)
+        return itemOf(name, activity, settings, defaults)
+      })
       .sort((a, b) => b.last_ts.localeCompare(a.last_ts) || a.project.localeCompare(b.project))
     return { defaults, projects }
   }
@@ -294,7 +316,7 @@ export class ProjectStore {
       return itemOf(
         project,
         undefined,
-        { project, repo_url: '', ...list.defaults, deleted: 0, created_at: '', updated_at: '' },
+        { project, repo_url: '', ...list.defaults, alias: '', hidden: 0, deleted: 0, created_at: '', updated_at: '' },
         list.defaults,
       )
     const found = list.projects.find((item) => item.project === project)
@@ -311,24 +333,50 @@ export class ProjectStore {
     return result.rows[0] === undefined ? undefined : settingsRowSchema.parse(result.rows[0])
   }
 
+  /**
+   * Stores the fields of `input` over the stored row, so a save of one field keeps the other columns.
+   * - A deleted row counts as no row: its old values do not come back.
+   * - The "no project" row cannot be hidden: a line with no folder has the project `''` in every session, so its row filter would remove lines of every project.
+   */
   async put(project: string, input: ProjectSettingsInput): Promise<ProjectItem> {
-    if (project === ProjectKey.Defaults && input.repo_url !== '')
+    if (project === ProjectKey.Defaults && input.repo_url)
       throw new RequestError('The defaults cannot hold a repository URL.')
+    if (project === ProjectKey.None && input.hidden)
+      throw new RequestError('The sessions with no project cannot be hidden. Each session has lines with no folder.')
     const previous = await this.newestRow(project)
     const now = nextTimestamp(previous ? [previous.updated_at] : [])
-    const createdAt = previous && previous.deleted === 0 ? previous.created_at : now
+    const stored = previous && previous.deleted === 0 ? previous : undefined
     await this.clients.agent.insert(AiTable.Projects, [
-      { project, ...input, deleted: 0, created_at: createdAt, updated_at: now },
+      {
+        project,
+        repo_url: input.repo_url ?? stored?.repo_url ?? '',
+        ticket_prefixes: input.ticket_prefixes ?? stored?.ticket_prefixes ?? [],
+        ticket_url: input.ticket_url ?? stored?.ticket_url ?? '',
+        alias: input.alias ?? stored?.alias ?? '',
+        hidden: input.hidden === undefined ? (stored?.hidden ?? 0) : Number(input.hidden),
+        deleted: 0,
+        created_at: stored?.created_at ?? now,
+        updated_at: now,
+      },
     ])
     return this.item(project)
   }
 
+  /**
+   * "Use the defaults": removes the repository and ticket settings of one project.
+   * - The alias and the hidden state stay. A row with neither is marked deleted.
+   */
   async remove(project: string): Promise<void> {
     if (project === ProjectKey.Defaults) throw new RequestError('The defaults cannot be deleted. Change them with PUT.')
     const previous = (await this.settingsRows()).find((row) => row.project === project)
-    if (!previous) throw new RequestError('This project has no own settings.', HttpStatus.NotFound)
+    if (!previous || !isConfigured(previous))
+      throw new RequestError('This project has no own settings.', HttpStatus.NotFound)
     await this.clients.agent.insert(AiTable.Projects, [
-      { ...previous, deleted: 1, updated_at: nextTimestamp([previous.updated_at]) },
+      {
+        ...previous,
+        ...(hasDisplaySettings(previous) ? { repo_url: '', ticket_prefixes: [], ticket_url: '' } : { deleted: 1 }),
+        updated_at: nextTimestamp([previous.updated_at]),
+      },
     ])
   }
 }

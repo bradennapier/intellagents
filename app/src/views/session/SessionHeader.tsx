@@ -159,7 +159,8 @@ export function WorkflowHeader({ run, mainLink }: { run: TreeNode; mainLink: Rea
  * <agent>A Workflow run node uses {@link WorkflowHeader} instead. `SessionPage` picks one.</agent>
  */
 export function SessionHeader({ node, nodes }: { node: TreeNode; nodes: readonly TreeNode[] }) {
-  const { settingsFor } = useProjectSettings()
+  const { settingsFor, labelFor } = useProjectSettings()
+  const project = labelFor(node.project)
   const ticketLink = (value: string) => ticketUrl(settingsFor(node.project), value) ?? null
   const isTop = !node.tree_parent
   const scope = isTop ? nodes : [node]
@@ -218,7 +219,7 @@ export function SessionHeader({ node, nodes }: { node: TreeNode; nodes: readonly
         <TokenRow parts={parts} label={tokenLabel} />
         <dl className="meta-grid">
           <Item term="Project" tip={GlossaryTerm.Project}>
-            {node.project}
+            {node.project ? <span title={project.title}>{project.text}</span> : ''}
           </Item>
           <Item term="Worktree" tip={GlossaryTerm.Worktree}>
             {node.worktree}

@@ -274,7 +274,7 @@ export function SessionFooter({
               search={(previous) => applyFilterPatch(pickFilters(previous), { project }) as never}
               title={`Show the sessions of ${project}`}
             >
-              {project}
+              {settings.alias || project}
             </Link>
             {repo ? (
               <a className="sr-repo" href={repo} target="_blank" rel="noreferrer" title={repo}>

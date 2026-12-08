@@ -2,8 +2,8 @@ import { getRouteApi, Link } from '@tanstack/react-router'
 import { ArrowUpRightIcon } from 'lucide-react'
 import { Fragment, useId, useRef } from 'react'
 import { type ProjectHost, type ProjectItem, ProjectKey, type ProjectList } from '../../../shared/contract'
-import { formatAgo, formatNumber, formatTime, NO_PROJECT_VALUE, projectName } from '../../data/format'
-import { repoUrl } from '../../data/project-links'
+import { formatAgo, formatNumber, formatTime, NO_PROJECT_VALUE } from '../../data/format'
+import { projectLabel, repoUrl } from '../../data/project-links'
 import { programName } from '../../shell/agents/agent-line-model'
 import { HarnessMark } from '../../shell/agents/AgentMarks'
 import { applyFilterPatch, FilterOrigin, FilterRange, pickFilters } from '../../shell/filters'
@@ -68,7 +68,7 @@ function SessionsLink({ item }: { item: ProjectItem }) {
       search={(previous) =>
         applyFilterPatch(pickFilters(previous), { project, range: FilterRange.All, origin: FilterOrigin.All }) as never
       }
-      aria-label={`${sessionsText(item.sessions)} of ${projectName(item.project)}`}
+      aria-label={`${sessionsText(item.sessions)} of ${projectLabel(item.project, item.alias ?? '').text}`}
     >
       {formatNumber(item.sessions)}
     </Link>
@@ -201,7 +201,8 @@ function statValue(item: ProjectItem, sort: ProjectSort): number {
  */
 function ProjectItemRows({ item, onEdit }: { item: ProjectItem; onEdit: (project: string) => void }) {
   const titleId = useId()
-  const name = projectName(item.project)
+  const label = projectLabel(item.project, item.alias ?? '')
+  const name = label.text
   return (
     <tbody className="results-item">
       <tr className="results-body">
@@ -210,7 +211,7 @@ function ProjectItemRows({ item, onEdit }: { item: ProjectItem; onEdit: (project
             id={titleId}
             className="results-title pj-name"
             {...(item.project === ProjectKey.None ? { 'data-none': '' } : {})}
-            title={name}
+            title={label.title ?? name}
           >
             {name}
           </div>
@@ -278,6 +279,7 @@ function ProjectItemRows({ item, onEdit }: { item: ProjectItem; onEdit: (project
  * The Projects list in the result list form of the Sessions list (spec v03, v05; shared rules in `shell/results/results.css`).
  * - The tool line gives the count and "Sort by". The sort is in the URL (`?sort=`, `views/projects/search.ts`). The number headers sort too, with `aria-sort` (modern-web-guidance "sortable-table").
  * - Every link to a stored URL goes through {@link repoUrl}. Names, folders and URLs render as text.
+ * - Hidden projects are not in this list. Settings lists them (`views/settings/ProjectVisibility.tsx`).
  */
 export function ProjectsList({ list, onEdit }: { list: ProjectList; onEdit: (project: string) => void }) {
   const { sort = ProjectSort.LastActivity } = projectsRoute.useSearch()
@@ -285,7 +287,10 @@ export function ProjectsList({ list, onEdit }: { list: ProjectList; onEdit: (pro
   const captionId = useId()
   const tableRef = useRef<HTMLTableElement>(null)
   const sortChange = useRef(0)
-  const items = sortProjects(list.projects, sort)
+  const items = sortProjects(
+    list.projects.filter((item) => !item.hidden),
+    sort,
+  )
   const count = items.length
   const sortTo = (next: ProjectSort) => {
     const intent = ++sortChange.current
