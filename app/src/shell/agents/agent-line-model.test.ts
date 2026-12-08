@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import rows from '../../data/fixtures/session-cards.json'
-import { parseSessionCards, SnippetSource } from '../../data/session-cards'
+import { AgentKind, parseSessionCards, SnippetSource } from '../../data/session-cards'
+import { Harness } from '../../gallery/format'
 import {
   type AgentSegment,
   agentSegments,
@@ -41,10 +42,24 @@ describe(agentSegments.name, () => {
     expect(segments[0]).toMatchObject({
       nodes: 140,
       programs: [
-        { harness: 'claude-code', nodes: 107 },
-        { harness: 'codex', nodes: 33 },
+        { harness: 'claude-code', nodes: 107, model: 'claude-opus-5-5' },
+        { harness: 'codex', nodes: 33, model: 'gpt-6.1-sol' },
       ],
     })
+  })
+
+  it('gives each program the named model of most of its nodes, for its mark', () => {
+    const group = { kind: AgentKind.Subagent, harness: Harness.pi, provider: '', agent_type: '', fresh_tokens: 0 }
+    const segment = agentSegments({
+      ...card('69ba96d7'),
+      agents: [
+        { ...group, model: '(none)', nodes: 5 },
+        { ...group, model: 'x-ai/grok-4', nodes: 3 },
+        { ...group, model: 'z-ai/glm-5.4', nodes: 2 },
+        { ...group, model: 'z-ai/glm-5.4', nodes: 2 },
+      ],
+    }).find((item) => item.kind === SegmentKind.Agents)
+    expect(segment).toMatchObject({ programs: [{ harness: Harness.pi, nodes: 12, model: 'z-ai/glm-5.4' }] })
   })
 
   it('shows only the main segment for a session alone, and never counts <synthetic> as a model', () => {

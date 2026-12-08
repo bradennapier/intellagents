@@ -1,5 +1,8 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { BrandVendor, modelVendor, vendorLabel } from './model-vendor'
+import { Harness } from '../../gallery/format'
+import { BrandVendor, markVendor, modelVendor, vendorLabel } from './model-vendor'
 import { VENDOR_ICONS, VendorIconKey } from './vendor-icons'
 
 describe('modelVendor', () => {
@@ -33,10 +36,44 @@ describe('modelVendor', () => {
 })
 
 describe('VENDOR_ICONS', () => {
-  it('has paths with distinct values, which VendorMark uses as React keys', () => {
-    for (const icon of Object.values(VENDOR_ICONS)) {
-      expect(icon.paths.length).toBeGreaterThan(0)
-      expect(new Set(icon.paths).size).toBe(icon.paths.length)
+  it('gives each vendor a one-color brand component that draws one svg', () => {
+    for (const { Icon } of Object.values(VENDOR_ICONS)) {
+      const markup = renderToStaticMarkup(createElement(Icon))
+      expect(markup).toMatch(/^<svg [^>]*viewBox="0 0 24 24"/)
+      expect(markup).toContain('fill="currentColor"')
+      expect(markup).not.toMatch(/(fill|stop-color)="#/)
     }
+  })
+
+  it('gives each vendor a different brand component', () => {
+    const icons = Object.values(VENDOR_ICONS).map(({ Icon }) => Icon)
+    expect(new Set(icons).size).toBe(icons.length)
+  })
+})
+
+describe(markVendor.name, () => {
+  it.each([
+    [Harness.claude_code, 'x-ai/grok-4', VendorIconKey.grok],
+    [Harness.claude_code, 'z-ai/glm-5.4', VendorIconKey.zai],
+    [Harness.codex, 'qwen/qwen3-coder', VendorIconKey.qwen],
+    [Harness.antigravity, 'claude-sonnet-5-5', BrandVendor.claude],
+    [Harness.pi, 'x-ai/grok-4', VendorIconKey.grok],
+    [Harness.pi, 'claude-sonnet-5-5', BrandVendor.claude],
+    [Harness.pi, 'gemini-4-neon', VendorIconKey.gemini],
+    ['other-agent', 'gpt-5.4-mini', BrandVendor.openai],
+  ])('gives a %s session on %s the %s mark', (harness, model, vendor) => {
+    expect(markVendor(harness, model)).toBe(vendor)
+  })
+
+  it.each([
+    [Harness.claude_code, 'claude-sonnet-5-5'],
+    [Harness.claude_code, 'anthropic/claude-sonnet-5.5'],
+    [Harness.claude_code, '<synthetic>'],
+    [Harness.codex, 'gpt-6.1-sol'],
+    [Harness.antigravity, 'gemini-4-neon'],
+    [Harness.pi, 'stealth/tinsel-alpha'],
+    [Harness.pi, ''],
+  ])('keeps the program mark of a %s session on %s', (harness, model) => {
+    expect(markVendor(harness, model)).toBeUndefined()
   })
 })

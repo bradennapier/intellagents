@@ -5,3 +5,10 @@ overrides:
   # The Streamdown plugins and rehype-katex still ask for KaTeX 0.16 and Mermaid 11. KaTeX before 0.18.2 has a published advisory.
   katex: '0.19.1'
   mermaid: '12.4.0'
+# @lobehub/icons lists @lobehub/ui as a peer. The app imports only the brand Mono files, which need only React.
+# The `optional` setting stops pnpm from installing @lobehub/ui and from warning about it, for this package only.
+packageExtensions:
+  '@lobehub/icons':
+    peerDependenciesMeta:
+      '@lobehub/ui':
+        optional: true

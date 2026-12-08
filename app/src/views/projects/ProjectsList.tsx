@@ -148,7 +148,7 @@ function ProjectFooter({ item }: { item: ProjectItem }) {
           ) : (
             agents.map((agent) => (
               <span key={agent.harness} className="pj-agent">
-                <HarnessMark harness={agent.harness} />
+                <HarnessMark harness={agent.harness} model={agent.model} />
                 <span>{programName(agent.harness)}</span>
                 <span className="pj-agent-count">{formatNumber(agent.sessions)}</span>
               </span>

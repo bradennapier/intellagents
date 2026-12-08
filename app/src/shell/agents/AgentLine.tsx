@@ -30,7 +30,7 @@ import {
   workflowsText,
   workflowsTitle,
 } from './agent-line-model'
-import { HarnessMark, WorkflowMark } from './AgentMarks'
+import { HarnessMark, ModelMark, WorkflowMark } from './AgentMarks'
 
 /** The most run blocks of the workflow card (2, as the prototype: a hover card gets only the space below its anchor, and more runs cut off its footer). The card ends with "N more". */
 const RUNS_MAX = 2
@@ -72,7 +72,9 @@ function MainBody({ card }: { card: SessionCard }) {
       <tbody>
         {card.main.models.map((use) => (
           <tr key={use.model}>
-            <th scope="row">{cardModel(use.model)}</th>
+            <th scope="row">
+              <ModelMark harness={card.main.harness} model={use.model} /> {cardModel(use.model)}
+            </th>
             <td className="num">{formatNumber(use.requests)}</td>
             <td className="num">{formatCompact(use.fresh_tokens)}</td>
           </tr>
@@ -85,9 +87,9 @@ function MainBody({ card }: { card: SessionCard }) {
 function ProgramMarks({ programs }: Pick<AgentsSegment, 'programs'>) {
   return (
     <span className="agent-mark-stack" aria-hidden="true">
-      {programs.map(({ harness }) => (
+      {programs.map(({ harness, model }) => (
         <span key={harness}>
-          <HarnessMark harness={harness} />
+          <HarnessMark harness={harness} model={model} />
         </span>
       ))}
     </span>
@@ -98,10 +100,10 @@ function AgentsBody({ card, segment }: { card: SessionCard; segment: AgentsSegme
   return (
     <>
       <dl className="agent-program-counts">
-        {segment.programs.map(({ harness, nodes }) => (
+        {segment.programs.map(({ harness, nodes, model }) => (
           <div key={harness}>
             <dt>
-              <HarnessMark harness={harness} /> {programName(harness)}
+              <HarnessMark harness={harness} model={model} /> {programName(harness)}
             </dt>
             <dd>{formatNumber(nodes)}</dd>
           </div>
@@ -124,7 +126,9 @@ function AgentsBody({ card, segment }: { card: SessionCard; segment: AgentsSegme
               <tr key={JSON.stringify([use.harness, use.provider, use.model])}>
                 <th scope="row">{programName(use.harness)}</th>
                 <td>{use.provider || 'Unknown'}</td>
-                <td title={use.model}>{shortModel(use.model)}</td>
+                <td title={use.model}>
+                  <ModelMark harness={use.harness} model={use.model} /> {shortModel(use.model)}
+                </td>
                 <td className="num">{formatNumber(use.requests)}</td>
               </tr>
             ))}
