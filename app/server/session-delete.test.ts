@@ -16,12 +16,16 @@ import {
 
 const empty = (): QueryResult => ({ columns: [], rows: [], rowCount: 0, elapsedMs: 0 })
 
-/** A curator client with no database: it records each statement and answers one transcript file for the opened session. */
-function fakeCurator() {
+/**
+ * A curator client with no database: it records each statement and answers one transcript file for the opened session.
+ * - `busy`: the tables that `system.mutations` lists with an unfinished delete of the route.
+ */
+function fakeCurator(busy: readonly string[] = []) {
   const statements: string[] = []
   const client: ClickHouseClient = {
     query: vi.fn(async (sql: string, _options?: QueryOptions) => {
       statements.push(sql)
+      if (sql.includes('FROM system.mutations')) return { ...empty(), rows: busy.map((name) => ({ name })) }
       if (sql.includes('uniqExact(offset) AS lines'))
         return {
           ...empty(),
@@ -134,6 +138,22 @@ describe('session delete route', () => {
     expect(tables.slice(1, firstAi).every((table) => table?.startsWith('idb.'))).toBe(true)
     expect(writes.slice(1).every((sql) => sql.endsWith('SETTINGS mutations_sync = 2'))).toBe(true)
     expect(writes.slice(1).join('\n')).not.toContain('s-1')
+  })
+
+  it('starts no delete on a table where a delete of the route is not done, and shows the table as pending', async () => {
+    const { client, statements } = fakeCurator(['idb.parts'])
+    const result = await deleteSession(client, 's-1', { confirm: 'delete', copies: [], threads: [] }, 'acct-1', console)
+    expect(result).toMatchObject({ pending: ['idb.parts'], failed: [] })
+    expect(statements.some((sql) => sql.startsWith('ALTER TABLE idb.parts '))).toBe(false)
+    expect(statements.some((sql) => sql.startsWith('ALTER TABLE idb.raw_lines '))).toBe(true)
+  })
+
+  it('removes the notes and tags of a chosen Ask thread only when they belong to no session', () => {
+    const statements = deleteStatements({ ids: ['x'], threads: ['t'], blobs: [], runs: [] })
+    for (const table of ['ai.notes', 'ai.tag_links'])
+      expect(statements.find((statement) => statement.table === table)?.where).toBe(
+        "session_id IN {ids:Array(String)} OR (thread_id IN {threads:Array(String)} AND session_id = '')",
+      )
   })
 
   it('refuses a copy that the plan does not list', async () => {
@@ -391,8 +411,12 @@ describe.skipIf(!TEST_URL)('session delete on ClickHouse', () => {
     await insert('ai.notes', [
       { note_id: id('note-a'), kind: 'note', session_id: A, thread_id: '', body: secret },
       { note_id: id('note-t'), kind: 'note', session_id: '', thread_id: T, body: secret },
+      { note_id: id('note-k'), kind: 'note', session_id: K, thread_id: T, body: 'Thread T wrote this note on K' },
     ])
-    await insert('ai.tag_links', [{ tag: 'leak', session_id: A, part_uid: '', source: 'agent' }])
+    await insert('ai.tag_links', [
+      { tag: 'leak', session_id: A, part_uid: '', source: 'agent', thread_id: '' },
+      { tag: 'billing', session_id: K, part_uid: '', source: 'agent', thread_id: T },
+    ])
     await insert('otel.otel_logs', [
       { Timestamp: time(1), ServiceName: 'claude-code', Body: secret, LogAttributes: { 'session.id': A } },
       { Timestamp: time(1), ServiceName: 'codex', Body: secret, LogAttributes: { 'conversation.id': C } },
@@ -463,6 +487,16 @@ describe.skipIf(!TEST_URL)('session delete on ClickHouse', () => {
         (await sql(`SELECT count() AS n FROM ${table} WHERE ${key} IN {ids:Array(String)}`, { ids: deleted }))[0]?.n,
       ]).toEqual([table, key, 0])
     expect((await sql(`SELECT count() AS n FROM ai.threads WHERE thread_id = {t:String}`, { t: T }))[0]?.n).toBe(0)
+    for (const table of ['ai.notes', 'ai.tag_links'])
+      expect([
+        table,
+        (
+          await sql(`SELECT count() AS n FROM ${table} WHERE session_id = {k:String} AND thread_id = {t:String}`, {
+            k: K,
+            t: T,
+          })
+        )[0]?.n,
+      ]).toEqual([table, 1])
     expect(
       (await sql(`SELECT count() AS n FROM ai.stream_chunks WHERE run_id = {r:String}`, { r: id('run') }))[0]?.n,
     ).toBe(0)
@@ -504,7 +538,17 @@ describe.skipIf(!TEST_URL)('session delete on ClickHouse', () => {
         }),
       })}\n`,
     )
+    await admin.command(
+      `INSERT INTO ai.messages (thread_id, message_id, seq, role, content) FORMAT JSONEachRow\n${JSON.stringify({
+        thread_id: T,
+        message_id: id('late-message'),
+        seq: 1,
+        role: 'assistant',
+        content: secret,
+      })}\n`,
+    )
     expect(await runSecondPasses(curator, console)).toBeGreaterThanOrEqual(6)
+    expect((await sql(`SELECT count() AS n FROM ai.messages WHERE thread_id = {t:String}`, { t: T }))[0]?.n).toBe(0)
     expect(
       (await sql(`SELECT count() AS n FROM idb.parts WHERE position(text, {secret:String}) > 0`, { secret }))[0]?.n,
     ).toBe(0)
@@ -518,4 +562,117 @@ describe.skipIf(!TEST_URL)('session delete on ClickHouse', () => {
       )[0]?.done,
     ).toBe(1)
   }, 600_000)
+
+  it('lists the source of a Codex fork, and names the session that a Pi fork continues', async () => {
+    const text = `FORK-TEXT-${run}`
+    const C2 = id('c2c2c2c2-source'),
+      F2 = id('f2f2f2f2-fork'),
+      PI = id('pi-fork'),
+      PIP = id('pi-parent')
+    const dir = '/home/test/.codex/sessions/2026/12/02'
+    const codex = (sessionId: string, offset: number, line: object) => ({
+      host,
+      harness: 'codex',
+      profile: '.codex',
+      session_id: sessionId,
+      file_key: `${dir}/rollout-${sessionId}.jsonl`,
+      offset,
+      ts: `2026-12-02 10:00:${String(offset).padStart(2, '0')}.000`,
+      cwd: '/home/test/p',
+      line: JSON.stringify(line),
+    })
+    const item = {
+      type: 'response_item',
+      payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
+    }
+    const rows = [
+      codex(C2, 0, { type: 'session_meta', payload: { id: C2 } }),
+      codex(C2, 1, item),
+      codex(F2, 10, { type: 'session_meta', payload: { id: F2, forked_from_id: C2 } }),
+      codex(F2, 11, { type: 'session_meta', payload: { id: C2 } }),
+      codex(F2, 12, item),
+    ]
+    await admin.command(
+      `INSERT INTO idb.raw_lines FORMAT JSONEachRow\n${rows.map((row) => JSON.stringify(row)).join('\n')}\n`,
+    )
+    await admin.command(
+      `INSERT INTO idb.links FORMAT JSONEachRow\n${JSON.stringify({
+        host,
+        child_id: PI,
+        parent_id: PIP,
+        root_id: PI,
+        kind: 'continuation',
+        source: 'pi',
+        spawn_ref: '',
+        ts: '2026-12-02 10:00:00.000',
+        detail: '{}',
+        ingested_at: '2026-12-02 10:00:00.000',
+      })}\n`,
+    )
+    const plan = await planDelete(curator, F2, 'acct-1')
+    expect(plan.copies.map((copy) => [copy.sessionId, copy.kind])).toEqual([[C2, CopyKind.CodexSource]])
+    expect((await planDelete(curator, C2, 'acct-1')).copies.map((copy) => [copy.sessionId, copy.kind])).toEqual([
+      [F2, CopyKind.CodexFork],
+    ])
+    await deleteSession(curator, F2, { confirm: 'delete', copies: [C2], threads: [] }, 'acct-1', console)
+    expect(
+      (await sql(`SELECT count() AS n FROM idb.raw_lines WHERE position(line, {t:String}) > 0`, { t: text }))[0]?.n,
+    ).toBe(0)
+    expect((await planDelete(curator, PI, 'acct-1')).continuedFrom).toEqual([PIP])
+  }, 300_000)
+
+  it('skips a table with an unfinished delete of the route, and stops the second pass after its runs', async () => {
+    const G = id('gggggggg-stuck')
+    await admin.command(
+      `INSERT INTO idb.raw_lines FORMAT JSONEachRow\n${JSON.stringify({
+        host,
+        harness: 'claude-code',
+        profile: '.claude',
+        session_id: G,
+        file_key: `/home/test/.claude/projects/p/${G}.jsonl`,
+        offset: 0,
+        ts: '2026-12-02 11:00:00.000',
+        line: JSON.stringify({ type: 'user', uuid: id('g1'), sessionId: G, message: { role: 'user', content: 'x' } }),
+      })}\n`,
+    )
+    await admin.command(
+      `INSERT INTO idb.usage (session_id, request_uid, host) FORMAT JSONEachRow\n${JSON.stringify({ session_id: G, request_uid: id('g-req'), host })}\n`,
+    )
+    /** A delete with the route mark that fails on each try, as a stuck mutation does. */
+    await admin.command(
+      "ALTER TABLE idb.usage DELETE WHERE 'idb-session-delete' != '' AND throwIf(session_id = {g:String}, 'invented stuck mutation')",
+      { params: { g: G } },
+    )
+    const unfinished = async () =>
+      (
+        await sql(
+          `SELECT count() AS n FROM system.mutations WHERE database = 'idb' AND table = 'usage' AND is_done = 0`,
+        )
+      )[0]?.n
+    try {
+      expect(await unfinished()).toBe(1)
+      const result = await deleteSession(
+        curator,
+        G,
+        { confirm: 'delete', copies: [], threads: [] },
+        'acct-1',
+        console,
+        Date.now() - 180_000,
+      )
+      expect(result).toMatchObject({ pending: ['idb.usage'], failed: [] })
+      expect((await sql(`SELECT count() AS n FROM idb.raw_lines WHERE session_id = {g:String}`, { g: G }))[0]?.n).toBe(
+        0,
+      )
+      await runSecondPasses(curator, console, 2)
+      await runSecondPasses(curator, console, 2)
+      expect(await unfinished()).toBe(1)
+      const [row] = await sql(
+        `SELECT second_pass_done, second_pass_tries, not_done FROM idb.deleted_sessions FINAL WHERE session_id = {g:String}`,
+        { g: G },
+      )
+      expect(row).toEqual({ second_pass_done: 1, second_pass_tries: 2, not_done: ['idb.usage'] })
+    } finally {
+      await admin.command(`KILL MUTATION WHERE database = 'idb' AND table = 'usage' AND is_done = 0 SYNC`)
+    }
+  }, 300_000)
 })

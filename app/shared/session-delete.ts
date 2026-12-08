@@ -13,6 +13,8 @@ export const SESSION_DELETE_PATH = '/api/ai/session-delete'
 export const DELETE_WORD = 'delete'
 /** The most copies or Ask threads that one delete request can choose. */
 export const MAX_CHOSEN = 500
+/** The most runs of the second pass of one delete (`app/server/session-delete.ts` `runSecondPasses`). */
+export const SECOND_PASS_TRIES = 10
 
 /** Why a session outside the delete set holds a copy of its lines. */
 export const CopyKind = {
@@ -20,6 +22,8 @@ export const CopyKind = {
   Resumed: 'resumed',
   /** A Codex fork: its file repeats the `session_meta` line of a session of the set, or names it in `forked_from_id`. */
   CodexFork: 'codex-fork',
+  /** The source of a Codex fork in the set: a Codex file of the set repeats its `session_meta` line, or names it in `forked_from_id`. */
+  CodexSource: 'codex-source',
 } as const
 export type CopyKind = (typeof CopyKind)[keyof typeof CopyKind]
 
@@ -53,6 +57,8 @@ export const deletePlanSchema = z.object({
   ),
   /** Ask threads whose messages name an ID of the set. `title` is `''` for a private thread of another account. */
   threads: z.array(z.object({ threadId: z.string(), title: z.string() })),
+  /** The sessions that a session of the set continues (a Pi fork or clone, a T3 Code continuation). They stay, and they can hold the same text. */
+  continuedFrom: z.array(z.string()),
   /** The nodes of the set and of the copies that also have a parent outside the set, with those parents. */
   parents: z.record(z.string(), z.array(z.string())),
 })

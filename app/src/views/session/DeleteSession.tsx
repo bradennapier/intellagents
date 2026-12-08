@@ -13,6 +13,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import {
   CopyKind,
   DELETE_WORD,
+  SECOND_PASS_TRIES,
   SESSION_DELETE_PATH,
   deleteAccessSchema,
   deletePlanSchema,
@@ -52,7 +53,11 @@ export function SessionMenu({ sessionId }: { sessionId: string }) {
   )
 }
 
-const copyLabel = (kind: CopyKind) => (kind === CopyKind.CodexFork ? 'Codex fork' : 'Resumed session')
+const COPY_LABELS: Record<CopyKind, string> = {
+  [CopyKind.Resumed]: 'Resumed session',
+  [CopyKind.CodexFork]: 'Codex fork',
+  [CopyKind.CodexSource]: 'Codex session that this fork copied',
+}
 
 function DeleteDialog({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -114,7 +119,12 @@ function DeleteDialog({ sessionId, onClose }: { sessionId: string; onClose: () =
       onClose={finish}
     >
       {remove.data ? (
-        <DeleteDone titleId={titleId} result={remove.data} onClose={() => dialogRef.current?.close()} />
+        <DeleteDone
+          titleId={titleId}
+          result={remove.data}
+          continuedFrom={plan.data?.continuedFrom ?? []}
+          onClose={() => dialogRef.current?.close()}
+        />
       ) : (
         <form
           className="delete-dialog-body"
@@ -217,7 +227,7 @@ function PlanDetails({
                 onChange={() => onToggle(copy.sessionId)}
               />
               <span>
-                {copyLabel(copy.kind)} {copy.title || shortId(copy.sessionId)}, {countOf(copy.lines, 'line', 'lines')}
+                {COPY_LABELS[copy.kind]} {copy.title || shortId(copy.sessionId)}, {countOf(copy.lines, 'line', 'lines')}
                 {copy.started ? `, started ${formatTime(copy.started)}` : ''}
               </span>
             </label>
@@ -241,6 +251,14 @@ function PlanDetails({
           ))}
         </fieldset>
       ) : null}
+      {plan.continuedFrom.length ? (
+        <div className="delete-note">
+          <p>
+            This session continues {plan.continuedFrom.map((id) => shortId(id)).join(', ')}. That session stays, and it
+            can hold the same text. Delete it on its own page.
+          </p>
+        </div>
+      ) : null}
       {shared.length ? (
         <div className="delete-note">
           <p>These parts also belong to a session that stays. The delete removes them from that session too.</p>
@@ -258,7 +276,17 @@ function PlanDetails({
   )
 }
 
-function DeleteDone({ titleId, result, onClose }: { titleId: string; result: DeleteResult; onClose: () => void }) {
+function DeleteDone({
+  titleId,
+  result,
+  continuedFrom,
+  onClose,
+}: {
+  titleId: string
+  result: DeleteResult
+  continuedFrom: readonly string[]
+  onClose: () => void
+}) {
   const closeRef = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => closeRef.current?.focus(), [])
   const codex = result.files.some((file) => file.path.includes('/.codex/'))
@@ -271,14 +299,14 @@ function DeleteDone({ titleId, result, onClose }: { titleId: string; result: Del
       </p>
       {result.pending.length ? (
         <p>
-          The delete is not done yet in {result.pending.join(', ')}. The database continues it. Their rows stay until it
-          is done.
+          The delete is not done yet in {result.pending.join(', ')}. Their rows stay until it is done. The second pass
+          tries these tables again once a minute, at most {SECOND_PASS_TRIES} times.
         </p>
       ) : null}
       {result.failed.length ? (
         <p role="alert">
-          The delete failed in {result.failed.join(', ')}. The second pass tries again in 2 minutes. The app log has the
-          cause.
+          The delete failed in {result.failed.join(', ')}. The second pass tries these tables again once a minute, at
+          most {SECOND_PASS_TRIES} times. The app log has the cause.
         </p>
       ) : null}
       <h3>What stays outside the delete</h3>
@@ -294,12 +322,26 @@ function DeleteDone({ titleId, result, onClose }: { titleId: string; result: Del
           </ul>
           {codex ? 'Codex also keeps the text in its own history database on that computer.' : null}
         </li>
+        {continuedFrom.length ? (
+          <li>
+            The sessions that this session continues: {continuedFrom.map((id) => shortId(id)).join(', ')}. They can hold
+            the same text. Delete each one on its own page.
+          </li>
+        ) : null}
         <li>Each backup from before the delete.</li>
         <li>
           The query log of the database (<span className="mono">system.query_log</span>). It keeps the text of each
           query for 30 days, so an earlier search for the secret stays there until then.
         </li>
         <li>Tables that Ask made in its own databases, and Ask threads that quote the secret with no session ID.</li>
+        <li>
+          Telemetry that a session sends after the delete while it still runs. Claude Code and Codex send it straight to
+          the database (<span className="mono">otel.otel_logs</span>), not through the collector.
+        </li>
+        <li>
+          A fork that Codex 0.29 to 0.31 made. Such a fork copied only part of the lines, so the delete does not find
+          it.
+        </li>
         <li>
           A collector older than this version on another computer. Its <span className="mono">resend</span>,{' '}
           <span className="mono">reconcile --fix</span> or a shorter transcript file there can send the lines again.
