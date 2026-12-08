@@ -2,6 +2,7 @@ import { type RemoteThreadListAdapter, type ThreadMessage } from '@assistant-ui/
 import { createAssistantStream } from 'assistant-stream'
 import { z } from 'zod'
 import { scopedThreadSchema, ThreadOwnership, ThreadScope, type ScopedThread } from '../../shared/threads'
+import type { ModelChoice } from '../../shared/providers'
 import type { AskApi } from './api'
 
 type RemoteThreadMetadata = Awaited<ReturnType<RemoteThreadListAdapter['fetch']>>
@@ -71,7 +72,7 @@ export function titleFrom(messages: readonly ThreadMessage[]): string | undefine
  */
 export function createThreadListAdapter(
   api: AskApi,
-  getModel: () => string | undefined,
+  getModel: () => ModelChoice | undefined,
   draftId: (localId: string) => string,
 ): RemoteThreadListAdapter {
   return {
@@ -86,7 +87,10 @@ export function createThreadListAdapter(
     },
     async initialize(localId) {
       const model = getModel()
-      const thread = await api.createThread({ threadId: draftId(localId), ...(model ? { model } : {}) })
+      const thread = await api.createThread({
+        threadId: draftId(localId),
+        ...(model ? { model: model.model, provider: model.provider } : {}),
+      })
       return { remoteId: thread.threadId }
     },
     rename: (remoteId, title) => api.updateThread(remoteId, { title: title.slice(0, 200) }),

@@ -29,6 +29,7 @@ import {
 } from '../../shared/ask-tools'
 import type { ChatSettings } from '../../shared/chat-settings'
 import type { ChatContext, ChatFilters } from '../../shared/contract'
+import type { ModelChoice } from '../../shared/providers'
 import { connectorForTool } from '../../shared/connectors'
 import {
   changeSharedDashboardDefinition,
@@ -71,7 +72,7 @@ interface AskContext {
 interface AskRuntimeOptions {
   api: AskApi
   accountId?: string | undefined
-  model: string | undefined
+  model: ModelChoice | undefined
   settings: ChatSettings
   threadId: string | undefined
   onThreadIdChange: (threadId: string | undefined) => void
@@ -87,7 +88,7 @@ interface AskRuntimeOptions {
  */
 export const RECONNECT = { budgetMs: 120_000, initialDelayMs: 500, maxDelayMs: 8_000 } as const
 
-type AskFields = AskContext & { model: string; settings: ChatSettings }
+type AskFields = AskContext & { model: string; provider?: string; settings: ChatSettings }
 
 /** Take the page, filters and preferences before the first send waits for thread creation. */
 export function createAskConnection(
@@ -216,7 +217,7 @@ type ThreadOptions = {
   accountId?: string | undefined
   draftId: (localId: string) => string
   getFields: () => AskFields
-  getModel: () => string | undefined
+  getModel: () => ModelChoice | undefined
   reconnect: () => void
 }
 
@@ -361,7 +362,8 @@ export function useAskRuntime({
       getModel,
       reconnect: () => current.current.onReconnect(),
       getFields: () => ({
-        model: current.current.model ?? '',
+        model: current.current.model?.model ?? '',
+        ...(current.current.model && { provider: current.current.model.provider }),
         settings: current.current.settings,
         ...current.current.getChatContext(),
       }),

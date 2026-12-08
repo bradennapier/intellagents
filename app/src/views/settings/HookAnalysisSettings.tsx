@@ -73,8 +73,8 @@ export function HookAnalysisSettings({ accountId }: { accountId: string }) {
           text through the saved queries, and Ask chat can read it too. They can send it to their model providers.
         </p>
         <p>
-          A change applies to new analyses only: use Analyze again on a hook card. The analysis uses the first model of
-          the Ask provider.
+          A change applies to new analyses only: use Analyze again on a hook card. The analysis uses the model of the
+          feature Hook analysis in the AI features card. With no model, it does not run.
         </p>
       </div>
       {error ? <p role="alert">{error}</p> : null}
