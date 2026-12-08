@@ -36,7 +36,7 @@ export const AiFeature = {
   Ask: 'ask',
   /** The session title job (milestone M5) and "Write summary" of a session (spec ai-feature-followups M4). A project's own model comes first. With no model, neither runs. */
   SessionNotes: 'sessionNotes',
-  /** Hook analysis (`app/server/hooks.ts`): the job of milestone M5 and "Analyze again". With no choice, neither runs. */
+  /** Hook analysis (`app/server/hooks.ts`): only an owner click starts it, on the Hooks tab or in the Settings card. With no choice, it does not run. */
   HookAnalysis: 'hookAnalysis',
   /** The project summary call (milestone M5). With no choice, it does not run. */
   ProjectSummaries: 'projectSummaries',

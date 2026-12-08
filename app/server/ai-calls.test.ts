@@ -642,20 +642,24 @@ describe('a stop in the jobs and in the hook analysis', () => {
       query: vi.fn(async (sql: string) => {
         const rows = sql.includes(AiTable.HookAnalyses)
           ? [stored]
-          : sql.includes('FROM idb.hooks FINAL')
-            ? [
-                {
-                  agent: 'claude-code',
-                  event: 'PostToolUse',
-                  matcher: '',
-                  handler: '{}',
-                  command: 'true',
-                  script_status: 'missing',
-                  script_bytes: 0,
-                  script_text: '',
-                },
-              ]
-            : []
+          : sql.includes('AS hook_key FROM idb.hooks')
+            ? [{ version_id: version, hook_key: 'key-a' }]
+            : sql.includes("JSONExtractString(handler, 'if')")
+              ? []
+              : sql.includes('FROM idb.hooks FINAL')
+                ? [
+                    {
+                      agent: 'claude-code',
+                      event: 'PostToolUse',
+                      matcher: '',
+                      handler: '{}',
+                      command: 'true',
+                      script_status: 'missing',
+                      script_bytes: 0,
+                      script_text: '',
+                    },
+                  ]
+                : []
         return { columns: [], rows, rowCount: rows.length, elapsedMs: 1 }
       }),
       command: vi.fn(),
@@ -685,7 +689,7 @@ describe('a stop in the jobs and in the hook analysis', () => {
     await expect(result).rejects.toMatchObject({ status: HttpStatus.Conflict, message: AI_CALL_STOPPED })
     expect(other).toEqual([])
     expect(rows).toMatchObject([
-      { status: AiCallStatus.Stopped, subject_kind: AiCallSubject.Hook, subject_id: version },
+      { status: AiCallStatus.Stopped, subject_kind: AiCallSubject.Hook, subject_id: 'key-a' },
     ])
   })
 })

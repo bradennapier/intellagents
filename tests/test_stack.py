@@ -274,6 +274,15 @@ class HookSqlTest(unittest.TestCase):
         names = sorted(path.name for path in (ROOT / 'stack/sql').glob('0[1-9][0-9]-*.sql'))
         self.assertLess(names.index('093-ai.sql'), names.index('098-hook-analyses.sql'))
 
+    def test_the_hook_key_file_creates_only_its_function_after_the_hook_tables(self):
+        statements, code = self.statements('103-hook-keys.sql')
+        self.assertEqual(len(statements), 1)
+        self.assertRegex(statements[0], r'^CREATE OR REPLACE FUNCTION idb_hook_key AS \(agent, event, command, args, script_status, script_sha256\) ->')
+        self.assertNotRegex(code, r'\b(DROP|ALTER|TRUNCATE|RENAME|INSERT|TABLE)\b')
+        self.assertNotIn('matcher', statements[0])
+        names = sorted(path.name for path in (ROOT / 'stack/sql').glob('[0-9][0-9][0-9]-*.sql'))
+        self.assertLess(names.index('102-ai-calls.sql'), names.index('103-hook-keys.sql'))
+
     def test_hook_runs_and_parts_use_the_same_collector_pattern(self):
         literal = re.compile(r"match\(hook_command, ('(?:[^'\\]|\\.)*')\) AS collector_hook")
         parts = literal.search((ROOT / 'stack/sql/mv/parts.sql').read_text())

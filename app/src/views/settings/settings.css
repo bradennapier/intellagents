@@ -266,6 +266,84 @@
   margin: 0;
 }
 
+/* The hooks with no analysis and the batch (HookAnalysisSettings.tsx, owner only). */
+.hook-batch {
+  display: grid;
+  gap: var(--space-2);
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--border);
+}
+
+.hook-batch p {
+  margin: 0;
+}
+
+.hook-batch-count {
+  font-weight: var(--weight-semibold);
+}
+
+.hook-pending {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.hook-pending li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  min-inline-size: 0;
+}
+
+.hook-pending-name {
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+}
+
+.hook-pending-facts {
+  color: var(--fg-subtle);
+}
+
+.hook-batch .view-button,
+.hook-batch .text-button {
+  min-block-size: var(--control-h-sm);
+  font-size: var(--text-sm);
+}
+
+.hook-batch-run p {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.hook-batch-run progress:not(.spinner) {
+  inline-size: 8rem;
+  block-size: 0.375rem;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--surface-3);
+  overflow: hidden;
+  appearance: none;
+}
+
+.hook-batch-run progress:not(.spinner)::-webkit-progress-bar {
+  background: var(--surface-3);
+}
+
+.hook-batch-run progress:not(.spinner)::-webkit-progress-value {
+  border-radius: var(--radius-full);
+  background: var(--accent);
+}
+
+.hook-batch-run progress:not(.spinner)::-moz-progress-bar {
+  background: var(--accent);
+}
+
 /* The projects card (ProjectVisibility.tsx): one row for each project, with the name and its "Hide" switch. Hidden projects show by name only. */
 .project-visibility {
   display: grid;
