@@ -57,8 +57,9 @@ services:
       EXPLORER_PASSWORD: ${EXPLORER_PASSWORD:?Run ./intellagents up}
       IDB_UPDATER_PASSWORD: ${IDB_UPDATER_PASSWORD:-}
       # The browser addresses of this install. Local sign-in accepts only these.
+      # IDB_ORBSTACK_ORIGIN adds https://app.<project>.orb.local when Docker runs in OrbStack (./intellagents writes it).
       # IDB_DEV_ORIGINS adds the Vite dev server for contributors (see CONTRIBUTING.md).
-      EXPLORER_ORIGINS: http://localhost:${IDB_PORT:-7317},http://127.0.0.1:${IDB_PORT:-7317}${IDB_DEV_ORIGINS:+,${IDB_DEV_ORIGINS}}
+      EXPLORER_ORIGINS: http://localhost:${IDB_PORT:-7317},http://127.0.0.1:${IDB_PORT:-7317}${IDB_ORBSTACK_ORIGIN:+,${IDB_ORBSTACK_ORIGIN}}${IDB_DEV_ORIGINS:+,${IDB_DEV_ORIGINS}}
       ASK_PUBLIC_ORIGIN: http://localhost:${IDB_PORT:-7317}
       EXPLORER_PUBLIC_ORIGIN: http://localhost:${IDB_PORT:-7317}
       ASK_CONNECTOR_DIR: /var/lib/intelligents

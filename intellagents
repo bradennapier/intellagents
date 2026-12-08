@@ -104,6 +104,10 @@ class Install:
             if not values.get(name):
                 values[name] = secrets.token_urlsafe(32)
                 changed = True
+        orb = f"https://app.{values['COMPOSE_PROJECT_NAME']}.orb.local" if on_orbstack() else ''
+        if values.get('IDB_ORBSTACK_ORIGIN', '') != orb:
+            values['IDB_ORBSTACK_ORIGIN'] = orb
+            changed = True
         if changed:
             self.write(values)
         key_file = ROOT / '.secrets' / 'ask-api-key'
@@ -248,6 +252,16 @@ def local_time_zone():
         return 'UTC'
 
 
+def on_orbstack():
+    """True when Docker runs in OrbStack. OrbStack gives each compose service the HTTPS address
+    `https://<service>.<project>.orb.local`, so `ensure()` adds the app's address to the sign-in origins."""
+    try:
+        found = subprocess.run(['docker', 'info', '--format', '{{.OperatingSystem}}'], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return found.returncode == 0 and found.stdout.strip() == 'OrbStack'
+
+
 def check_docker():
     if not shutil.which('docker'):
         raise SystemExit('Docker is not installed. Install Docker Desktop or OrbStack (Mac), or Docker Engine (Linux), then run the command again.')
@@ -359,6 +373,8 @@ def up(args):
     link = MAIN.url(values) if os.environ.get('INTELLAGENTS_UPDATER_JOB') else setup_link(MAIN, values)
     print()
     say(f'intellagents is running at {MAIN.url(values)}')
+    if values.get('IDB_ORBSTACK_ORIGIN'):
+        say(f"OrbStack address: {values['IDB_ORBSTACK_ORIGIN']}")
     if '?setup=' in link:
         say('Open this link to choose your password. It works once:')
         print(f'\n    {link}\n')
@@ -429,6 +445,8 @@ def demo(args):
     link = setup_link(DEMO, values)
     print()
     say(f'The demo is running at {DEMO.url(values)}. It uses invented sessions only. Remove it with: ./intellagents demo --remove')
+    if values.get('IDB_ORBSTACK_ORIGIN'):
+        say(f"OrbStack address: {values['IDB_ORBSTACK_ORIGIN']}")
     if '?setup=' in link:
         say('Open this link to choose a password for the demo:')
         print(f'\n    {link}\n')
