@@ -4,16 +4,16 @@
 
 ## Terms
 
-| Term         | Meaning                                                                                                                                                                                                                      |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| AI call      | One `chat()` run that an app feature starts. An Ask reply is one AI call, also when it makes several model requests.                                                                                                         |
-| AI feature   | `AiFeature` in `app/shared/providers.ts`: Ask, session titles and summaries, hook analysis, project summaries.                                                                                                               |
-| Trigger      | What started a call: `user` (a click on one item), `batch` (a Settings batch), `job` (the 10-minute title job), `test` (a Test button), `ask` (an Ask reply).                                                                |
-| Work item    | One unit in the call queue: the database reads, the model call and the write of one subject.                                                                                                                                 |
-| Call queue   | The list of waiting and running work items in the app server memory.                                                                                                                                                         |
-| Hook key     | `idb_hook_key(agent, event, command, args, script_status, script_sha256)`, with `args` = `JSONExtractRaw(handler, 'args')`: one value for each hook that behaves the same. The matcher and the `if` rule are not in the key. |
-| Trigger rule | A matcher (a tool-name pattern) and the `if` rule of its handler (permission-rule syntax, for example `Bash(git push*)`). One key can have several trigger rules.                                                            |
-| Owner        | An account for which `isInstallOwner` (`app/server/account.ts:29`) is true.                                                                                                                                                  |
+| Term         | Meaning                                                                                                                                                                                                                                                         |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AI call      | One `chat()` run that an app feature starts. An Ask reply is one AI call, also when it makes several model requests.                                                                                                                                            |
+| AI feature   | `AiFeature` in `app/shared/providers.ts`: Ask, session titles and summaries, hook analysis, project summaries.                                                                                                                                                  |
+| Trigger      | What started a call: `user` (a click on one item), `batch` (a Settings batch), `job` (the 10-minute title job), `test` (a Test button), `ask` (an Ask reply).                                                                                                   |
+| Work item    | One unit in the call queue: the database reads, the model call and the write of one subject.                                                                                                                                                                    |
+| Call queue   | The list of waiting and running work items in the app server memory.                                                                                                                                                                                            |
+| Hook key     | `idb_hook_key(agent, event, handler_type, command, handler, script_status, script_sha256)`: each handler field except `if`, sorted by name, in one JSON array. one value for each hook that behaves the same. The matcher and the `if` rule are not in the key. |
+| Trigger rule | A matcher (a tool-name pattern) and the `if` rule of its handler (permission-rule syntax, for example `Bash(git push*)`). One key can have several trigger rules.                                                                                               |
+| Owner        | An account for which `isInstallOwner` (`app/server/account.ts:29`) is true.                                                                                                                                                                                     |
 
 ## Goal / Non-goals
 
@@ -92,7 +92,7 @@ Each milestone is one PR on this repository, except M7. M2 to M6 need M1. M5 nee
 
 **Scope:**
 
-1. `stack/sql/103-hook-keys.sql`: `CREATE OR REPLACE FUNCTION idb_hook_key AS (agent, event, command, args, script_status, script_sha256) -> lower(hex(SHA256(arrayStringConcat([agent, event, command, args, script_status, script_sha256], char(0)))))`. Each caller passes `JSONExtractRaw(handler, 'args')` as `args`, because `command` holds only `handler.command` (`bin/idb:1267-1272`, `:1474`) and 2 `bash -c` handlers with other `args` do different work.
+1. `stack/sql/103-hook-keys.sql`: `CREATE OR REPLACE FUNCTION idb_hook_key AS (agent, event, handler_type, command, handler, script_status, script_sha256)`. It hashes one JSON array: the columns and each handler field except `if`, sorted by name. So 2 handlers with other `args`, `url`, header names, `prompt` or `model` get 2 keys, and the field list has one text form (commit security review, 2026-12-08).
 2. Analysis by key, with no change to `ai.hook_analyses`:
    - The analysis of a key is the newest row (`updated_at`) of any version with that key.
    - An analysis writes its row for the version that the owner chose.

@@ -277,7 +277,7 @@ class HookSqlTest(unittest.TestCase):
     def test_the_hook_key_file_creates_only_its_function_after_the_hook_tables(self):
         statements, code = self.statements('103-hook-keys.sql')
         self.assertEqual(len(statements), 1)
-        self.assertRegex(statements[0], r'^CREATE OR REPLACE FUNCTION idb_hook_key AS \(agent, event, command, args, script_status, script_sha256\) ->')
+        self.assertRegex(statements[0], r'^CREATE OR REPLACE FUNCTION idb_hook_key AS \(agent, event, handler_type, command, handler, script_status, script_sha256\) ->')
         self.assertNotRegex(code, r'\b(DROP|ALTER|TRUNCATE|RENAME|INSERT|TABLE)\b')
         self.assertNotIn('matcher', statements[0])
         names = sorted(path.name for path in (ROOT / 'stack/sql').glob('[0-9][0-9][0-9]-*.sql'))

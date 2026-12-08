@@ -12,12 +12,12 @@ WITH
   ),
   versions AS (
     SELECT version_id, handler_type, handler, script_sha256, script_bytes, script_status,
-      idb_hook_key(agent, event, command, JSONExtractRaw(handler, 'args'), script_status, script_sha256) AS hook_key
+      idb_hook_key(agent, event, handler_type, command, handler, script_status, script_sha256) AS hook_key
     FROM idb.hooks FINAL
     WHERE version_id IN (SELECT version_id FROM sources)
   ),
   key_versions AS (
-    SELECT version_id, idb_hook_key(agent, event, command, JSONExtractRaw(handler, 'args'), script_status, script_sha256) AS hook_key
+    SELECT version_id, idb_hook_key(agent, event, handler_type, command, handler, script_status, script_sha256) AS hook_key
     FROM idb.hooks FINAL
     WHERE hook_key IN (SELECT hook_key FROM versions)
   ),

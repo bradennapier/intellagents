@@ -682,6 +682,8 @@ describe.skipIf(!TEST_URL || !READER_URL || !READER_PASSWORD)('hook keys on Clic
       folder: visibleFolder,
     },
     argsB: { matcher: 'Bash', handler: { command: 'bash', args: ['-c', `echo ${name('b')}`] }, folder: visibleFolder },
+    ifFirst: { matcher: 'Bash', handler: { if: 'Bash(rm*)', command: scan }, folder: hiddenFolder },
+    otherModel: { matcher: 'Bash', handler: { command: scan, model: 'invented-model' }, folder: hiddenFolder },
   }
   const keyOf = async (part: string) =>
     String(
@@ -751,13 +753,15 @@ describe.skipIf(!TEST_URL || !READER_URL || !READER_PASSWORD)('hook keys on Clic
     await projects?.put(name('hidden'), { hidden: false })
   })
 
-  it('2 handlers with other args get 2 keys, and a new script content makes a new key', async () => {
+  it('2 handlers with other args or another field get 2 keys, and a new script content makes a new key', async () => {
     const scanKey = await keyOf('push')
     expect(await keyOf('commit')).toBe(scanKey)
     expect(await keyOf('edit')).toBe(scanKey)
     expect(await keyOf('newScript')).not.toBe(scanKey)
     expect(await keyOf('argsA')).toBe(await keyOf('argsACopy'))
     expect(await keyOf('argsA')).not.toBe(await keyOf('argsB'))
+    expect(await keyOf('ifFirst')).toBe(scanKey)
+    expect(await keyOf('otherModel')).not.toBe(scanKey)
     expect(scanKey).toMatch(/^[0-9a-f]{64}$/)
   })
 
