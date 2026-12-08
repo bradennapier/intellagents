@@ -14,9 +14,11 @@ import { handleLinearIssue } from './linear'
 import { handleMcp } from './mcp'
 import { listProxyModels, requireChatModel, resolveModel } from './models'
 import { handleRest } from './rest'
+import { curatorClient, handleSessionDelete } from './session-delete'
 import { AiStore } from './store'
 
 export { handleAgentMcp } from './mcp'
+export { runDueDeletes } from './session-delete'
 
 /** The `Retry-After` of a temporary database failure, in seconds. TanStack AI waits for it before it reconnects a reply. */
 const RETRY_AFTER_SECONDS = 5
@@ -66,6 +68,8 @@ export async function handleAi(
         },
       })
       if (!handled) throw new RequestError('This Ask API route does not exist.', HttpStatus.NotFound)
+    } else if (await handleSessionDelete(req, res, ctx, () => curatorClient(ctx.config))) {
+      return
     } else {
       await handleRest(req, res, ctx, store, () => listProxyModels(ctx.config))
     }

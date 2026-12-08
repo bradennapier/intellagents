@@ -223,7 +223,7 @@ The owner can delete a session and all its stored data, for example after a secr
 
 - **Resumed Claude sessions.** A resumed session writes a new file that repeats the earlier lines (`stack/sql/090-views.sql:2`), and no `idb.links` row joins the two (`stack/sql/mv/links.sql:20-37`). The route finds each session outside the set that shares a Claude line `uuid` with the set, through the `part_uid` prefix (`stack/sql/mv/parts.sql:36`).
 - **Ask threads** whose messages name an ID of the set. Ask could have copied the secret into its answers.
-- **Codex forks.** A Codex backtrack may write a new rollout file that repeats earlier items under a new ID. This repository does not prove it yet, and the Codex `part_uid` is `file_key:offset`, so it cannot find such a copy (`stack/sql/mv/parts.sql:36`). The first build step tests it with a real fork. If the test confirms it, the route also lists Codex sessions that share a `response_item` payload hash with the set. Until then, the dialog names Codex forks in what stays.
+- **Codex forks.** A legacy Codex fork writes a new rollout file with a new ID that repeats the earlier items, and the `session_meta` line of the source (open-source Codex code, see [02-CHANGELOG.md](02-CHANGELOG.md)). The Codex `part_uid` is `file_key:offset`, so it cannot find such a copy (`stack/sql/mv/parts.sql:36`). The route lists each Codex session outside the set with a `session_meta` line whose `payload.id` or `payload.forked_from_id` names an ID of the set.
 
 The route expands each chosen copy with the same descendant walk as the set. When a copy shares a Workflow run with a session that is not chosen, the dialog shows it.
 
@@ -243,8 +243,8 @@ The route expands each chosen copy with the same descendant walk as the set. Whe
 **The `curator` user.**
 
 - A new ClickHouse user with the password `IDB_CURATOR_PASSWORD`, a seventh password. `ensure()` adds it to `.env` (`intellagents:47-48`). `compose.yaml` passes it to the db and app services with the `:?` guard, as for the other passwords.
-- Grants: `SELECT` and `ALTER DELETE` on `idb.*`, `otel.*` and `ai.*`, and `INSERT` on `idb.deleted_sessions`. It has no row filter, so the scope reads also see hidden projects (M3).
-- Its networks are the Docker network of the stack only, not `::/0`.
+- Grants: `SELECT` and `ALTER DELETE` on `idb.*`, `otel.*` and `ai.*`, `INSERT` on `idb.deleted_sessions`, and `SELECT` on `system.mutations`. It has no row filter, so the scope reads also see hidden projects (M3).
+- Its networks are the app container of the stack only (`<host>app</host>`), not `::/0`. The user is in its own file, `stack/clickhouse/users.d/curator.xml`.
 - Only the delete route uses it. The `agent` user keeps no delete right on `idb`.
 
 **Order of the route.**
