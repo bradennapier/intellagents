@@ -169,20 +169,29 @@ export function setupStore(): SetupStore {
   return (store ??= new SetupStore(process.env.ASK_CONNECTOR_DIR ?? join(homedir(), '.local/state/ask-connectors')))
 }
 
-/** True when the setup dialog opens: an owner, a new install, and no finished or skipped setup. */
-export const needsSetup = (state: { owner: boolean; newInstall: boolean; doneAt: string | undefined }): boolean =>
-  state.owner && state.newInstall && state.doneAt === undefined
+/**
+ * True when the setup dialog opens: an owner, a new install, "Ingest all" off, and no finished or skipped setup.
+ * - "Ingest all" is on for the demo (`./intellagents demo` writes its `*` row): its owner has nothing to choose.
+ */
+export const needsSetup = (state: {
+  owner: boolean
+  newInstall: boolean
+  ingestAll: boolean
+  doneAt: string | undefined
+}): boolean => state.owner && state.newInstall && !state.ingestAll && state.doneAt === undefined
 
 /**
  * `GET /api/setup` answers {@link SetupAnswer}. `PUT /api/setup` with `{ "done": true }` stores `setup_done_at` (owner only).
- * - The marker read runs only for an owner with no `setup_done_at`, so most page loads cost no database read.
+ * - The reads run only for an owner with no `setup_done_at`. An existing install never stores `setup_done_at`, so its owner gets
+ *   one marker count at each page load. The `*` row read runs only for a new install.
+ * @param clients `telemetry` reads `idb.backfills`. `settings` reads `ai.projects` (the Ask state database).
  */
 export async function handleSetup(
   req: IncomingMessage,
   res: ServerResponse,
   method: string,
   body: unknown,
-  telemetry: ClickHouseClient,
+  clients: { telemetry: ClickHouseClient; settings: ClickHouseClient },
 ): Promise<void> {
   accountId(req)
   const owner = isInstallOwner(req)
@@ -195,11 +204,19 @@ export async function handleSetup(
   if (method !== HttpMethod.Get) throw new RequestError('Use GET or PUT for the setup.', HttpStatus.MethodNotAllowed)
   const doneAt = owner ? setupStore().doneAt() : undefined
   let newInstall = false
+  let ingestAll = false
   if (owner && doneAt === undefined) {
-    const result = await telemetry.query('SELECT count() AS n FROM idb.backfills WHERE name = {name:String}', {
+    const result = await clients.telemetry.query('SELECT count() AS n FROM idb.backfills WHERE name = {name:String}', {
       params: { name: NEW_INSTALL_MARKER },
     })
     newInstall = Number(result.rows[0]?.n ?? 0) > 0
   }
-  return jsonResponse(res, { needsSetup: needsSetup({ owner, newInstall, doneAt }) } satisfies SetupAnswer)
+  if (newInstall) {
+    const star = await clients.settings.query(
+      `SELECT toString(ingest) AS ingest FROM ${AiTable.Projects} FINAL WHERE project = {project:String} AND deleted = 0`,
+      { params: { project: ProjectKey.Defaults } },
+    )
+    ingestAll = star.rows[0]?.ingest === IngestMode.On
+  }
+  return jsonResponse(res, { needsSetup: needsSetup({ owner, newInstall, ingestAll, doneAt }) } satisfies SetupAnswer)
 }

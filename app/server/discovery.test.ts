@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { IngestMode, ProjectKey, settingsInputSchemaFor } from '../shared/contract'
 import { DiscoveryPath, discoveryAnswerSchema, setupAnswerSchema } from '../shared/discovery'
 import * as clickhouse from './clickhouse'
-import { HttpMethod } from './constants'
+import { AiTable, HttpMethod } from './constants'
 import { foldDiscovery, NEW_INSTALL_MARKER, setupStore } from './discovery'
 import { handleAi } from './entry'
 import { FakeDatabase, invokeHandler, result } from './test-support'
@@ -38,16 +38,20 @@ const setup = async (owner: boolean) =>
 const marker = (count: number) => db.results.set('idb.backfills', result([{ n: count }]))
 
 describe('needsSetup', () => {
-  it('is true only for an owner of a new install, until the owner finishes or skips the setup', async () => {
+  it('is true only for an owner of a new install with "Ingest all" off, until the owner finishes or skips the setup', async () => {
     marker(0)
     expect(await setup(true)).toBe(false)
     marker(1)
     expect(await setup(false)).toBe(false)
     expect(await setup(true)).toBe(true)
-    expect(db.query.mock.calls.at(-1)?.[1]?.params).toEqual({ name: NEW_INSTALL_MARKER })
+    expect(db.query.mock.calls.some(([, options]) => options?.params?.name === NEW_INSTALL_MARKER)).toBe(true)
     expect((await call(DiscoveryPath.Setup, HttpMethod.Put, false, { done: true })).status).toBe(403)
     expect(await setup(true)).toBe(true)
     expect((await call(DiscoveryPath.Setup, HttpMethod.Put, true, { done: false })).status).toBe(400)
+    db.tables.set(AiTable.Projects, [{ project: '*', ingest: IngestMode.On, deleted: 0 }])
+    expect(await setup(true)).toBe(false)
+    db.tables.set(AiTable.Projects, [{ project: '*', ingest: IngestMode.Off, deleted: 0 }])
+    expect(await setup(true)).toBe(true)
     expect((await call(DiscoveryPath.Setup, HttpMethod.Put, true, { done: true })).status).toBe(200)
     expect(await setup(true)).toBe(false)
   })

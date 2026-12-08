@@ -96,3 +96,9 @@ One line for each decision, newest last.
   - `idb reconcile` reports the files of a folder that is off as ok. Reason: the sweep never sends them, so they are no gap.
   - The "Skip setup" confirmation uses the spec text when no project is on. Else it names the projects that the collectors send.
   - Step 3 shows the M2 feature models only. The defaults of the M5 jobs come with M5.
+- M4 review (a fresh reviewer read `2679cd8`). All findings below are fixed, each with a test:
+  - P1: after a host rename, the folder rows that did not change were not sent for the new host, so their files never shipped. Fix: the digest of a folder row includes the host. After each rules read, the collector forgets the digest of each folder that the rules do not name, so the next sweep sends that row again.
+  - P2: with "Ingest all" on, a hook source in a folder below a session folder stopped shipping, because only the first `cwd` of each file has a rule. Fix: a hook folder with no rule takes the rule of its nearest discovered parent folder. With no such folder, it takes the `*` row, which `idb.ingest_rules` now gives as one more row with `cwd` `*`.
+  - P2: an Antigravity file read before agy wrote its summaries row stayed in "No project". Fix: discover reads an Antigravity file with no `cwd` again while it is younger than `AGY_READY_WAIT` plus one sweep, and when `conversation_summaries.db` changed after the last read.
+  - P2: `idb doctor` and `idb capture status` did not show `rules_error`, `discovery_error` and `deleted_error`. Fix: both read the same list of error keys.
+  - `needsSetup` is false when the `*` row is on, so the demo owner does not see the setup dialog. `up` says that a new install only finds the projects. A sweep with rules removes the folders that are off from `ingest_on` also when it has file errors.

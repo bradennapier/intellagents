@@ -1,7 +1,8 @@
 """Discovery and the ingest choice of the collector (spec settings-onboarding M4). Run: python3 -m unittest discover -s tests
 
 Each test sweeps a temporary HOME with invented sessions. The hub is a fake: it keeps the rows of each table, and it answers the
-rules read like idb.ingest_rules from the discovery rows that it got, so a new folder gets its rule in the same sweep.
+rules read like idb.ingest_rules from the discovery rows of the host that it got, plus the '*' row, so a new folder gets its rule
+in the same sweep.
 """
 import contextlib
 import io
@@ -35,7 +36,7 @@ class Discovery(unittest.TestCase):
                     return None
                 raise self.rules_failure
             folders = {row['cwd'] for row in self.tables.get('discovered', []) if row['host'] == host}
-            return {cwd: 'on' if cwd in self.on else self.default for cwd in folders}
+            return {**{cwd: 'on' if cwd in self.on else self.default for cwd in folders}, idb.STAR: self.default}
 
         stubs = {'HOME': self.home, 'CONFIG': self.home / '.config/intellagents', 'STATE': self.home / '.local/state/intellagents',
                  'CLAUDE_SETTINGS': self.home / '.claude/settings.json', 'CODEX_CONFIG': self.home / '.codex/config.toml',
@@ -128,6 +129,66 @@ class Discovery(unittest.TestCase):
         self.assertEqual(self.folders()[('claude-code', STORE)], (2, self.store.stat().st_size + journal.stat().st_size))
         self.on = {STORE}
         self.assertEqual(self.sweep()[0], ['c1', 's1', 'wf_1'])
+
+    def test_a_new_host_name_sends_every_folder_row_again(self):
+        self.sweep()
+        (idb.CONFIG / 'client.json').write_text(json.dumps({'host': 'laptop-ts', 'db_url': 'http://127.0.0.1:8123'}))
+        self.on = {STORE}
+        self.assertEqual(self.sweep()[0], ['c1', 's1'])
+        self.assertEqual({row['host'] for row in self.tables['discovered']}, {'laptop', 'laptop-ts'})
+
+    def test_a_folder_row_that_the_server_lost_is_sent_again(self):
+        self.sweep()
+        self.tables.clear()
+        self.on = {STORE}
+        self.assertEqual(self.sweep()[0], [], 'the server has no row of the folder, so it has no rule yet')
+        self.assertEqual(self.sweep()[0], ['c1', 's1'], 'the sweep before sent the row again')
+
+    def test_a_folder_that_is_turned_off_leaves_ingest_on_also_in_a_sweep_with_errors(self):
+        self.on = {STORE, WEATHER}
+        self.sweep()
+        self.weather.write_bytes(self.weather.read_bytes() + line({'type': 'user', 'sessionId': 'w1', 'cwd': WEATHER}))
+        self.weather.chmod(0)
+        self.addCleanup(self.weather.chmod, 0o644)
+        self.on = {WEATHER}
+        self.assertEqual(self.sweep()[1]['file_errors'], 1)
+        state = idb.State(idb.STATE / 'offsets.sqlite3')
+        self.assertEqual([row[0] for row in state.db.execute('SELECT cwd FROM ingest_on')], [WEATHER])
+
+    def test_a_hook_folder_below_a_discovered_folder_follows_it(self):
+        app = self.home / 'work/app'
+        (app / 'pkg/.claude').mkdir(parents=True)
+        (app / 'pkg/.claude/settings.json').write_text(json.dumps({'hooks': {'Stop': [{'hooks': [{'type': 'command', 'command': 'echo pkg'}]}]}}))
+        path = self.home / '.claude/projects/-work-app/x1.jsonl'
+        path.parent.mkdir(parents=True)
+        path.write_bytes(line({'type': 'user', 'sessionId': 'x1', 'cwd': str(app)}) + line({'type': 'user', 'sessionId': 'x1', 'cwd': str(app / 'pkg')}))
+        self.default = 'on'
+        self.assertEqual(sum(self.sweep()[1]['hooks'] for _ in range(2)), 2, 'the hook and its source of the folder pkg')
+        rules = idb.IngestRules({'/w/app': 'on', '/w/lab': 'off', idb.STAR: 'off'}, {}, {})
+        self.assertEqual([rules.hook_folder_on(folder) for folder in ('/w/app/pkg', '/w/lab/x', '/elsewhere')], [True, False, False])
+        self.assertTrue(idb.IngestRules({idb.STAR: 'on'}, {}, {}).hook_folder_on('/elsewhere'))
+
+    def test_an_antigravity_file_with_no_folder_is_read_again(self):
+        root = self.home / '.gemini/antigravity'
+        path = root / 'brain/conv1/.system_generated/logs/transcript_full.jsonl'
+        path.parent.mkdir(parents=True)
+        path.write_bytes(line({'type': 'USER_INPUT'}))
+        now, size = time.time(), path.stat().st_size
+        row = ('', '', 'conv1', '', size, now - 100)
+        self.assertTrue(idb.read_again(idb.ANTIGRAVITY, path, size, now - 30, row, now), 'agy can write its summaries row later')
+        self.assertFalse(idb.read_again(idb.ANTIGRAVITY, path, size, now - 3600, row, now))
+        self.assertFalse(idb.read_again('claude-code', path, size, now - 30, row, now))
+        (root / 'conversation_summaries.db').write_bytes(b'')
+        self.assertTrue(idb.read_again(idb.ANTIGRAVITY, path, size, now - 3600, row, now), 'the summaries changed after the read')
+        self.assertFalse(idb.read_again(idb.ANTIGRAVITY, path, size, now - 30, ('/w', '', 'conv1', '', size, now - 100), now))
+
+    def test_capture_status_names_the_errors_of_the_last_sweep(self):
+        self.rules_failure = urllib.error.HTTPError('http://hub', 500, 'busy', {}, None)
+        self.sweep()
+        with patch.object(idb, 'timer_active', lambda: False), contextlib.redirect_stdout(io.StringIO()) as out:
+            idb.capture_status(None)
+        self.assertIn('sweep errors:     rules_error: ingest rules: HTTPError', out.getvalue())
+        self.assertIn('rules_error', idb.SWEEP_ERRORS)
 
     def test_the_failure_rule(self):
         self.default = 'on'

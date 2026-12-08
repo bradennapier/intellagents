@@ -41,12 +41,16 @@ WHERE project = '*' AND (SELECT count() FROM idb.backfills WHERE name IN ('inges
 --   shows the folders of hidden projects.
 -- - project comes from idb_project_of, the rule of every other table, so the collector has no copy of it.
 -- - ingest: the own on or off of the project, else the '*' row. A missing '*' row gives off.
+-- - One more row, with cwd and project '*', holds the rule of the '*' row. bin/idb applies it to a hook folder with no discovered
+--   folder above it (IngestRules.hook_folder_on).
 CREATE OR REPLACE VIEW idb.ingest_rules DEFINER = default SQL SECURITY DEFINER AS
 WITH (SELECT CAST((groupArray(project), groupArray(toString(ingest))), 'Map(String, String)')
       FROM ai.projects FINAL WHERE deleted = 0 AND ingest != 'inherit') AS rules
-SELECT host, cwd, repo, project,
+SELECT folder_host AS host, cwd, folder_repo AS repo, project,
   if(project != '*' AND mapContains(rules, project), rules[project], if(rules['*'] = 'on', 'on', 'off')) AS ingest
 FROM (
-  SELECT host, cwd, argMax(repo, scanned_at) AS folder_repo, folder_repo AS repo, idb_project_of(folder_repo, cwd) AS project
+  SELECT toString(host) AS folder_host, cwd, toString(argMax(repo, scanned_at)) AS folder_repo, idb_project_of(folder_repo, cwd) AS project
   FROM idb.discovered FINAL WHERE host = {host:String} GROUP BY host, cwd
+  UNION ALL
+  SELECT {host:String}, '*', '', '*'
 );

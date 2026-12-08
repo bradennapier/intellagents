@@ -110,6 +110,7 @@
 .discovery-facts {
   display: flex;
   flex-wrap: wrap;
+  align-self: start;
   align-items: center;
   gap: var(--space-1) var(--space-4);
   margin: 0;

@@ -80,9 +80,9 @@ class DiscoverySqlTest(unittest.TestCase):
             ('weather-cli', '', [], '', 'off')""", fmt=None)
         rules = lambda: self.server.run("SELECT cwd, project, ingest FROM idb.ingest_rules(host = 'laptop') ORDER BY cwd", 'ingest')  # noqa: E731
         self.set_ingest('*', 'off')
-        self.assertEqual(rules(), f'{STORE}\tstorefront\ton\n{WEATHER}\tweather-cli\toff\n/tmp/scratch\t\toff\n')
+        self.assertEqual(rules(), f'*\t*\toff\n{STORE}\tstorefront\ton\n{WEATHER}\tweather-cli\toff\n/tmp/scratch\t\toff\n')
         self.set_ingest('*', 'on')
-        self.assertEqual(rules(), f'{STORE}\tstorefront\ton\n{WEATHER}\tweather-cli\toff\n/tmp/scratch\t\ton\n')
+        self.assertEqual(rules(), f'*\t*\ton\n{STORE}\tstorefront\ton\n{WEATHER}\tweather-cli\toff\n/tmp/scratch\t\ton\n')
         self.server.run("INSERT INTO idb.discovery_scans (host, started_at, done_at, files_total, files_seen) VALUES ('laptop', now64(3), 0, 4, 1)", 'ingest')
         with self.assertRaisesRegex(AssertionError, 'ACCESS_DENIED'):
             self.server.run('SELECT count() FROM idb.discovered', 'ingest')

@@ -51,7 +51,10 @@ export async function handleAi(
     }
     if (req.headers['x-expected-account'] !== undefined) accountId(req)
     if (ctx.pathname === DiscoveryPath.Setup)
-      return await handleSetup(req, res, ctx.method, ctx.body, store.telemetryReader)
+      return await handleSetup(req, res, ctx.method, ctx.body, {
+        telemetry: store.telemetryReader,
+        settings: store.clients.reader,
+      })
     if (ctx.pathname === DiscoveryPath.List) {
       accountId(req)
       if (ctx.method !== HttpMethod.Get)
