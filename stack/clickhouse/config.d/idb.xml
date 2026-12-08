@@ -3,14 +3,17 @@
   <listen_host>0.0.0.0</listen_host>
   <!-- 25% of the RAM that Docker can use, so other programs keep their memory. -->
   <max_server_memory_usage_to_ram_ratio>0.25</max_server_memory_usage_to_ram_ratio>
-  <query_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></query_log>
-  <query_views_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></query_views_log>
-  <part_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></part_log>
-  <trace_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></trace_log>
-  <text_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></text_log>
-  <metric_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></metric_log>
-  <asynchronous_metric_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></asynchronous_metric_log>
-  <query_thread_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></query_thread_log>
-  <processors_profile_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></processors_profile_log>
-  <error_log><ttl>event_date + INTERVAL 30 DAY DELETE</ttl></error_log>
+  <!-- The internal logs of ClickHouse keep 7 days. They help to debug the server. Session data is in other databases. -->
+  <query_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></query_log>
+  <query_views_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></query_views_log>
+  <part_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></part_log>
+  <!-- Warning and error lines only. The default level (trace) wrote about 150,000 lines each hour. -->
+  <text_log><level>warning</level><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></text_log>
+  <metric_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></metric_log>
+  <asynchronous_metric_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></asynchronous_metric_log>
+  <query_thread_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></query_thread_log>
+  <error_log><ttl>event_date + INTERVAL 7 DAY DELETE</ttl></error_log>
+  <!-- Off. Nothing reads the query profiler samples (trace_log) or the query step profiles. They were the two largest logs. -->
+  <trace_log remove="1"/>
+  <processors_profile_log remove="1"/>
 </clickhouse>
