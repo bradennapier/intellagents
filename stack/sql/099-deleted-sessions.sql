@@ -12,6 +12,10 @@ CREATE TABLE IF NOT EXISTS idb.deleted_sessions (
   second_pass_done UInt8 DEFAULT 0, not_done Array(String),
   updated_at DateTime64(3, 'UTC') DEFAULT now64(3)
 ) ENGINE = ReplacingMergeTree(updated_at) ORDER BY (session_id, host, file_key);
+-- The first version of this table (main at 9389d9e) had no thread_ids, second_pass_tries or not_done.
+ALTER TABLE idb.deleted_sessions ADD COLUMN IF NOT EXISTS thread_ids Array(String) AFTER file_key,
+  ADD COLUMN IF NOT EXISTS second_pass_tries UInt8 DEFAULT 0 AFTER second_pass_at,
+  ADD COLUMN IF NOT EXISTS not_done Array(String) AFTER second_pass_done;
 
 -- The skip list of one collector, for the ingest user (users.d/idb.xml). SQL SECURITY DEFINER runs the body as default, so ingest
 -- sees IDs and file keys only. Call it as idb.deleted_keys(host = 'laptop').
