@@ -11,7 +11,7 @@ import '../settings/ai-settings.css'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useId, useState } from 'react'
 import { z } from 'zod'
-import { AI_JOB_DEFAULTS, INHERIT_AI, JobSwitch, type ProjectAi, TitleMode } from '../../../shared/ai-jobs'
+import { AI_JOB_DEFAULTS, INHERIT_AI, type ProjectAi, TitleMode } from '../../../shared/ai-jobs'
 import { modelInfoSchema, ProjectKey } from '../../../shared/contract'
 import { ModelPicker } from '../../ask/components/ModelPicker'
 import { requestJson } from '../../data/account'
@@ -23,11 +23,6 @@ const TITLE_TEXT: Readonly<Record<TitleMode, string>> = {
   [TitleMode.Off]: 'Off',
   [TitleMode.Missing]: 'Only sessions with no title',
   [TitleMode.All]: 'All sessions',
-}
-const SWITCH_TEXT: Readonly<Record<JobSwitch, string>> = {
-  [JobSwitch.Inherit]: 'Use the default',
-  [JobSwitch.Off]: 'Off',
-  [JobSwitch.On]: 'On',
 }
 
 /** One mode as radio buttons. The "Use the default" choice names the value of the default. */
@@ -156,19 +151,6 @@ export function ProjectAiSettings({ project, ai }: { project: string; ai: Projec
               </small>
             </div>
           )}
-          <Choice
-            legend="Hook analysis"
-            value={draft.hook_analysis}
-            options={[JobSwitch.Off, JobSwitch.On]}
-            text={SWITCH_TEXT}
-            inherit={inherit(JobSwitch.Inherit, defaults.hook_analysis)}
-            help={
-              isDefaults
-                ? 'The job explains each new hook version. Global hooks, with no project folder, follow this default.'
-                : 'The job explains each new hook version of this project.'
-            }
-            onChange={(hook_analysis) => patch({ hook_analysis })}
-          />
         </fieldset>
         {canChange ? (
           <div className="settings-actions">

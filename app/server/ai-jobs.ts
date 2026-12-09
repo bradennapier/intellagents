@@ -1,5 +1,6 @@
 /**
- * The AI jobs of spec settings-onboarding M5 (session titles and hook analysis), and the summaries on request: project summaries and, since spec ai-feature-followups M4, session summaries.
+ * The AI jobs of spec settings-onboarding M5 (session titles), and the summaries on request: project summaries and, since spec ai-feature-followups M4, session summaries.
+ * - Hook analysis is not a job. Only an owner's click starts it (`app/server/hooks.ts`, spec ai-feature-followups M3).
  * - The explorer calls {@link runAiJobs} every 10 minutes (`explorer/lib/app.mjs`). One run at a time. No job writes a summary.
  * - Each job uses the model of its AI feature (`providers.ts`). A project's own model comes first for its titles and session summaries.
  *   A job with no model does not run.
@@ -23,7 +24,6 @@ import {
   effectiveAi,
   FEATURES_AVAILABLE_PATH,
   type FeaturesAvailable,
-  JobSwitch,
   NO_SESSION_TEXT,
   NO_SESSIONS_FOR_SUMMARY,
   notesModel,
@@ -62,7 +62,6 @@ import { type AiCall, type AiCallQueue, aiCalls, callError, isStoppedCall } from
 import { type ClickHouseClient, createClickHouseClient, createClients, type QueryRow } from './clickhouse'
 import { AiTable, DatabaseUser, HttpMethod, HttpStatus, type ServerConfig } from './constants'
 import { jsonResponse, RequestError } from './errors'
-import { analyzeHookVersions, type HookSourceRule, hookSourceRule, SOURCE_ON_SQL, sourceRuleParams } from './hooks'
 import { resolveModel } from './models'
 import { projectFromPath, ProjectStore, readProjectAi } from './projects'
 import { featureModels, providerConnections } from './providers'
@@ -71,8 +70,6 @@ import { nextTimestamp, type AiStore } from './store'
 
 /** The sessions of one run of the title job, newest first. */
 export const SESSIONS_PER_RUN = 30
-/** The hook versions of one run of the hook analysis job. */
-export const HOOK_VERSIONS_PER_RUN = 30
 /** A session is a candidate only when its newest line is older than this. */
 export const QUIET_MINUTES = 30
 /** A session is a candidate only when its newest line is newer than this. So a project that the owner turns on gets the last 7 days only. */
@@ -431,47 +428,6 @@ export async function runSessionNotes(deps: JobDeps): Promise<number> {
   return tried
 }
 
-/**
- * The hook versions to analyze: active sources that the {@link HookSourceRule} of the project settings allows, a row in `idb.hooks`, and no row in `ai.hook_analyses` (a new version).
- * - A version with no `idb.hooks` row has no facts, so it is left out: it would come back in each run and hold a place of another version.
- */
-export const HOOK_VERSIONS_SQL = `SELECT DISTINCT version_id FROM idb.hook_sources FINAL
-WHERE active = 1 AND version_id != '' AND ${SOURCE_ON_SQL}
-  AND version_id IN (SELECT version_id FROM idb.hooks)
-  AND version_id NOT IN (SELECT version_id FROM ai.hook_analyses)
-ORDER BY version_id
-LIMIT ${HOOK_VERSIONS_PER_RUN}`
-
-/**
- * One run of the hook analysis job. Returns the number of versions that it sent to {@link analyzeHookVersions}.
- * - `startedByOwner: true`: the job runs for the owner, so the owner's setting "Send hook script text to the model" decides. `analyzeHookVersions` reads that setting.
- * - `sources`: the facts hold only the sources of projects with hook analysis on. Two projects with the same hook share one version.
- */
-export async function runHookAnalysis(deps: JobDeps): Promise<number> {
-  const choice = (await deps.features())[AiFeature.HookAnalysis]
-  if (!choice) return 0
-  const sources = hookSourceRule(await readProjectAi(deps.reader))
-  if (!isOn(sources, JobSwitch.Off)) return 0
-  const versionIds = (
-    await deps.telemetry.query(HOOK_VERSIONS_SQL, { params: sourceRuleParams(sources), settings: JOB_READ })
-  ).rows.map((row) => String(row.version_id))
-  if (!versionIds.length) return 0
-  await analyzeHookVersions(
-    { versionIds, startedByOwner: true, sources, trigger: AiCallTrigger.Job },
-    {
-      reader: deps.reader,
-      telemetry: deps.telemetry,
-      agent: deps.agent,
-      model: () => deps.model(choice),
-      log: deps.log,
-      calls: deps.calls,
-    },
-  ).catch((error: unknown) => {
-    if (!isStoppedCall(error)) throw error
-  })
-  return versionIds.length
-}
-
 /** The deps of a server process: the ClickHouse users of `config` and the providers of `providers.sqlite`. */
 export function serverJobDeps(config: ServerConfig, log: Pick<Console, 'warn'>): JobDeps {
   const clients = createClients(config)
@@ -505,10 +461,7 @@ export async function runAiJobs(
   if (running) return
   running = true
   try {
-    for (const [name, job] of [
-      ['session titles', runSessionNotes],
-      ['hook analysis', runHookAnalysis],
-    ] as const)
+    for (const [name, job] of [['session titles', runSessionNotes]] as const)
       await job(deps).catch((error: unknown) =>
         log.warn(`AI jobs: the ${name} job failed.`, errorCode(error) || (error instanceof Error ? error.name : '')),
       )

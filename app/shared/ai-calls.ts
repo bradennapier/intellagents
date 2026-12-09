@@ -40,7 +40,7 @@ export const AiCallSubject = {
   Session: 'session',
   /** `subject_id` and `project` are the project name. */
   Project: 'project',
-  /** `subject_id` is a hook version ID. `project` is empty. */
+  /** `subject_id` is a hook key (`idb_hook_key`, `stack/sql/103-hook-keys.sql`). `project` is empty. */
   Hook: 'hook',
   /** `subject_id` is an Ask thread ID. `project` is empty. */
   Thread: 'thread',
@@ -55,7 +55,7 @@ export const AiWorkKind = {
   SessionTitle: 'session-title',
   /** The summary of one session, with no title. */
   SessionSummary: 'session-summary',
-  /** The analysis of one hook version. */
+  /** The analysis of one hook key. Two copies of one hook share one item. */
   HookAnalysis: 'hook-analysis',
   /** The summary of one project. */
   ProjectSummary: 'project-summary',

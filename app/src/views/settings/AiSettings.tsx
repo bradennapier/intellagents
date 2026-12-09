@@ -29,10 +29,10 @@ import {
 } from '../../../shared/providers'
 import { ModelPicker } from '../../ask/components/ModelPicker'
 import { accountHeaders, requestJson } from '../../data/account'
+import { fetchProviders, providersKey } from '../../data/providers'
 import { Card } from '../../shell/Card'
 import './ai-settings.css'
 
-const providersKey = ['ai-providers'] as const
 const modelsKey = ['ai-settings-models'] as const
 
 const KIND_LABEL: Record<ProviderKind, string> = {
@@ -51,7 +51,7 @@ const FEATURES: readonly { feature: AiFeature; label: string; empty: string; hel
     feature: AiFeature.HookAnalysis,
     label: 'Hook analysis',
     empty: 'None (off)',
-    help: 'The hook analysis job uses this model for the projects with hook analysis on. With no model, it does not run.',
+    help: 'An owner starts each hook analysis on the Hooks tab of a session or in the Hook analysis card. With no model, no analysis runs.',
   },
   {
     feature: AiFeature.SessionNotes,
@@ -98,7 +98,7 @@ function useRefresh() {
 export function useAiSettings() {
   const providers = useQuery({
     queryKey: providersKey,
-    queryFn: ({ signal }) => requestJson(ProviderPath.List, providersAnswerSchema, { signal }),
+    queryFn: ({ signal }) => fetchProviders(signal),
   })
   const answer = providers.data?.canChange ? providers.data : null
   const models = useQuery({
