@@ -134,6 +134,45 @@ export const ProjectJobPath = {
 } as const
 export type ProjectJobPath = (typeof ProjectJobPath)[keyof typeof ProjectJobPath]
 
+/** `GET`: {@link ProjectSummaryStatus}. Owner only. Spec ai-feature-followups M5. */
+export const PROJECT_SUMMARIES_STATUS_PATH = '/api/ai/projects/summaries/status'
+/** `POST` {@link ProjectSummaryBatchRequest}: starts one batch work item for each project. Owner only. The answer is a {@link ProjectSummaryBatch}. */
+export const PROJECT_SUMMARIES_PATH = '/api/ai/projects/summaries'
+
+/** The 403 text of the project summary routes for an account that is not an owner. */
+export const PROJECT_SUMMARIES_OWNER_ONLY = 'Only an owner can summarize projects.'
+
+/** Why a project needs a summary. */
+export const SummaryNeed = {
+  /** The project has sessions and no summary. */
+  Missing: 'missing',
+  /** The newest session line is newer than the newest summary. */
+  Stale: 'stale',
+} as const
+export type SummaryNeed = (typeof SummaryNeed)[keyof typeof SummaryNeed]
+
+/** The projects that need a summary, newest activity first. A hidden project is not in the list. */
+export const projectSummaryStatusSchema = z.object({
+  projects: z.array(
+    z.object({
+      project: z.string(),
+      alias: z.string(),
+      need: z.enum(SummaryNeed),
+      sessions: z.number(),
+    }),
+  ),
+})
+export type ProjectSummaryStatus = z.infer<typeof projectSummaryStatusSchema>
+
+export const projectSummaryBatchRequestSchema = z.strictObject({
+  projects: z.array(z.string().max(500)).min(1).max(500),
+})
+export type ProjectSummaryBatchRequest = z.infer<typeof projectSummaryBatchRequestSchema>
+
+/** The answer of the batch route. `count` is the number of work items. It can be less than the request: the server skips a project that needs no summary. */
+export const projectSummaryBatchSchema = z.object({ batchId: z.string(), count: z.number().int() })
+export type ProjectSummaryBatch = z.infer<typeof projectSummaryBatchSchema>
+
 /** `GET`: {@link FeaturesAvailable} of the signed-in account. Query: `project`. */
 export const FEATURES_AVAILABLE_PATH = '/api/ai/features/available'
 

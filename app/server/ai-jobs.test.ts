@@ -10,6 +10,8 @@ import {
   JobSwitch,
   NO_SESSION_TEXT,
   NO_SESSIONS_FOR_SUMMARY,
+  PROJECT_SUMMARIES_PATH,
+  PROJECT_SUMMARIES_STATUS_PATH,
   type ProjectAi,
   projectAiInputSchema,
   SESSION_SUMMARY_MODEL_NOT_SET,
@@ -18,7 +20,7 @@ import {
   TitleMode,
 } from '../shared/ai-jobs'
 import { cleanMarkdown, SummaryChars } from '../shared/ai-summaries'
-import { NoteKind, ProjectKey } from '../shared/contract'
+import { NoteKind, type ProjectItem, type ProjectList, ProjectKey } from '../shared/contract'
 import { AiFeature, type FeatureModels, type ModelChoice, NO_FEATURE_MODELS, ProviderKind } from '../shared/providers'
 import {
   cleanTitle,
@@ -27,6 +29,8 @@ import {
   handleSessionSummaries,
   type JobDeps,
   noteModes,
+  projectsNeedingSummary,
+  startProjectSummaryBatch,
   runHookAnalysis,
   runSessionNotes,
   SESSIONS_PER_RUN,
@@ -207,6 +211,49 @@ describe('the session summary routes', () => {
   })
 })
 
+describe('the projects that need a summary', () => {
+  const item = (project: string, change: Partial<ProjectItem> = {}) =>
+    ({
+      project,
+      alias: '',
+      hidden: false,
+      sessions: 3,
+      last_ts: '2026-12-02T10:00:00.000Z',
+      summary: null,
+      ...change,
+    }) as ProjectItem
+  const summary = (created_at: string) => ({ summary: 'The agent works.', model: 'fake', created_at })
+  const list = (...projects: ProjectItem[]) => ({ projects }) as ProjectList
+
+  it('lists a project with no summary and a project with a summary older than its newest line', () => {
+    expect(
+      projectsNeedingSummary(
+        list(
+          item('no-summary'),
+          item('old-summary', { summary: summary('2026-12-01T10:00:00.000Z') }),
+          item('fresh-summary', { summary: summary('2026-12-03T10:00:00.000Z') }),
+        ),
+      ).map(({ project, need }) => [project, need]),
+    ).toEqual([
+      ['no-summary', 'missing'],
+      ['old-summary', 'stale'],
+    ])
+  })
+
+  it('leaves out a hidden project, a project with no session, the defaults and the "no project" row', () => {
+    expect(
+      projectsNeedingSummary(
+        list(
+          item('hidden', { hidden: true }),
+          item('empty', { sessions: 0 }),
+          item(ProjectKey.Defaults),
+          item(ProjectKey.None),
+        ),
+      ),
+    ).toEqual([])
+  })
+})
+
 describe('the project job routes', () => {
   it('answer 403 to an account that is not an owner', async () => {
     const req = { headers: {}, explorerAccountId: 'member', explorerInstallOwner: false } as unknown as IncomingMessage
@@ -214,6 +261,8 @@ describe('the project job routes', () => {
     for (const [path, method] of [
       ['/api/ai/projects/shop/ai', HttpMethod.Put],
       ['/api/ai/projects/shop/summary', HttpMethod.Post],
+      [PROJECT_SUMMARIES_STATUS_PATH, HttpMethod.Get],
+      [PROJECT_SUMMARIES_PATH, HttpMethod.Post],
     ] as const)
       await expect(
         handleProjectJobs(
@@ -344,6 +393,10 @@ describe.skipIf(!TEST_URL)('AI jobs on ClickHouse', () => {
     limited: name('limited'),
     shareOn: name('share-on'),
     shareOff: name('share-off'),
+    batchNew: name('batch-new'),
+    batchOld: name('batch-old'),
+    batchFresh: name('batch-fresh'),
+    batchHidden: name('batch-hidden'),
   }
   const S = {
     untitled: name('untitled'),
@@ -428,6 +481,10 @@ describe.skipIf(!TEST_URL)('AI jobs on ClickHouse', () => {
       ...session(S.long, P.missing, 120, `LONG-TITLE for ${name('long')}.`),
       ...session(S.allT3, P.all, 120),
       ...session(S.off, P.off, 120),
+      ...session(name('batch-new-1'), P.batchNew, 120),
+      ...session(name('batch-old-1'), P.batchOld, 120),
+      ...session(name('batch-fresh-1'), P.batchFresh, 120),
+      ...session(name('batch-hidden-1'), P.batchHidden, 120),
       ...many.flatMap((id, index) => session(id, P.many, 100 + index)),
     ])
     await insert('idb.session_meta', [
@@ -591,6 +648,76 @@ describe.skipIf(!TEST_URL)('AI jobs on ClickHouse', () => {
       message: NO_SESSIONS_FOR_SUMMARY,
       status: HttpStatus.Conflict,
     })
+  })
+
+  it('writes one summary for each chosen project of a batch, and a stop keeps the old summary', async () => {
+    const summaryRow = (project: string, created_at: string) => ({
+      project,
+      summary: `Old summary of ${project}.`,
+      model: 'fake-old',
+      created_at,
+    })
+    await insert('ai.project_summaries', [
+      summaryRow(P.batchOld, minutesAgo(600)),
+      summaryRow(P.batchFresh, minutesAgo(10)),
+      summaryRow(P.batchHidden, minutesAgo(600)),
+    ])
+    await projects.put(P.batchHidden, { hidden: true })
+    const summaryModel = async () => model.model(choice('fake-summary'))
+    const mine = new Set([P.batchNew, P.batchOld, P.batchFresh, P.batchHidden])
+    const status = projectsNeedingSummary(await projects.list()).filter((entry) => mine.has(entry.project))
+    expect(status.map(({ project, need }) => [project, need]).sort()).toEqual(
+      [
+        [P.batchNew, 'missing'],
+        [P.batchOld, 'stale'],
+      ].sort(),
+    )
+    const newest = async (project: string) =>
+      (
+        await rows(
+          `SELECT model FROM ai.project_summaries WHERE project = {project:String} ORDER BY created_at DESC LIMIT 1`,
+          { project },
+        )
+      )[0]?.model
+    const waiting = async (queue: AiCallQueue) => {
+      for (let tries = 0; tries < 200 && queue.live().length; tries++) await new Promise((r) => setTimeout(r, 25))
+    }
+
+    const stopped = new AiCallQueue({ limit: 1 })
+    const first = await startProjectSummaryBatch(store, [P.batchNew, P.batchOld], summaryModel, console, {
+      calls: stopped,
+    })
+    expect(first.count).toBe(2)
+    expect(stopped.stop({ batchId: first.batchId })).toBe(2)
+    await waiting(stopped)
+    expect(await newest(P.batchOld)).toBe('fake-old')
+    expect(await newest(P.batchNew)).toBeUndefined()
+
+    const queue = new AiCallQueue()
+    const batch = await startProjectSummaryBatch(
+      store,
+      [P.batchNew, P.batchOld, P.batchFresh, P.batchHidden],
+      summaryModel,
+      console,
+      { calls: queue, account: 'invented-owner' },
+    )
+    expect(batch.count).toBe(2)
+    await waiting(queue)
+    expect(await newest(P.batchNew)).toBe('fake-summary')
+    expect(await newest(P.batchOld)).toBe('fake-summary')
+    expect(await newest(P.batchFresh)).toBe('fake-old')
+    expect(await newest(P.batchHidden)).toBe('fake-old')
+    /** The queue writes the row after the item leaves the live list, so the row can come a moment later. */
+    await expect
+      .poll(async () =>
+        (
+          await rows(
+            `SELECT subject_id FROM ai.calls WHERE trigger = 'batch' AND status = 'done' AND subject_id IN {ids:Array(String)} ORDER BY subject_id`,
+            { ids: `['${P.batchNew}','${P.batchOld}']` },
+          )
+        ).map((entry) => entry.subject_id),
+      )
+      .toEqual([P.batchNew, P.batchOld].sort())
   })
 
   it('writes one session summary on request with the project model, and a failure keeps the old summary', async () => {
