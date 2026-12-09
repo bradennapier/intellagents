@@ -19,7 +19,10 @@ export const TitleMode = {
 } as const
 export type TitleMode = (typeof TitleMode)[keyof typeof TitleMode]
 
-/** The session summary job and the hook analysis job of a project (`ai_summaries`, `hook_analysis`). */
+/**
+ * The session summary switch and the hook analysis job of a project (`ai_summaries`, `hook_analysis`).
+ * - Since spec ai-feature-followups M4, no job reads `ai_summaries`: session summaries run on request. The value stays in the store.
+ */
 export const JobSwitch = {
   /** The value of the `*` row. */
   Inherit: 'inherit',
@@ -100,17 +103,17 @@ export function effectiveAi(own: ProjectAi | undefined, defaults: ProjectAi): Pr
   }
 }
 
-/** The model of the titles and summaries of a project: its own model, else the feature model. `null`: the job skips the project. */
+/** The model of the titles and session summaries of a project: its own model, else the feature model. `null`: the title job skips the project, and a summary request gets 409. */
 export const notesModel = (own: ProjectAi | undefined, feature: ModelChoice | null): ModelChoice | null =>
   own?.ai_model ?? feature
 
 /**
- * The start of the `ai.notes` ID of each note of the title and summary job.
+ * The start of the `ai.notes` ID of each job note: the titles of the title job, and the session summaries of the job before spec ai-feature-followups M4 and of "Write summary".
  * - The notes list of Saved and of the command palette leaves these notes out (`app/server/store.ts` `listNotes`). Session titles and summaries still show them.
  */
 export const JOB_NOTE_PREFIX = 'job-'
 
-/** The fixed `ai.notes` ID of a job attempt: one for each session and kind, so an attempt is never repeated. */
+/** The fixed `ai.notes` ID of a job note: one for each session and kind. The title job never repeats an attempt. "Write summary" replaces the summary row. */
 export const attemptNoteId = (kind: typeof NoteKind.Title | typeof NoteKind.Summary, sessionId: string): string =>
   `${JOB_NOTE_PREFIX}${kind}-${sessionId}`
 
@@ -130,6 +133,67 @@ export const ProjectJobPath = {
   Summary: 'summary',
 } as const
 export type ProjectJobPath = (typeof ProjectJobPath)[keyof typeof ProjectJobPath]
+
+/** `GET`: {@link ProjectSummaryStatus}. Owner only. Spec ai-feature-followups M5. */
+export const PROJECT_SUMMARIES_STATUS_PATH = '/api/ai/projects/summaries/status'
+/** `POST` {@link ProjectSummaryBatchRequest}: starts one batch work item for each project. Owner only. The answer is a {@link ProjectSummaryBatch}. */
+export const PROJECT_SUMMARIES_PATH = '/api/ai/projects/summaries'
+
+/** The 403 text of the project summary routes for an account that is not an owner. */
+export const PROJECT_SUMMARIES_OWNER_ONLY = 'Only an owner can summarize projects.'
+
+/** Why a project needs a summary. */
+export const SummaryNeed = {
+  /** The project has sessions and no summary. */
+  Missing: 'missing',
+  /** The newest session line is newer than the newest summary. */
+  Stale: 'stale',
+} as const
+export type SummaryNeed = (typeof SummaryNeed)[keyof typeof SummaryNeed]
+
+/** The projects that need a summary, newest activity first. A hidden project is not in the list. */
+export const projectSummaryStatusSchema = z.object({
+  projects: z.array(
+    z.object({
+      project: z.string(),
+      alias: z.string(),
+      need: z.enum(SummaryNeed),
+      sessions: z.number(),
+    }),
+  ),
+})
+export type ProjectSummaryStatus = z.infer<typeof projectSummaryStatusSchema>
+
+export const projectSummaryBatchRequestSchema = z.strictObject({
+  projects: z.array(z.string().max(500)).min(1).max(500),
+})
+export type ProjectSummaryBatchRequest = z.infer<typeof projectSummaryBatchRequestSchema>
+
+/** The answer of the batch route. `count` is the number of work items. It can be less than the request: the server skips a project that needs no summary. */
+export const projectSummaryBatchSchema = z.object({ batchId: z.string(), count: z.number().int() })
+export type ProjectSummaryBatch = z.infer<typeof projectSummaryBatchSchema>
+
+/** `GET`: {@link FeaturesAvailable} of the signed-in account. Query: `project`. */
+export const FEATURES_AVAILABLE_PATH = '/api/ai/features/available'
+
+/** The AI features that the signed-in account can start on the page of one project. It holds no model name. */
+export const featuresAvailableSchema = z.object({
+  /** True for an owner when the project has a session summary model: its own model, else the feature model ({@link notesModel}). */
+  sessionSummary: z.boolean(),
+})
+export type FeaturesAvailable = z.infer<typeof featuresAvailableSchema>
+
+/** `POST`: writes the summary of one session and answers the note. Owner only. */
+export const sessionSummaryPath = (sessionId: string): `/api/ai/sessions/${string}/summary` =>
+  `/api/ai/sessions/${encodeURIComponent(sessionId)}/summary`
+
+/** The 404 text of a session summary request for a session with no prompt and no answer that `reader` can see. */
+export const NO_SESSION_TEXT = 'This session has no text to summarize.'
+/** The 409 text of a session summary request when the project and the AI feature "Session titles and summaries" have no model. */
+export const SESSION_SUMMARY_MODEL_NOT_SET =
+  'Session summaries have no model. An owner can choose one in Settings, AI features.'
+/** The 403 text of a session summary request from an account that is not an owner. */
+export const SESSION_SUMMARY_OWNER_ONLY = 'Only an owner can write a session summary.'
 
 /** The text of the 409 answer of "Write summary" for a project with no ingested session. */
 export const NO_SESSIONS_FOR_SUMMARY = 'This project has no ingested sessions, so it has no summary.'

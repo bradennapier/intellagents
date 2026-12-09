@@ -208,11 +208,14 @@ MARKDOWN_TEXT_CASES = [
     ('> quote | col | x\n1. first *item*', 'quote col x first item'),
     ('see:\n```ts\nconst a_b = 1\n```\nand `x`', 'see: const a_b = 1 and x'),
 ]
-# idb_summary_text cases: a first sentence that names the session goes, other text stays.
+# idb_summary_text cases: a first sentence that names the session goes, each <details> block goes (also one with no end tag), other text stays.
 SUMMARY_TEXT_CASES = [
     ('Session 7fe8d8c8 (Claude Code via T3 Code, storefront, branch feat/x). Ran 2026-11-16.', 'Ran 2026-11-16.'),
     ('Session 7fe8d8c8 (a, b), started the fix.', 'started the fix.'),
     ('The session fixed **it**.', 'The session fixed it.'),
+    ('The agent fixed the form.\n\n- The tests pass.\n\n<details>\n<summary>\U0001F50D More</summary>\n\n- A detail.\n\n</details>',
+     'The agent fixed the form. The tests pass.'),
+    ('Done.\n<DETAILS open><summary>x</summary>cut', 'Done.'),
 ]
 # idb_useful_prompt cases: '1' for a prompt that a person wrote, '0' for harness text.
 USEFUL_PROMPT_CASES = [
@@ -244,8 +247,15 @@ SNIPPET_MD_CASES = [
     ('\u00a0\n text \u00a0\n', 'text'),
     ('```ts\n' + ' '.join(['word'] * 150), '```ts\n' + ' '.join(['word'] * 139)),
 ]
+# idb_summary_md cases: the Markdown of idb_snippet_md without the session sentence and the <details> blocks.
+SUMMARY_MD_CASES = [
+    ('Session 7fe8d8c8 (a, b). The agent fixed the form.\n\n- The tests pass.\n\n<details>\n<summary>\U0001F50D More</summary>\n\n- A detail.\n\n</details>\n\n- Last point.',
+     'The agent fixed the form.\n\n- The tests pass.\n\n- Last point.'),
+    ('- **One**\n\n<details open>\n<summary>\U0001F9EA Tests</summary>\nx', '- **One**'),
+    ('The agent fixed **it**.', 'The agent fixed **it**.'),
+]
 # (function, cases) that migrate checks after the SQL files. Each result goes through toString, so a true check is '1'.
-TEXT_FUNCTION_CASES = [('idb_markdown_text', MARKDOWN_TEXT_CASES), ('idb_summary_text', SUMMARY_TEXT_CASES), ('idb_useful_prompt', USEFUL_PROMPT_CASES), ('idb_pr_ref_valid', PR_REF_VALID_CASES), ('idb_snippet_md', SNIPPET_MD_CASES)]
+TEXT_FUNCTION_CASES = [('idb_markdown_text', MARKDOWN_TEXT_CASES), ('idb_summary_text', SUMMARY_TEXT_CASES), ('idb_useful_prompt', USEFUL_PROMPT_CASES), ('idb_pr_ref_valid', PR_REF_VALID_CASES), ('idb_snippet_md', SNIPPET_MD_CASES), ('idb_summary_md', SUMMARY_MD_CASES)]
 
 
 def compose(*args):

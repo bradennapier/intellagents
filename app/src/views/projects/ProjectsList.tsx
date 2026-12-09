@@ -3,7 +3,7 @@ import { ArrowUpRightIcon } from 'lucide-react'
 import { Fragment, useId, useRef } from 'react'
 import { type ProjectHost, type ProjectItem, ProjectKey, type ProjectList } from '../../../shared/contract'
 import { formatAgo, formatNumber, formatTime, NO_PROJECT_VALUE } from '../../data/format'
-import { projectLabel, repoUrl } from '../../data/project-links'
+import { projectLabel, projectParam, repoUrl } from '../../data/project-links'
 import { programName } from '../../shell/agents/agent-line-model'
 import { HarnessMark } from '../../shell/agents/AgentMarks'
 import { applyFilterPatch, FilterOrigin, FilterRange, pickFilters } from '../../shell/filters'
@@ -214,7 +214,9 @@ function ProjectItemRows({ item, onEdit }: { item: ProjectItem; onEdit: (project
             {...(item.project === ProjectKey.None ? { 'data-none': '' } : {})}
             title={label.title ?? name}
           >
-            {name}
+            <Link to="/project" search={{ name: projectParam(item.project) } as never}>
+              {name}
+            </Link>
           </div>
           <RepoLine item={item} />
           <ProjectSummary item={item} place={SummaryPlace.Row} />

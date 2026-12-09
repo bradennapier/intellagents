@@ -15,6 +15,9 @@ export const ProjectSort = {
 } as const
 export type ProjectSort = (typeof ProjectSort)[keyof typeof ProjectSort]
 
+/** Search params of `/project`: the project name, and `(none)` for the sessions with no project. The page reads no global filter. */
+export const projectSearchSchema = z.object({ name: z.string().optional().catch(undefined) })
+
 /** Search params of `/projects`. Never add a global filter key here (`src/shell/filters.ts` `FILTER_KEYS`). */
 export const projectsSearchSchema = z.object({
   sort: z

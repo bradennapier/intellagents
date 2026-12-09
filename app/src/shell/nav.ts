@@ -55,11 +55,12 @@ export const TAB_PATHS = ['/', '/sessions', '/search'] as const satisfies readon
 export const MORE_ITEMS = NAV_ITEMS.filter((item) => !(TAB_PATHS as readonly string[]).includes(item.to))
 
 /**
- * The rail page that a path belongs to, for the current-page mark of the tab bar. `/session/$id` belongs to Sessions, `/query/$name` to Queries.
+ * The rail page that a path belongs to, for the current-page mark of the tab bar. `/session/$id` belongs to Sessions, `/query/$name` to Queries, `/project` to Projects.
  * @param pathname a router pathname.
  */
 export function navOwner(pathname: string): NavPath {
   if (pathname.startsWith('/session/')) return '/sessions'
+  if (pathname === '/project') return '/projects'
   const item = NAV_ITEMS.find((entry) => entry.to !== '/' && pathname.startsWith(entry.to))
   return item?.to ?? '/'
 }
@@ -70,6 +71,7 @@ export function navOwner(pathname: string): NavPath {
  */
 export function navIndex(pathname: string): number {
   if (pathname.startsWith('/session/')) return 1.5
+  if (pathname === '/project') return NAV_ITEMS.findIndex((item) => item.to === '/projects') + 0.5
   const index = NAV_ITEMS.findIndex((item) => item.to !== '/' && pathname.startsWith(item.to))
   return index === -1 ? 0 : index
 }
@@ -81,12 +83,13 @@ export function navIndex(pathname: string): number {
 export function routeTitle(pathname: string): string {
   if (pathname.startsWith('/session/')) return 'Session'
   if (pathname.startsWith('/query/')) return 'Query'
+  if (pathname === '/project') return 'Project'
   const item =
     pathname === '/' ? NAV_ITEMS[0] : NAV_ITEMS.find((entry) => entry.to !== '/' && pathname.startsWith(entry.to))
   return item?.label ?? 'Page not found'
 }
 
-/** Paths whose data ignores the global filters. The top bar hides the filter bar there, as the old explorer did on Session and SQL (`explorer/public/app.js:105`). Saved items have fixed queries. A dashboard has its own variable bar. Projects shows settings and all-time counts. AI calls shows every call of the install. */
+/** Paths whose data ignores the global filters. The top bar hides the filter bar there, as the old explorer did on Session and SQL (`explorer/public/app.js:105`). Saved items have fixed queries. A dashboard has its own variable bar. Projects and Project show settings and all-time counts. AI calls shows every call of the install. */
 export const ignoresFilters = (pathname: string): boolean =>
   pathname.startsWith('/session/') ||
   pathname === '/sql' ||
@@ -94,6 +97,7 @@ export const ignoresFilters = (pathname: string): boolean =>
   pathname.startsWith('/dashboards/') ||
   pathname === '/saved' ||
   pathname === '/projects' ||
+  pathname === '/project' ||
   pathname === '/ai-calls' ||
   pathname === '/settings'
 
