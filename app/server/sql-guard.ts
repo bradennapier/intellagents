@@ -66,9 +66,10 @@ const outsideEngines = new Set(
 
 /**
  * The Ask tables that hold the text of threads. A thread can be private to one account (`shared/threads.ts`), and the database users `reader` and `agent` can read every table, so no SQL from Ask or from a person may name them.
+ * - `ai.calls` (the AI call log) names accounts and Ask threads, so it has the same rule.
  * <agent>The store reads them with its own client (`store.ts`, `chat-streams.ts`), never through this guard. The SQL page has the same rule in `explorer/lib/app.mjs` `runAdHoc`. A ClickHouse user with no grant on these tables would close this without a text check: that needs the owner's approval in production.</agent>
  */
-const threadTables = new Set(['threads', 'messages', 'stream_runs', 'stream_chunks'])
+const threadTables = new Set(['threads', 'messages', 'stream_runs', 'stream_chunks', 'calls'])
 /**
  * Table functions that read a table by its database name or by a pattern, so they can reach {@link threadTables} without naming them.
  * - Only a quoted database name other than ai passes: a bare name can be a `WITH` alias (`WITH 'ai' AS d … merge(d, …)`), and an expression can build "ai" (`'a' || 'i'`).
@@ -101,7 +102,7 @@ const storeDatabaseRefusal =
 const partCopyRefusal =
   'SQL cannot copy the data parts of a table (CLONE AS, or a partition with FROM or TO TABLE). Use INSERT INTO … SELECT to copy rows.'
 const threadRefusal =
-  'Ask threads can be private to one account. SQL cannot use ai.threads, ai.messages, ai.stream_runs or ai.stream_chunks.'
+  'Ask threads can be private to one account. SQL cannot use ai.threads, ai.messages, ai.stream_runs, ai.stream_chunks or ai.calls.'
 const databaseFunctionRefusal = `${threadRefusal} Give merge, loop, mergeTreeIndex and mergeTreeProjection a quoted database name other than ai, for example merge('idb', '^parts$').`
 
 export interface SqlClassification {

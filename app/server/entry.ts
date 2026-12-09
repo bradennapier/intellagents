@@ -93,7 +93,7 @@ export async function handleAi(
           const choice = await featureModel(ctx.config, AiFeature.HookAnalysis)
           if (!choice) throw new RequestError(HOOK_MODEL_NOT_SET, HttpStatus.Conflict)
           const { info, adapter } = await resolveModel(choice, await connections())
-          return { id: info.id, adapter }
+          return { id: info.id, adapter, provider: info.providerId }
         },
       })
       if (!handled) throw new RequestError('This Ask API route does not exist.', HttpStatus.NotFound)
@@ -104,7 +104,7 @@ export async function handleAi(
         const choice = await featureModel(ctx.config, AiFeature.ProjectSummaries)
         if (!choice) return null
         const { info, adapter } = await resolveModel(choice, await connections())
-        return { id: info.id, adapter }
+        return { id: info.id, adapter, provider: info.providerId }
       })
     ) {
       return

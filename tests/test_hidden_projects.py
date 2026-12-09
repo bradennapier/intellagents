@@ -268,6 +268,29 @@ class HiddenProjectsTest(unittest.TestCase):
             with self.subTest(user=user, state='shown'):
                 self.assertEqual(2, self.server.count('ai.project_summaries', f"project = '{HIDDEN}'", user))
 
+    def test_ai_calls(self):
+        """ai.calls (spec ai-feature-followups M1): the row filter hides the calls of a hidden project and of its sessions.
+        A session call with no project is hidden by its session."""
+        self.server.run(f"""INSERT INTO ai.calls (call_id, feature, trigger, status, subject_kind, subject_id, project) VALUES
+          ('call-project', 'projectSummaries', 'user', 'done', 'project', '{HIDDEN}', '{HIDDEN}'),
+          ('call-session', 'sessionNotes', 'job', 'done', 'session', '{H}', '{HIDDEN}'),
+          ('call-no-project', 'sessionNotes', 'job', 'failed', 'session', '{H2}', ''),
+          ('call-visible', 'sessionNotes', 'job', 'done', 'session', '{V}', '{VISIBLE}'),
+          ('call-hook', 'hookAnalysis', 'job', 'done', 'hook', 'version-1', ''),
+          ('call-thread', 'ask', 'ask', 'done', 'thread', 'thread-1', '')""", fmt=None)
+        hidden = "call_id IN ('call-project', 'call-session', 'call-no-project')"
+        visible = "call_id IN ('call-visible', 'call-hook', 'call-thread')"
+        self.set_hidden(1)
+        for user in FILTERED:
+            with self.subTest(user=user):
+                self.assertEqual(0, self.server.count('ai.calls', hidden, user))
+                self.assertEqual(3, self.server.count('ai.calls', visible, user))
+        self.assertEqual(3, self.server.count('ai.calls', hidden, 'default'))
+        self.set_hidden(0)
+        for user in FILTERED:
+            with self.subTest(user=user, state='shown'):
+                self.assertEqual(3, self.server.count('ai.calls', hidden, user))
+
 
 if __name__ == '__main__':
     unittest.main()

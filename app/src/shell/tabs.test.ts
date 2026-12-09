@@ -19,6 +19,7 @@ describe('MORE_ITEMS', () => {
     for (const [path, label] of [
       ['/settings', 'Settings'],
       ['/projects', 'Projects'],
+      ['/ai-calls', 'AI calls'],
     ] as const) {
       expect(NAV_ITEMS).toContainEqual(expect.objectContaining({ to: path, label }))
       expect(MORE_ITEMS).toContainEqual(expect.objectContaining({ to: path, label }))

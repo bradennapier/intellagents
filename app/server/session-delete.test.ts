@@ -171,6 +171,15 @@ describe('session delete route', () => {
       )
   })
 
+  it('removes the AI calls of the sessions and of the chosen Ask threads', () => {
+    const statements = deleteStatements({ ids: ['x'], threads: ['t'], blobs: [], runs: [] })
+    expect(statements.find((statement) => statement.table === 'ai.calls')).toMatchObject({
+      where:
+        "(subject_kind = 'session' AND subject_id IN {ids:Array(String)}) OR (subject_kind = 'thread' AND subject_id IN {threads:Array(String)})",
+      params: { ids: "['x']", threads: "['t']" },
+    })
+  })
+
   it('refuses a copy that the plan does not list', async () => {
     const { client, statements } = fakeCurator()
     await expect(
@@ -432,6 +441,25 @@ describe.skipIf(!TEST_URL)('session delete on ClickHouse', () => {
       { tag: 'leak', session_id: A, part_uid: '', source: 'agent', thread_id: '' },
       { tag: 'billing', session_id: K, part_uid: '', source: 'agent', thread_id: T },
     ])
+    await insert('ai.calls', [
+      {
+        call_id: id('call-a'),
+        feature: 'sessionNotes',
+        trigger: 'job',
+        status: 'done',
+        subject_kind: 'session',
+        subject_id: A,
+      },
+      { call_id: id('call-t'), feature: 'ask', trigger: 'ask', status: 'done', subject_kind: 'thread', subject_id: T },
+      {
+        call_id: id('call-k'),
+        feature: 'sessionNotes',
+        trigger: 'job',
+        status: 'done',
+        subject_kind: 'session',
+        subject_id: K,
+      },
+    ])
     await insert('otel.otel_logs', [
       { Timestamp: time(1), ServiceName: 'claude-code', Body: secret, LogAttributes: { 'session.id': A } },
       { Timestamp: time(1), ServiceName: 'codex', Body: secret, LogAttributes: { 'conversation.id': C } },
@@ -494,6 +522,7 @@ describe.skipIf(!TEST_URL)('session delete on ClickHouse', () => {
       ['idb.workflow_events', 'workflow_id'],
       ['ai.notes', 'session_id'],
       ['ai.tag_links', 'session_id'],
+      ['ai.calls', 'subject_id'],
     ]
     for (const [table, key] of keyed)
       expect([
@@ -502,6 +531,11 @@ describe.skipIf(!TEST_URL)('session delete on ClickHouse', () => {
         (await sql(`SELECT count() AS n FROM ${table} WHERE ${key} IN {ids:Array(String)}`, { ids: deleted }))[0]?.n,
       ]).toEqual([table, key, 0])
     expect((await sql(`SELECT count() AS n FROM ai.threads WHERE thread_id = {t:String}`, { t: T }))[0]?.n).toBe(0)
+    expect(
+      await sql(`SELECT subject_id FROM ai.calls WHERE call_id IN {calls:Array(String)}`, {
+        calls: arrayParam([id('call-a'), id('call-t'), id('call-k')]),
+      }),
+    ).toEqual([{ subject_id: K }])
     for (const table of ['ai.notes', 'ai.tag_links'])
       expect([
         table,

@@ -193,6 +193,8 @@ const cases: [string, SqlKind][] = [
   ['SELECT * FROM ai.notes FINAL WHERE deleted = 0', SqlKind.Read],
   ['INSERT INTO ai.threads VALUES (1)', SqlKind.Refused],
   ["ALTER TABLE ai.threads UPDATE scope = 'shared' WHERE 1", SqlKind.Refused],
+  ['SELECT account, subject_id FROM ai.calls', SqlKind.Refused],
+  ["ALTER TABLE ai.calls DELETE WHERE feature = 'ask'", SqlKind.Refused],
 ]
 
 const functions = [

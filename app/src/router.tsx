@@ -207,6 +207,14 @@ export const projectsRoute = createRoute({
   pendingComponent: () => <LoadingView label="Loading the Projects page" />,
 })
 
+/** The AI calls page (spec ai-feature-followups M1): the call queue, a stop for each call, and the call log. Owners only. It loads lazily. */
+export const aiCallsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/ai-calls',
+  component: lazyRouteComponent(() => import('./views/ai-calls/AiCallsPage'), 'AiCallsPage'),
+  pendingComponent: () => <LoadingView label="Loading the AI calls page" />,
+})
+
 export const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/settings',
@@ -248,6 +256,7 @@ export const router = createRouter({
     dashboardRoute,
     savedRoute,
     projectsRoute,
+    aiCallsRoute,
     settingsRoute,
   ]),
   /** The mount path of the app (`/`, or a preview path such as `/design-preview/`). Vite `base` sets it. */

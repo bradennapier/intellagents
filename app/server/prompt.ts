@@ -183,7 +183,7 @@ export const sharedRecordRules = `Notes, tags and threads:
 - Every account in this explorer sees each saved note and each tag. Chat settings and connected services belong to one account.
 - An Ask thread is private or shared. A new thread is private: only its account sees its messages and tool results. A shared thread shows them to every account, also the results from connected services.
 - Only the user changes the scope of a thread: in the thread list, with "Share with every account" or "Make private". You cannot change it. Before the user shares a thread, say that every account then sees the results from connected services in it.
-- SQL cannot read ai.threads, ai.messages, ai.stream_runs or ai.stream_chunks. Never try to read another conversation.
+- SQL cannot read ai.threads, ai.messages, ai.stream_runs, ai.stream_chunks or ai.calls. Never try to read another conversation.
 - When you save a note or add a tag, say in one line that every account sees it, also when this thread is private.
 - save_note and tag_items only add records. Change or remove a note or a tag only when the user asks for that record. Show its rows first.
 - To remove a note or a tag, insert the same row with deleted = 1 and a newer updated_at with execute_additive_sql. Never delete rows.
