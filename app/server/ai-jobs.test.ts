@@ -6,27 +6,37 @@ import {
   AI_JOB_DEFAULTS,
   attemptNoteId,
   defaultsAiInputSchema,
+  FEATURES_AVAILABLE_PATH,
   JobSwitch,
+  NO_SESSION_TEXT,
   NO_SESSIONS_FOR_SUMMARY,
   type ProjectAi,
   projectAiInputSchema,
+  SESSION_SUMMARY_MODEL_NOT_SET,
+  SESSION_SUMMARY_OWNER_ONLY,
+  sessionSummaryPath,
   TitleMode,
 } from '../shared/ai-jobs'
-import { ProjectKey } from '../shared/contract'
+import { cleanMarkdown, SummaryChars } from '../shared/ai-summaries'
+import { NoteKind, ProjectKey } from '../shared/contract'
 import { AiFeature, type FeatureModels, type ModelChoice, NO_FEATURE_MODELS, ProviderKind } from '../shared/providers'
 import {
-  cleanSummary,
   cleanTitle,
+  featuresAvailable,
   handleProjectJobs,
+  handleSessionSummaries,
   type JobDeps,
   noteModes,
   runHookAnalysis,
   runSessionNotes,
   SESSIONS_PER_RUN,
+  SUMMARY_INPUT_CHARS,
   temporaryFailure,
   TITLE_MAX,
   writeProjectSummary,
+  writeSessionSummary,
 } from './ai-jobs'
+import { AiCallQueue } from './ai-calls'
 import { type ClickHouseClient, createClickHouseClient } from './clickhouse'
 import { DatabaseUser, HttpMethod, HttpStatus } from './constants'
 import { handleHooks, HOOK_ANALYSIS_OFF, hookSourceRule } from './hooks'
@@ -58,15 +68,26 @@ describe('the text of a job answer', () => {
     expect(long.endsWith(' ')).toBe(false)
   })
 
-  it('keeps 2 sentences of a session summary', () => {
-    expect(cleanSummary('The agent fixed the form. The tests pass. It also ran lint.')).toBe(
-      'The agent fixed the form. The tests pass.',
+  it('keeps the Markdown of a summary: trimmed, with its line breaks, and 3 or more line breaks made 2', () => {
+    expect(cleanMarkdown('  The agent fixed the form.\r\n\n\n\n- The tests pass.\n  - All 12.\n\n', 1500)).toBe(
+      'The agent fixed the form.\n\n- The tests pass.\n  - All 12.',
     )
+  })
+
+  it('cuts a long summary at a line end, within the limit of each kind', () => {
+    const line = `- ${'word '.repeat(30).trim()}.`
+    const long = `The agent fixed the form.\n\n${Array.from({ length: 30 }, () => line).join('\n')}`
+    for (const limit of [SummaryChars.Session, SummaryChars.Project]) {
+      const cut = cleanMarkdown(long, limit)
+      expect(cut.length).toBeLessThanOrEqual(limit)
+      expect(cut.endsWith(line)).toBe(true)
+    }
+    expect(cleanMarkdown('one two three', 8)).toBe('one two')
   })
 })
 
 describe('the modes of each job', () => {
-  it('turns titles and summaries off where no model applies, and gives a project its own model first', () => {
+  it('turns titles off where no model applies, and gives a project its own model first', () => {
     const rows = new Map([
       [ProjectKey.Defaults, row({ ai_summaries: JobSwitch.On })],
       ['own-model', row({ ai_model: choice('fake-own') })],
@@ -78,7 +99,7 @@ describe('the modes of each job', () => {
     expect(none.titles.modes[none.titles.projects.indexOf('titles-off')]).toBe(TitleMode.Off)
     expect(none.models.get('own-model')).toEqual(choice('fake-own'))
     const feature = noteModes(rows, choice('fake-notes'))
-    expect([feature.titles.fallback, feature.summaries.fallback]).toEqual([TitleMode.Missing, JobSwitch.On])
+    expect(feature.titles.fallback).toBe(TitleMode.Missing)
     expect(feature.models.get('titles-off')).toEqual(choice('fake-notes'))
   })
 
@@ -139,6 +160,53 @@ describe('a job with no model', () => {
   })
 })
 
+describe('the session summary routes', () => {
+  const member = { headers: {}, explorerAccountId: 'member', explorerInstallOwner: false } as unknown as IncomingMessage
+  const deps = { features: features({ [AiFeature.SessionNotes]: choice('fake-notes') }), model: vi.fn(), log: console }
+
+  it('answer 403 to a summary request of an account that is not an owner, with no read and no model call', async () => {
+    const db = new FakeDatabase()
+    await expect(
+      handleSessionSummaries(
+        member,
+        {} as ServerResponse,
+        { pathname: sessionSummaryPath('invented-session'), method: HttpMethod.Post },
+        db.store,
+        deps,
+      ),
+    ).rejects.toMatchObject({ status: HttpStatus.Forbidden, message: SESSION_SUMMARY_OWNER_ONLY })
+    expect(db.query).not.toHaveBeenCalled()
+    expect(deps.model).not.toHaveBeenCalled()
+  })
+
+  it('tell an account that is not an owner that it cannot write a summary', async () => {
+    const answer = { status: 0, body: '' }
+    const res = {
+      writeHead: (status: number) => (answer.status = status),
+      end: (body: string) => (answer.body = body),
+    } as unknown as ServerResponse
+    const req = { ...member, url: `${FEATURES_AVAILABLE_PATH}?project=shop` } as unknown as IncomingMessage
+    const db = new FakeDatabase()
+    expect(
+      await handleSessionSummaries(
+        req,
+        res,
+        { pathname: FEATURES_AVAILABLE_PATH, method: HttpMethod.Get },
+        db.store,
+        deps,
+      ),
+    ).toBe(true)
+    expect(JSON.parse(answer.body)).toEqual({ sessionSummary: false })
+    expect(db.query).not.toHaveBeenCalled()
+  })
+
+  it('tell an owner that a project can have a summary only with a model', async () => {
+    const reader = new FakeDatabase().reader
+    expect(await featuresAvailable(reader, 'shop', true, deps.features)).toEqual({ sessionSummary: true })
+    expect(await featuresAvailable(reader, 'shop', true, features({}))).toEqual({ sessionSummary: false })
+  })
+})
+
 describe('the project job routes', () => {
   it('answer 403 to an account that is not an owner', async () => {
     const req = { headers: {}, explorerAccountId: 'member', explorerInstallOwner: false } as unknown as IncomingMessage
@@ -167,6 +235,8 @@ async function fakeModelServer() {
   const requests: { model: string; content: string; schema: string[] }[] = []
   /** True: each title call gets 429, as from a provider at its rate limit. */
   let limited = false
+  /** True: each session summary call gets 400, as from a provider that refuses the request. */
+  let failingSummaries = false
   const server: Server = createServer(async (req, res) => {
     const json = { 'Content-Type': 'application/json' }
     if (req.method === 'GET')
@@ -192,6 +262,9 @@ async function fakeModelServer() {
         .end(JSON.stringify({ error: { message: 'fake limit' } }))
     if (schema.includes('title') && content.includes('FAIL-MODEL'))
       return void res.writeHead(400, json).end(JSON.stringify({ error: { message: 'fake failure' } }))
+    const sessionSummary = schema.join() === 'summary' && content.startsWith('Session data')
+    if (sessionSummary && failingSummaries)
+      return void res.writeHead(400, json).end(JSON.stringify({ error: { message: 'fake failure' } }))
     const marker = /m5-[0-9a-f]{8}-[a-z0-9-]+/.exec(content)?.[0] ?? 'session'
     const output = schema.includes('executes')
       ? {
@@ -208,7 +281,11 @@ async function fakeModelServer() {
             title: content.includes('LONG-TITLE') ? `Title ${'very long words '.repeat(10)}` : `Title of ${marker}`,
             summary: 'The agent changed the code. The tests pass. This third sentence goes away.',
           }
-        : { summary: `The project ${marker} has one session. The agent works on the code.` }
+        : sessionSummary
+          ? {
+              summary: `The agent changed ${marker}.\n\n- ${'The tests pass. '.repeat(30).trim()}\n\n<details>\n<summary>🔍 More detail</summary>\n\n- HIDDEN-DETAIL.\n\n</details>`,
+            }
+          : { summary: `The project ${marker} has one session. The agent works on the code.` }
     /** A schema call with no tools streams one JSON text (`response_format: json_schema` and `stream: true`). */
     const usage = { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }
     const chunk = (choices: unknown[], extra = {}) =>
@@ -234,6 +311,9 @@ async function fakeModelServer() {
     requests,
     limit: (on: boolean) => {
       limited = on
+    },
+    failSummaries: (on: boolean) => {
+      failingSummaries = on
     },
     model: async (model: ModelChoice) => {
       const { info, adapter } = await resolveModel(model, [connection])
@@ -388,10 +468,8 @@ describe.skipIf(!TEST_URL)('AI jobs on ClickHouse', () => {
       expect(stored.filter((note) => note.session_id === id)).toEqual([])
     /** `all` also titles a session with a T3 Code title, and the project's own model writes it. */
     expect(byId.get(attemptNoteId('title', S.allT3))).toMatchObject({ model: 'fake-own', deleted: 0 })
-    expect(byId.get(attemptNoteId('summary', S.allT3))).toMatchObject({
-      body: 'The agent changed the code. The tests pass.',
-      deleted: 0,
-    })
+    /** Spec ai-feature-followups M4: the job writes no summary, also for a project with `ai_summaries` on. */
+    expect(byId.has(attemptNoteId(NoteKind.Summary, S.allT3))).toBe(false)
     expect(String(byId.get(attemptNoteId('title', S.long))?.title).length).toBeLessThanOrEqual(TITLE_MAX)
     /** A failed call leaves a deleted attempt row: no title shows, and the job does not try again. */
     expect(byId.get(attemptNoteId('title', S.fail))).toMatchObject({ title: '', deleted: 1 })
@@ -513,6 +591,72 @@ describe.skipIf(!TEST_URL)('AI jobs on ClickHouse', () => {
       message: NO_SESSIONS_FOR_SUMMARY,
       status: HttpStatus.Conflict,
     })
+  })
+
+  it('writes one session summary on request with the project model, and a failure keeps the old summary', async () => {
+    const summaryDeps = {
+      features: deps.features,
+      model: model.model,
+      log: { warn: vi.fn() },
+      calls: new AiCallQueue(),
+    }
+    const note = await writeSessionSummary(store, S.allT3, summaryDeps, 'invented-owner')
+    expect(note).toMatchObject({
+      noteId: attemptNoteId(NoteKind.Summary, S.allT3),
+      kind: NoteKind.Summary,
+      sessionId: S.allT3,
+      model: 'fake-own',
+    })
+    expect(note.body).toContain('<details>')
+    expect(model.requests.at(-1)?.schema).toEqual(['summary'])
+    const stored = async () => (await notes([S.allT3])).filter((row) => row.kind === NoteKind.Summary)
+    expect(await stored()).toEqual([expect.objectContaining({ body: note.body, model: 'fake-own', deleted: 0 })])
+    model.failSummaries(true)
+    try {
+      await expect(writeSessionSummary(store, S.allT3, summaryDeps)).rejects.toMatchObject({
+        status: HttpStatus.BadGateway,
+        message: expect.stringMatching(/^The model did not write a summary\. \S/),
+      })
+    } finally {
+      model.failSummaries(false)
+    }
+    expect(await stored()).toEqual([expect.objectContaining({ body: note.body, deleted: 0 })])
+  })
+
+  it('answers 404 for a session with no text and 409 when no model applies, with no model call', async () => {
+    const summaryDeps = {
+      features: deps.features,
+      model: model.model,
+      log: { warn: vi.fn() },
+      calls: new AiCallQueue(),
+    }
+    const calls = model.requests.length
+    await expect(writeSessionSummary(store, name('no-such-session'), summaryDeps)).rejects.toMatchObject({
+      status: HttpStatus.NotFound,
+      message: NO_SESSION_TEXT,
+    })
+    await expect(
+      writeSessionSummary(store, S.untitled, { ...summaryDeps, features: features({}) }),
+    ).rejects.toMatchObject({ status: HttpStatus.Conflict, message: SESSION_SUMMARY_MODEL_NOT_SET })
+    expect(model.requests.length).toBe(calls)
+  })
+
+  it(`gives a project summary each session summary as plain text of ${SUMMARY_INPUT_CHARS} characters or fewer`, async () => {
+    const summaryDeps = {
+      features: deps.features,
+      model: model.model,
+      log: { warn: vi.fn() },
+      calls: new AiCallQueue(),
+    }
+    await writeSessionSummary(store, S.allT3, summaryDeps)
+    await writeProjectSummary(store, P.all, async () => model.model(choice('fake-summary')), console)
+    const content = model.requests.at(-1)?.content ?? ''
+    const facts = JSON.parse(content.slice(content.indexOf('\n') + 1)) as { recentSessions: { summary: string }[] }
+    const summary = facts.recentSessions.find((item) => item.summary)?.summary ?? ''
+    expect(summary.startsWith(`The agent changed ${S.allT3}. The tests pass.`)).toBe(true)
+    expect(summary.length).toBeLessThanOrEqual(SUMMARY_INPUT_CHARS)
+    expect(content).not.toContain('HIDDEN-DETAIL')
+    expect(content).not.toContain('<details')
   })
 
   it('gives no place to the sessions of a project whose model does not resolve, and warns once', async () => {
@@ -692,6 +836,8 @@ describe.skipIf(!TEST_URL)('AI jobs on ClickHouse', () => {
     expect(all.length).toBeGreaterThan(0)
     expect(all.some((note) => note.noteId.startsWith('job-'))).toBe(false)
     expect(all.some((note) => note.sessionId === S.ask)).toBe(true)
-    expect((await store.listNotes(S.allT3)).map((note) => note.noteId)).toContain(attemptNoteId('summary', S.allT3))
+    expect((await store.listNotes(S.allT3)).map((note) => note.noteId)).toContain(
+      attemptNoteId(NoteKind.Title, S.allT3),
+    )
   })
 })

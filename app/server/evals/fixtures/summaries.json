@@ -1,0 +1,135 @@
+{
+  "sessions": [
+    {
+      "name": "small",
+      "prompts": [
+        "Rename the `--verbose` flag of the export command to `--debug`. Keep `--verbose` as a hidden alias for one release."
+      ],
+      "lastAnswer": "I renamed the flag to `--debug` in `cli/export.ts` and in the help text. `--verbose` still works as a hidden alias and prints a short notice. The 6 export tests pass."
+    },
+    {
+      "name": "medium",
+      "prompts": [
+        "Add cursor pagination to `GET /orders` in the orders API. Page size 50 by default, 200 at most.",
+        "Use the order ID and the created time as the cursor, so two orders with the same time do not get lost.",
+        "Also update the OpenAPI file and the client in `packages/orders-client`."
+      ],
+      "lastAnswer": "Cursor pagination is in place for `GET /orders`.\n\n- The route reads `limit` (default 50, maximum 200) and `cursor`. A larger limit gets HTTP 400.\n- The cursor is the base64 form of `created_at` and `id`. The query orders by both columns, so orders with the same time keep a stable order.\n- The answer has `next_cursor`, which is null on the last page.\n- `openapi.yaml` describes the 2 new query parameters and `next_cursor`.\n- `packages/orders-client` has a new `listAllOrders()` that follows the cursors.\n\nI added 7 tests, including a test with 3 orders that have the same `created_at`. All 112 tests pass. The old `page` parameter is gone, so clients that send it now get the first page."
+    },
+    {
+      "name": "long-tool-failures",
+      "prompts": [
+        "The nightly CI run of the invoice service fails about one time in four, and nobody trusts it now.\nPlease find out why the integration tests in `services/invoices/tests/integration` are flaky and fix the cause, not the symptom.\nThe failures that I saw last week:\n- `test_invoice_totals_match_ledger` times out after 30 seconds.\n- `test_retry_on_gateway_error` sometimes gets a 409 from the fake payment gateway.\n- `test_pdf_render` fails with \"port 5433 is already in use\" when two jobs run on the same runner.\nThe tests start Postgres 16 and the fake gateway with `docker compose -f compose.test.yaml up -d`, and they share one database between test files.\nI think the shared database is part of the problem, but I am not sure.\nKeep the test names. Do not change the public API of the invoice service.\nWhen you change the compose file, keep it usable for local runs on a Mac and on Linux.\nRun the full integration suite at least 5 times in a row before you say it is fixed, and tell me how long one run takes.",
+        "The 409 errors also happen on my laptop. Look at how the fake gateway stores idempotency keys.\nI remember that it keeps them in memory for the life of the container, and two tests use the same key format: `inv-<number>`.\nIf the tests reuse a number, the gateway answers 409 because it thinks that the request is a repeat.\nMake each test use a unique key. A UUID is fine.\nAlso check whether the totals test waits for the ledger worker. The worker runs every 5 seconds, so a fixed sleep of 2 seconds cannot work.\nPrefer a poll with a time limit over a longer sleep.",
+        "The port problem is still there on the shared runner. Use a random host port for Postgres in the test compose file, and read the port from `docker compose port` in the test setup.\nThen run the suite 5 times and give me the numbers."
+      ],
+      "lastAnswer": "I fixed 2 of the 3 causes. The third cause needs a change on the CI runners.\n\nWhat I changed:\n\n1. **Idempotency keys.** The fake gateway kept every key in memory, and `test_retry_on_gateway_error` and `test_refund_flow` both made keys from a counter that starts at 1. The gateway saw the second test as a repeat and answered 409. Each test now makes its key with `uuid4()`. I ran the 2 tests 40 times together. No 409 came back.\n2. **Ledger wait.** `test_invoice_totals_match_ledger` slept for 2 seconds, but the ledger worker runs every 5 seconds. I replaced the sleep with `wait_for_ledger(invoice_id, timeout=15)`, which polls every 250 ms. The test now takes 3 to 6 seconds.\n3. **Host port.** `compose.test.yaml` now publishes Postgres on a random host port (`\"127.0.0.1::5432\"`), and `conftest.py` reads the port with `docker compose port db 5432`.\n\nWhat failed on the way:\n\n- The first full run failed in setup: `docker compose port` printed `0.0.0.0:49153` on Linux and `[::]:49153` on the Mac, and my first parser read only the IPv4 form. I fixed the parser and added a unit test for both forms.\n- The second run failed with `FATAL: the database system is starting up`. The setup did not wait for the health check. I added `--wait` to `docker compose up`.\n- The third run timed out in `test_pdf_render` after 120 seconds. The PDF renderer downloads fonts on its first start, and the runner has no cache for them. This is the cause of the slow first run on CI.\n\nResults of 5 local runs in a row: 5 passed, 0 failed. One run takes 2 min 40 s.\n\nOpen item: on CI, `test_pdf_render` still needs the font cache. The runner image must hold the fonts, or the job must cache `~/.cache/renderer-fonts`. I did not change the CI config, because you asked me not to touch shared runner settings without a review."
+    },
+    {
+      "name": "secret",
+      "prompts": [
+        "Deploy the staging build of the docs site. Use DEPLOY_TOKEN=Zx81kPq0Lm3vT9wR2sY7uB4nC6dE for the upload, then check that /health answers 200."
+      ],
+      "lastAnswer": "The staging deploy finished. The upload used the token from the prompt. `/health` answers 200, and the new search page loads in 0.8 s.",
+      "absent": [
+        "Zx81kPq0Lm3vT9wR2sY7uB4nC6dE"
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "name": "storefront",
+      "facts": {
+        "project": "storefront",
+        "repository": "https://github.com/acme-test/storefront",
+        "sessions": 42,
+        "firstActivity": "2026-10-02 08:14:00.000",
+        "lastActivity": "2026-12-07 17:40:00.000",
+        "worktrees": 3,
+        "branches": 9,
+        "agents": [
+          {
+            "program": "claude-code",
+            "sessions": 30,
+            "model": "claude-sonnet-test"
+          },
+          {
+            "program": "codex",
+            "sessions": 12,
+            "model": "gpt-test"
+          }
+        ],
+        "computers": [
+          {
+            "name": "laptop-test",
+            "sessions": 35,
+            "folders": 2
+          },
+          {
+            "name": "ci-runner-test",
+            "sessions": 7,
+            "folders": 1
+          }
+        ],
+        "recentSessions": [
+          {
+            "title": "Add cursor pagination to the orders list",
+            "summary": "Cursor pagination is in place for the orders list. The route reads limit and cursor. All 112 tests pass."
+          },
+          {
+            "title": "Fix the checkout total for discounts",
+            "summary": "The checkout total now applies a percent discount before the tax. 3 new tests cover the order of the steps."
+          },
+          {
+            "title": "Move the product images to the CDN",
+            "summary": "Product images load from the CDN. The old image route redirects for 30 days."
+          },
+          {
+            "title": "Upgrade the payment SDK",
+            "summary": "The payment SDK is at version 9. One webhook test failed and is fixed."
+          },
+          {
+            "title": "Speed up the search page",
+            "summary": ""
+          }
+        ]
+      }
+    },
+    {
+      "name": "notes-cli",
+      "facts": {
+        "project": "notes-cli",
+        "repository": "",
+        "sessions": 3,
+        "firstActivity": "2026-12-01 19:02:00.000",
+        "lastActivity": "2026-12-03 21:15:00.000",
+        "worktrees": 0,
+        "branches": 1,
+        "agents": [
+          {
+            "program": "claude-code",
+            "sessions": 3,
+            "model": "claude-haiku-test"
+          }
+        ],
+        "computers": [
+          {
+            "name": "laptop-test",
+            "sessions": 3,
+            "folders": 1
+          }
+        ],
+        "recentSessions": [
+          {
+            "title": "Add a search command",
+            "summary": "The CLI has a search command that finds notes by word. It reads the notes folder only."
+          },
+          {
+            "title": "Rename the export flag",
+            "summary": "The export flag is now --debug. --verbose stays as a hidden alias."
+          }
+        ]
+      }
+    }
+  ]
+}

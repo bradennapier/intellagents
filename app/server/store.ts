@@ -269,7 +269,7 @@ export class AiStore {
   }
 
   /**
-   * The notes, newest first. With no `sessionId`, the list of Saved and of the command palette: it leaves out the notes of the title and summary job ({@link JOB_NOTE_PREFIX}).
+   * The notes, newest first. With no `sessionId`, the list of Saved and of the command palette: it leaves out the job notes ({@link JOB_NOTE_PREFIX}).
    * - With a `sessionId`, the notes of one session, the job summary too: the session page shows the newest summary.
    */
   async listNotes(sessionId?: string) {

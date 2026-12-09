@@ -73,19 +73,37 @@ interface MdNode {
 /** An `html` node that holds only HTML comments, such as `<!-- routing-table -->`. */
 const HTML_COMMENT = /^\s*(?:<!--[\s\S]*?-->\s*)+$/
 
-/**
- * A remark step that turns `html` nodes into `text`: tags in a prompt or reply, such as `<system-reminder>`, show as text.
- * - It removes nodes that hold only HTML comments: a browser never shows them, so the reader does not either (reader audit R9).
- */
-function htmlAsText() {
+/** A remark step that turns each `html` node into `text`, except a node for which `keep` is true. It removes each node that holds only HTML comments. */
+const htmlStep = (keep: (html: string) => boolean) => () => {
   const walk = (node: MdNode) => {
     if (node.children)
       node.children = node.children.filter((child) => !(child.type === 'html' && HTML_COMMENT.test(child.value ?? '')))
-    if (node.type === 'html') node.type = 'text'
+    if (node.type === 'html' && !keep(node.value ?? '')) node.type = 'text'
     node.children?.forEach(walk)
   }
   return (tree: MdNode) => walk(tree)
 }
+
+/**
+ * A remark step that turns `html` nodes into `text`: tags in a prompt or reply, such as `<system-reminder>`, show as text.
+ * - It removes nodes that hold only HTML comments: a browser never shows them, so the reader does not either (reader audit R9).
+ */
+const htmlAsText = htmlStep(() => false)
+
+/** The only tags that an AI summary can use as HTML: `<details>`, `<details open>`, `</details>`, `<summary>` and `</summary>`, with no other attribute. */
+const DISCLOSURE_TAG = /<details(?:\s+open)?\s*>|<\/details\s*>|<\/?summary\s*>/gi
+
+/** A remark step for AI summaries: an `html` node with no tag other than a {@link DISCLOSURE_TAG} stays HTML. Each other `html` node shows as text ({@link htmlAsText}). */
+const disclosureHtml = htmlStep((html) => !html.replace(DISCLOSURE_TAG, '').includes('<'))
+
+/** How a Markdown view shows raw HTML. */
+export const MarkdownHtml = {
+  /** Each tag shows as text ({@link READER_REMARK_PLUGINS}). Transcripts use it. */
+  Text: 'text',
+  /** `<details>` and `<summary>` make a disclosure. Each other tag shows as text ({@link SUMMARY_REMARK_PLUGINS}). AI summaries use it (spec ai-feature-followups M4). */
+  Disclosure: 'disclosure',
+} as const
+export type MarkdownHtml = (typeof MarkdownHtml)[keyof typeof MarkdownHtml]
 
 /** The remark list for text of transcripts: Streamdown's defaults, then {@link htmlAsText}. The reader and the Sessions description use it. */
 export const READER_REMARK_PLUGINS: NonNullable<StreamdownProps['remarkPlugins']> = [
@@ -110,6 +128,22 @@ export const READER_REHYPE_PLUGINS: NonNullable<StreamdownProps['rehypePlugins']
       defaultOrigin: typeof window === 'undefined' ? '' : window.location.origin,
     },
   ],
+]
+
+/** The remark list of AI summaries: {@link READER_REMARK_PLUGINS} with {@link disclosureHtml} in place of {@link htmlAsText}. */
+export const SUMMARY_REMARK_PLUGINS: NonNullable<StreamdownProps['remarkPlugins']> = [
+  ...Object.values(defaultRemarkPlugins),
+  disclosureHtml,
+  linearTicketReferences,
+]
+
+/**
+ * The rehype list of AI summaries: Streamdown's `raw` first, so the `html` nodes of {@link disclosureHtml} become elements, then {@link READER_REHYPE_PLUGINS}.
+ * <agent>`sanitize` runs after `raw` and keeps `details`, `summary` and the `open` attribute. Keep `raw` out of every list whose remark step can leave other tags.</agent>
+ */
+export const SUMMARY_REHYPE_PLUGINS: NonNullable<StreamdownProps['rehypePlugins']> = [
+  defaultRehypePlugins.raw as RehypePlugin,
+  ...READER_REHYPE_PLUGINS,
 ]
 
 /** A Markdown link: always a new tab, with no referrer and no opener. */

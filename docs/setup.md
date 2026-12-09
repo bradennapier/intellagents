@@ -85,10 +85,11 @@ An owner account can also add providers in **Settings → AI providers**: CLIPro
 The app checks for AI work every 10 minutes. The edit dialog of each project on the **Projects** page sets its jobs, and the **Defaults** card sets them for the other projects:
 
 - **Session titles:** by default, the job titles the sessions with no title from any source. A T3 Code title stays. "All sessions" also titles those sessions. A project can have its own model for titles and summaries.
-- **Session summaries:** 1 or 2 sentences for each session. Off by default.
 - **Hook analysis:** the job sends each new hook version of the project to the hook analysis model, once. Off by default. Global hooks, with no project folder, follow the default. The **Hooks** tab of a session no longer starts an analysis. **Settings → Hook analysis** controls whether the script text goes too (off by default). Only an owner account can change it. In a local install, that is its one account.
 
 The jobs take the sessions of the last 7 days with no new line for 30 minutes, at most 30 sessions in each run. **Write summary** in the edit dialog and in **Settings → Projects** writes a short summary of the project with the project summary model.
+
+No job writes a session summary. **Write summary** on a session page writes one: a sentence and up to 6 bullets, with the model of the project, else the model of **Session titles and summaries**. Only an owner account sees the button, and only when one of these models is set. Other accounts see **Ask for a summary**, which opens Ask. When the session has new activity after its summary, the page says so, and an owner can click **Refresh summary**.
 
 | Provider                                                                     | Base address                | Note                                                                                                    |
 | ---------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------- |

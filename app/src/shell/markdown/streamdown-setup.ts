@@ -15,12 +15,15 @@ import { rehypeMath } from './rehype-math'
 export {
   dropUnsafeIds,
   LINK_PROTOCOLS,
+  MarkdownHtml,
   MarkdownLink,
   READER_COMPONENTS,
   READER_REHYPE_PLUGINS,
   READER_REMARK_PLUGINS,
   SAFE_ID_PREFIX,
   SANITIZE_PLUGIN,
+  SUMMARY_REHYPE_PLUGINS,
+  SUMMARY_REMARK_PLUGINS,
 } from './safe-markdown'
 
 /**
