@@ -300,9 +300,12 @@ export function SessionResultList({
   rows,
   label,
   lead,
+  showOrigin: originShown,
 }: {
   rows: readonly SessionRow[]
   label: string
+  /** The origin chip. Default: shown when the global origin filter is "all". A page that ignores the filters sets it. */
+  showOrigin?: boolean
   /**
    * The {@link SessionResultProps.lead} items of each row, for example the value that sets the order of the list.
    */
@@ -311,7 +314,8 @@ export function SessionResultList({
   const ids = useMemo(() => rows.map((row) => text(row.session_id)), [rows])
   const cards = useSessionCards(ids)
   const { settingsFor } = useProjectSettings()
-  const showOrigin = useGlobalFilters().origin === FilterOrigin.All
+  const globalOrigin = useGlobalFilters().origin === FilterOrigin.All
+  const showOrigin = originShown ?? globalOrigin
   const ready = ids.length === 0 || cards.isError || (cards.data !== undefined && !cards.isPlaceholderData)
   if (!ready) {
     return (
