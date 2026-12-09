@@ -16,6 +16,9 @@ import {
   detectAnswerSchema,
   DetectStatus,
   type FeatureModels,
+  featureTestAnswerSchema,
+  type FeatureTestAnswer,
+  type ModelChoice,
   KeyRule,
   PROVIDER_PRESETS,
   PROVIDER_PROBLEM_TEXT,
@@ -517,6 +520,75 @@ function ProviderDialog({
   )
 }
 
+/**
+ * The "Test" button of one feature. It tests the model that the picker shows now, also before a save.
+ * - The parent sets `key` to the choice, so a new choice clears the old result.
+ */
+function FeatureTest({
+  accountId,
+  feature,
+  choice,
+}: {
+  accountId: string
+  feature: AiFeature
+  choice: ModelChoice | null
+}) {
+  const [busy, setBusy] = useState(false)
+  const [answer, setAnswer] = useState<FeatureTestAnswer | null>(null)
+  const [failure, setFailure] = useState('')
+
+  async function test() {
+    if (busy || !choice) return
+    setBusy(true)
+    setAnswer(null)
+    setFailure('')
+    try {
+      setAnswer(
+        await requestJson(ProviderPath.FeatureTest, featureTestAnswerSchema, {
+          method: 'POST',
+          headers: accountHeaders(accountId),
+          body: JSON.stringify({ feature, choice }),
+        }),
+      )
+    } catch (cause) {
+      setFailure(cause instanceof Error ? cause.message : 'The test could not run.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const failed = !!failure || answer?.ok === false
+  return (
+    <div className="ai-test">
+      <button
+        type="button"
+        className="text-button"
+        disabled={busy || !choice}
+        title={choice ? undefined : 'Choose a model first.'}
+        onClick={() => void test()}
+      >
+        {busy ? 'Testing…' : 'Test'}
+      </button>
+      <p role={failed ? 'alert' : 'status'}>
+        {busy
+          ? 'The test can take up to 30 s.'
+          : failure ||
+            (answer?.ok
+              ? `The model ${answer.model} answered in ${(answer.durationMs / 1000).toFixed(1)} s.`
+              : answer
+                ? `${answer.error} ${answer.fix}`
+                : '')}
+      </p>
+    </div>
+  )
+}
+
+/** The model that Ask uses when no model is chosen: the first available model of the list. */
+function firstAvailable(models: ModelInfo[]): ModelChoice | null {
+  const first = models.find((item) => !item.unavailableReason)
+  return first ? { provider: first.providerId, model: first.id } : null
+}
+
 export function AiFeatures({
   accountId,
   answer,
@@ -578,6 +650,12 @@ export function AiFeatures({
                 setDraft((current) => ({ ...current, [feature]: choice }))
                 setNotice('')
               }}
+            />
+            <FeatureTest
+              key={JSON.stringify([draft[feature], models.length])}
+              accountId={accountId}
+              feature={feature}
+              choice={draft[feature] ?? (feature === AiFeature.Ask ? firstAvailable(models) : null)}
             />
           </Field>
         ))}

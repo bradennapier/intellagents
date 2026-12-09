@@ -129,7 +129,46 @@ export const ProviderPath = {
   List: '/api/ai/providers',
   Detect: '/api/ai/providers/detect',
   Features: '/api/ai/features',
+  /** `POST`: the Test button of an AI feature ({@link featureTestRequestSchema}). */
+  FeatureTest: '/api/ai/features/test',
 } as const
+
+/** The time limit of one feature test, in milliseconds. */
+export const FEATURE_TEST_LIMIT_MS = 30_000
+
+/** `POST /api/ai/features/test` body. The model is a choice that the owner did not save yet. */
+export const featureTestRequestSchema = z.strictObject({
+  feature: z.enum(AiFeature),
+  choice: modelChoiceSchema,
+})
+export type FeatureTestRequest = z.infer<typeof featureTestRequestSchema>
+
+/**
+ * `POST /api/ai/features/test` answer. Both forms have HTTP status 200.
+ * - `reply` is cut to 80 characters.
+ * - A token count is `null` when the provider did not report it.
+ */
+export const featureTestAnswerSchema = z.discriminatedUnion('ok', [
+  z.object({
+    ok: z.literal(true),
+    reply: z.string(),
+    durationMs: z.number().int().min(0),
+    model: z.string(),
+    usage: z.object({
+      promptTokens: z.number().nullable(),
+      completionTokens: z.number().nullable(),
+      totalTokens: z.number().nullable(),
+    }),
+  }),
+  z.object({
+    ok: z.literal(false),
+    /** What failed, in plain text of this app. It never holds text of the provider. */
+    error: z.string(),
+    /** What the owner can do. */
+    fix: z.string(),
+  }),
+])
+export type FeatureTestAnswer = z.infer<typeof featureTestAnswerSchema>
 
 /** The address of CLIProxyAPI on the computer of the install. The server changes `localhost` to the Docker host. */
 export const CLIPROXYAPI_ADDRESS = 'http://localhost:8317'

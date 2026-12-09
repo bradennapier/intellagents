@@ -9,6 +9,7 @@ import { HOOK_ANALYZE_PATH } from '../shared/hook-analysis'
 import {
   AiFeature,
   DetectStatus,
+  featureTestAnswerSchema,
   NO_FEATURE_MODELS,
   PROVIDER_PROBLEM_TEXT,
   ProviderKind,
@@ -17,7 +18,10 @@ import {
   providersAnswerSchema,
 } from '../shared/providers'
 import * as clickhouse from './clickhouse'
-import { ApiPath, HttpMethod } from './constants'
+import { AiCallStatus, AiCallSubject, AiCallTrigger } from '../shared/ai-calls'
+import { AiCallQueue, FORMAT_ERROR } from './ai-calls'
+import { ApiPath, AiTable, HttpMethod } from './constants'
+import { runFeatureTest } from './feature-test'
 import { jsonResponse, RequestError } from './errors'
 import { handleAi, HOOK_MODEL_NOT_SET } from './entry'
 import { listModels } from './models'
@@ -290,6 +294,216 @@ describe('the provider routes', () => {
       expect((await call(path, method, {}, false)).status).toBe(403)
     for (const method of [HttpMethod.Put, HttpMethod.Delete])
       expect((await call(`${ProviderPath.List}/installer`, method, {})).status).toBe(403)
+  })
+})
+
+/** One answer of the fake model server: a text, a tool call, an HTTP status, or no answer. */
+type ModelTurn =
+  | { text: string; usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number } }
+  | { tool: string }
+  | { status: number }
+  | 'hang'
+
+/** A fake provider with a model list and a chat completions route. Each chat request takes the next turn. */
+async function fakeModelServer(key: string, ...turns: ModelTurn[]) {
+  const sockets = new Set<import('node:net').Socket>()
+  const server = createServer((req, res) => {
+    if (key && req.headers.authorization !== 'Bearer ' + key) {
+      res.writeHead(401, { 'Content-Type': 'application/json' }).end('{"error":"unauthorized"}')
+      return
+    }
+    if (req.url === '/v1/models') {
+      res
+        .writeHead(200, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ data: [{ id: 'fixture-model', owned_by: 'fixture' }] }))
+      return
+    }
+    req.resume()
+    const turn = turns.shift()
+    if (turn === 'hang') return
+    if (!turn || 'status' in turn) {
+      res
+        .writeHead(turn ? turn.status : 500, { 'Content-Type': 'application/json' })
+        .end('{"error":{"message":"FAKE-PROVIDER-TEXT"}}')
+      return
+    }
+    const chunk = (body: object) =>
+      'data: ' +
+      JSON.stringify({ id: 'chunk-1', object: 'chat.completion.chunk', created: 0, model: 'fixture-model', ...body }) +
+      '\n\n'
+    const delta =
+      'text' in turn
+        ? { role: 'assistant', content: turn.text }
+        : { tool_calls: [{ index: 0, type: 'function', id: 'call-1', function: { name: turn.tool, arguments: '{}' } }] }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    res.end(
+      chunk({ choices: [{ index: 0, delta, finish_reason: null }] }) +
+        chunk({ choices: [{ index: 0, delta: {}, finish_reason: 'text' in turn ? 'stop' : 'tool_calls' }] }) +
+        ('text' in turn && turn.usage ? chunk({ choices: [], usage: turn.usage }) : '') +
+        'data: [DONE]\n\n',
+    )
+  })
+  server.on('connection', (socket) => {
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('Expected a local test port.')
+  return {
+    base: `http://127.0.0.1:${address.port}`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const socket of sockets) socket.destroy()
+        server.close(() => resolve())
+      }),
+  }
+}
+
+describe('the feature test route', () => {
+  const choice = { provider: 'installer', model: 'fixture-model' }
+  const modelKey = 'fixture-model-key-0001'
+  const keyFile = join(directory, 'model-key')
+  const wrongKeyFile = join(directory, 'wrong-model-key')
+  writeFileSync(keyFile, modelKey + '\n')
+  writeFileSync(wrongKeyFile, 'another-invented-key\n')
+
+  /** Starts a fake model server, makes the database, and calls the route as the installer provider. */
+  async function run(
+    body: unknown,
+    turns: ModelTurn[],
+    { owner = true, keyPath = keyFile }: { owner?: boolean; keyPath?: string } = {},
+  ) {
+    const model = await fakeModelServer(modelKey, ...turns)
+    const db = new FakeDatabase()
+    vi.spyOn(clickhouse, 'createClients').mockReturnValue(db.clients)
+    try {
+      const response = await call(ProviderPath.FeatureTest, HttpMethod.Post, body, owner, {
+        ...config,
+        proxyBaseUrl: model.base,
+        proxyKeyFile: keyPath,
+      })
+      const rows = db.tables.get(AiTable.Calls) ?? []
+      return { status: response.status, answer: response.text ? JSON.parse(response.text) : null, rows }
+    } finally {
+      await model.close()
+    }
+  }
+  const usage = { prompt_tokens: 7, completion_tokens: 2, total_tokens: 9 }
+
+  it('passes an Ask model that calls the tool and then answers', async () => {
+    const { status, answer, rows } = await run({ feature: AiFeature.Ask, choice }, [
+      { tool: 'test_tool' },
+      { text: 'OK', usage },
+    ])
+    expect(status).toBe(200)
+    expect(featureTestAnswerSchema.parse(answer)).toMatchObject({
+      ok: true,
+      reply: 'OK',
+      model: 'fixture-model',
+      usage: { totalTokens: 9 },
+    })
+    expect(rows).toMatchObject([
+      {
+        trigger: AiCallTrigger.Test,
+        feature: AiFeature.Ask,
+        status: AiCallStatus.Done,
+        subject_kind: AiCallSubject.None,
+      },
+    ])
+  })
+
+  it('passes a structured reply and cuts the reply to 80 characters', async () => {
+    const { answer, rows } = await run({ feature: AiFeature.HookAnalysis, choice }, [
+      { text: JSON.stringify({ reply: 'x'.repeat(200) }), usage },
+    ])
+    expect(answer).toMatchObject({ ok: true, reply: 'x'.repeat(80) })
+    expect(rows).toMatchObject([
+      { trigger: AiCallTrigger.Test, feature: AiFeature.HookAnalysis, status: AiCallStatus.Done },
+    ])
+  })
+
+  it('gives a fix for a model that is not in the list', async () => {
+    const { answer, rows } = await run(
+      { feature: AiFeature.SessionNotes, choice: { ...choice, model: 'missing-model' } },
+      [],
+    )
+    expect(answer).toEqual({
+      ok: false,
+      error: 'The provider does not list this model.',
+      fix: 'Choose a model from the list.',
+    })
+    expect(rows).toMatchObject([{ trigger: AiCallTrigger.Test, status: AiCallStatus.Failed }])
+  })
+
+  it('gives a fix for a wrong key', async () => {
+    const { answer, rows } = await run({ feature: AiFeature.Ask, choice }, [], { keyPath: wrongKeyFile })
+    expect(answer).toMatchObject({ ok: false, fix: 'Check the key and the base address of the provider.' })
+    expect(rows).toMatchObject([{ status: AiCallStatus.Failed }])
+  })
+
+  it('gives a fix for a provider error, with no text of the provider', async () => {
+    const { answer, rows } = await run({ feature: AiFeature.ProjectSummaries, choice }, [{ status: 401 }])
+    expect(answer).toEqual({
+      ok: false,
+      error: 'The provider answered with HTTP status 401.',
+      fix: 'Check the key of the provider.',
+    })
+    expect(JSON.stringify([answer, rows])).not.toContain('FAKE-PROVIDER-TEXT')
+    expect(rows).toMatchObject([{ status: AiCallStatus.Failed, error_code: '401' }])
+  })
+
+  it('gives a fix for a model with no structured output', async () => {
+    const { answer, rows } = await run({ feature: AiFeature.SessionNotes, choice }, [{ text: 'OK, in plain words.' }])
+    expect(answer).toMatchObject({ ok: false, error: FORMAT_ERROR })
+    expect(answer.fix).toContain('fixed format')
+    expect(rows).toMatchObject([{ status: AiCallStatus.Failed }])
+  })
+
+  it('gives a fix for an Ask model that does not call the tool', async () => {
+    const { answer, rows } = await run({ feature: AiFeature.Ask, choice }, [{ text: 'OK' }])
+    expect(answer).toEqual({
+      ok: false,
+      error: 'The model did not call the test tool.',
+      fix: 'Choose a model that supports tools. Ask needs tools.',
+    })
+    expect(rows).toMatchObject([{ status: AiCallStatus.Failed, error_code: 'test-no-tool-call' }])
+  })
+
+  it('gives a fix for a model that does not answer within the time limit', async () => {
+    const model = await fakeModelServer(modelKey, 'hang')
+    const db = new FakeDatabase()
+    try {
+      const answer = await runFeatureTest(
+        { feature: AiFeature.SessionNotes, choice },
+        {
+          connections: () => providerConnections({ ...config, proxyBaseUrl: model.base, proxyKeyFile: keyFile }),
+          agent: db.agent,
+          limitMs: 300,
+          calls: new AiCallQueue(),
+        },
+      )
+      expect(answer).toEqual({
+        ok: false,
+        error: 'The model did not answer in 0.3 s.',
+        fix: 'Try again, or choose a faster model.',
+      })
+      expect(db.tables.get(AiTable.Calls)).toMatchObject([
+        { trigger: AiCallTrigger.Test, status: AiCallStatus.Timeout },
+      ])
+    } finally {
+      await model.close()
+    }
+  })
+
+  it('gives another account than an owner 403 and writes no row', async () => {
+    const { status, rows } = await run({ feature: AiFeature.Ask, choice }, [], { owner: false })
+    expect(status).toBe(403)
+    expect(rows).toEqual([])
+  })
+
+  it('refuses a body that is not valid', async () => {
+    expect((await run({ feature: 'other', choice }, [])).status).toBe(400)
   })
 })
 
